@@ -6,10 +6,11 @@ use crate::error::ArxivError;
 use futures::stream::{self, StreamExt};
 use scraper::{Html, Selector};
 use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use tokio::sync::Mutex;
-use zoro_ai::client::ChatClient;
 use zoro_core::models::AiConfig;
+use zoro_core::research::{term_present, TranslationContext};
 
 const TRANSLATION_CLASS: &str = "zr-translation-block";
 const TRANSLATION_ATTR: &str = "data-zotero-translation";
@@ -87,6 +88,9 @@ struct TranslatableElement {
     text_for_llm: String,
     /// Original `<math>...</math>` blocks to restore after translation
     math_blocks: Vec<String>,
+    translated: bool,
+    occurrence: usize,
+    section: String,
 }
 
 /// Process inner HTML for translation:
@@ -126,24 +130,27 @@ fn prepare_for_translation(inner_html: &str) -> (String, Vec<String>) {
 }
 
 /// Extract translatable elements from HTML that haven't been translated yet.
-fn extract_untranslated_elements(html: &str) -> Vec<TranslatableElement> {
+fn extract_elements(html: &str) -> Vec<TranslatableElement> {
     let doc = Html::parse_document(html);
     let sel = Selector::parse(TRANSLATABLE_SELECTOR).unwrap();
-
     let mut elements = Vec::new();
-
+    let mut counts: HashMap<(String, String), usize> = HashMap::new();
+    let mut section = String::new();
     for el in doc.select(&sel) {
-        if el.value().attr(TRANSLATION_ATTR) == Some("true") {
+        if el.value().classes().any(|c| c == TRANSLATION_CLASS)
+            || el
+                .ancestors()
+                .filter_map(scraper::ElementRef::wrap)
+                .any(|a| a.value().classes().any(|c| c == TRANSLATION_CLASS))
+        {
             continue;
         }
-
         let text = el.text().collect::<String>().trim().to_string();
-        if text.is_empty() {
-            continue;
-        }
-
         let tag = el.value().name().to_string();
-        let min_len = if tag == "p" || tag == "figcaption" || tag == "blockquote" {
+        if matches!(tag.as_str(), "h1" | "h2" | "h3" | "h4" | "h5") {
+            section = text.clone();
+        }
+        let min_len = if matches!(tag.as_str(), "p" | "figcaption" | "blockquote") {
             10
         } else {
             2
@@ -151,19 +158,58 @@ fn extract_untranslated_elements(html: &str) -> Vec<TranslatableElement> {
         if text.len() < min_len {
             continue;
         }
-
-        let inner_html = el.inner_html();
-        let (text_for_llm, math_blocks) = prepare_for_translation(&inner_html);
-
+        let occurrence = counts.entry((tag.clone(), text.clone())).or_insert(0);
+        let (text_for_llm, math_blocks) = prepare_for_translation(&el.inner_html());
         elements.push(TranslatableElement {
             tag,
             text,
             text_for_llm,
             math_blocks,
+            translated: el.value().attr(TRANSLATION_ATTR) == Some("true"),
+            occurrence: *occurrence,
+            section: section.clone(),
         });
+        *occurrence += 1;
     }
-
     deduplicate_elements(elements)
+}
+fn extract_untranslated_elements(html: &str) -> Vec<TranslatableElement> {
+    extract_elements(html)
+        .into_iter()
+        .filter(|e| !e.translated)
+        .collect()
+}
+
+/// Only headings and definition-like original paragraphs are included in the
+/// lightweight pre-flight; the 12k-character cap applies to the model prompt,
+/// not to the paper or subsequent paragraph translation.
+pub fn preflight_source(html: &str) -> String {
+    let mut out = String::new();
+    for e in extract_elements(html) {
+        let lower = e.text.to_lowercase();
+        if e.tag.starts_with('h')
+            || [
+                "denotes",
+                "defined as",
+                "where ",
+                "stands for",
+                "abbreviation",
+                "notation",
+                "symbols",
+                "定义",
+                "表示",
+            ]
+            .iter()
+            .any(|p| lower.contains(p))
+        {
+            out.push_str(&e.text);
+            out.push('\n');
+        }
+        if out.chars().count() >= 12000 {
+            break;
+        }
+    }
+    out.chars().take(12000).collect()
 }
 
 /// Ensure the translation style block is present in the HTML.
@@ -216,43 +262,12 @@ fn build_translation_block(tag: &str, translated_text: &str, math_blocks: &[Stri
     )
 }
 
-/// Translate a single paragraph using the AI client.
-async fn translate_paragraph(
-    client: &ChatClient,
-    text: &str,
-    system_prompt: &str,
-    user_template: &str,
-    temperature: f32,
-) -> Result<String, ArxivError> {
-    let user_prompt = user_template.replace("{{text}}", text);
-    client
-        .chat(system_prompt, &user_prompt, temperature, None)
-        .await
-        .map_err(|e| ArxivError::Translation(e.to_string()))
-}
-
 /// Render prompt templates with target language.
 fn render_prompt(template: &str, target_lang: &str) -> String {
     template.replace(
         "{{target_lang}}",
         zoro_ai::translate::lang_code_to_name(target_lang),
     )
-}
-
-/// Strip HTML tags, leaving only text content.
-fn strip_tags(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    let mut in_tag = false;
-    for ch in s.chars() {
-        if ch == '<' {
-            in_tag = true;
-        } else if ch == '>' {
-            in_tag = false;
-        } else if !in_tag {
-            out.push(ch);
-        }
-    }
-    out
 }
 
 /// Strip HTML tags but convert bold/italic formatting to markdown markers.
@@ -343,85 +358,73 @@ fn safe_truncate(s: &str, max_bytes: usize) -> &str {
     &s[..end]
 }
 
-/// Find the position right after the closing tag for an element
-/// identified by tag name and a snippet of its text content.
-/// Tag-aware: strips inline tags (`<b>`, `<a>`, etc.) before matching.
-fn find_element_end(html: &str, tag: &str, text: &str) -> Option<usize> {
-    let snippet = safe_truncate(text, 50);
-    let open_re = regex::Regex::new(&format!(r"<{}[\s>]", regex::escape(tag))).unwrap();
-    let close_tag = format!("</{}>", tag);
-
+/// Locate an exact original paragraph, skipping translated copies. For
+/// duplicates, preserve the ordinal in original document order.
+fn apply_block(html: &str, elem: &TranslatableElement, block: &str) -> Option<String> {
+    let open_re = regex::Regex::new(&format!(r"<{}[\s>]", regex::escape(&elem.tag))).ok()?;
+    let close = format!("</{}>", elem.tag);
+    let mut ordinal = 0;
     for m in open_re.find_iter(html) {
-        let tag_start = m.start();
-        let tag_end = tag_start + html[tag_start..].find('>')?;
-        let content_start = tag_end + 1;
-
-        let close_pos = html[content_start..].find(&close_tag)?;
-        let abs_close = content_start + close_pos;
-
-        let inner = &html[content_start..abs_close];
-        let plain = strip_tags(inner);
-
-        if plain.contains(snippet) {
-            return Some(abs_close + close_tag.len());
+        let start = m.start();
+        let open_end = start + html[start..].find('>')?;
+        let opening = &html[start..=open_end];
+        if opening.contains(TRANSLATION_CLASS) {
+            continue;
         }
+        let end = open_end + 1 + html[open_end + 1..].find(&close)? + close.len();
+        let fragment = Html::parse_fragment(&html[open_end + 1..end - close.len()]);
+        if fragment.root_element().text().collect::<String>().trim() != elem.text {
+            continue;
+        }
+        if ordinal != elem.occurrence {
+            ordinal += 1;
+            continue;
+        }
+        let mut result = html.to_owned();
+        if elem.translated {
+            // Replace only a directly adjacent generated translation. Never
+            // search by translated text, and leave the old block on failure.
+            let rest = &html[end..];
+            let trimmed = rest.trim_start();
+            let start_old = end + rest.len() - trimmed.len();
+            if !trimmed.starts_with(&format!("<{} ", elem.tag)) {
+                return None;
+            }
+            let opening_old = trimmed.get(..trimmed.find('>')?)?;
+            if !opening_old.contains(TRANSLATION_CLASS) {
+                return None;
+            }
+            let end_old = start_old + trimmed.find(&close)? + close.len();
+            result.replace_range(start_old..end_old, block);
+        } else {
+            if opening.contains(TRANSLATION_ATTR) {
+                return None;
+            }
+            result.insert_str(end, block);
+            result.insert_str(open_end, &format!(" {}=\"true\"", TRANSLATION_ATTR));
+        }
+        return Some(result);
     }
     None
 }
-
-/// Add `data-zotero-translation="true"` to an element's opening tag,
-/// identified by tag name and text content.
-fn add_translation_attr(html: &str, tag: &str, text: &str) -> String {
-    let snippet = safe_truncate(text, 50);
-    let open_re = regex::Regex::new(&format!(r"<{}[\s>]", regex::escape(tag))).unwrap();
-    let close_tag = format!("</{}>", tag);
-
-    for m in open_re.find_iter(html) {
-        let tag_start = m.start();
-        let tag_end_offset = match html[tag_start..].find('>') {
-            Some(pos) => pos,
-            None => continue,
-        };
-        let tag_end_pos = tag_start + tag_end_offset;
-        let content_start = tag_end_pos + 1;
-
-        let close_pos = match html[content_start..].find(&close_tag) {
-            Some(pos) => content_start + pos,
-            None => continue,
-        };
-
-        let inner = &html[content_start..close_pos];
-        let plain = strip_tags(inner);
-
-        if plain.contains(snippet) {
-            let opening = &html[tag_start..=tag_end_pos];
-            if opening.contains(TRANSLATION_ATTR) {
-                return html.to_string();
-            }
-            let mut result = html.to_string();
-            result.insert_str(tag_end_pos, &format!(" {}=\"true\"", TRANSLATION_ATTR));
-            return result;
-        }
-    }
-
-    html.to_string()
-}
-
 const DEFAULT_CONCURRENCY: usize = 8;
 
-/// Translate all untranslated paragraphs in an HTML string.
-/// Sends up to `concurrency` translation requests in parallel.
-/// Calls `on_progress` after each paragraph completes, and `on_inserted`
-/// after each translation is inserted into the HTML (with current HTML and paragraph info).
-/// `glossary_prompt` is an optional pre-built glossary block to append to the system prompt.
+#[derive(Debug, Clone, Default)]
+pub struct Selection {
+    /// If specified, only original paragraphs with this exact term are processed.
+    pub term: Option<String>,
+    pub force_refined: bool,
+}
 #[allow(clippy::too_many_arguments)]
 pub async fn translate_html<F, G>(
     html: &str,
     ai_config: &AiConfig,
+    review_config: &AiConfig,
     target_lang: &str,
     html_system_prompt: Option<&str>,
     html_user_prompt: Option<&str>,
-    glossary_prompt: Option<&str>,
+    workflow: &TranslationContext,
+    selection: &Selection,
     concurrency: usize,
     http_client: reqwest::Client,
     on_progress: F,
@@ -429,7 +432,7 @@ pub async fn translate_html<F, G>(
 ) -> Result<(String, TranslateResult), ArxivError>
 where
     F: FnMut(TranslateProgress) + Send + 'static,
-    G: FnMut(&str, &TranslatedParagraph) + Send + 'static,
+    G: FnMut(&str, &TranslatedParagraph) -> Result<(), ArxivError> + Send + 'static,
 {
     let concurrency = if concurrency == 0 {
         DEFAULT_CONCURRENCY
@@ -438,15 +441,37 @@ where
     };
     if ai_config.base_url.is_empty() || ai_config.api_key.is_empty() || ai_config.model.is_empty() {
         return Err(ArxivError::AiNotConfigured(
-            "AI base_url, api_key, and model must all be set".to_string(),
+            "AI config is incomplete".into(),
         ));
     }
-
-    let elements = extract_untranslated_elements(html);
-    let total = elements.len();
-
-    let on_progress = Arc::new(Mutex::new(on_progress));
-
+    let all = extract_elements(html);
+    let mut planned = Vec::new();
+    let mut seen = HashSet::new();
+    for (idx, elem) in all.iter().enumerate() {
+        let selected = match &selection.term {
+            Some(term) => term_present(&elem.text_for_llm, term),
+            None => !elem.translated,
+        };
+        if selected {
+            let adjacent = format!(
+                "Previous: {}\nNext: {}",
+                idx.checked_sub(1)
+                    .and_then(|i| all.get(i))
+                    .map(|e| safe_truncate(&e.text, 400))
+                    .unwrap_or(""),
+                all.get(idx + 1)
+                    .map(|e| safe_truncate(&e.text, 400))
+                    .unwrap_or("")
+            );
+            planned.push((elem.clone(), seen.clone(), adjacent));
+        }
+        for t in &workflow.terms {
+            if term_present(&elem.text_for_llm, &t.source) {
+                seen.insert(t.source.clone());
+            }
+        }
+    }
+    let total = planned.len();
     let mut result = TranslateResult {
         total_paragraphs: total,
         translated: 0,
@@ -454,170 +479,132 @@ where
         failed: 0,
         error: None,
     };
-
+    let on_progress = Arc::new(Mutex::new(on_progress));
     if total == 0 {
-        on_progress.lock().await(TranslateProgress {
-            total: 0,
-            done: 0,
-            failed: 0,
-            status: "no_paragraphs".to_string(),
-            current_paragraph: None,
-        });
-        return Ok((html.to_string(), result));
-    }
-
-    let sys_template = html_system_prompt.unwrap_or(DEFAULT_HTML_SYSTEM_PROMPT);
-    let usr_template = html_user_prompt.unwrap_or(DEFAULT_HTML_USER_PROMPT);
-    let mut system_prompt = render_prompt(sys_template, target_lang);
-    if let Some(gp) = glossary_prompt {
-        system_prompt.push_str(gp);
-    }
-    let user_template = render_prompt(usr_template, target_lang);
-
-    let client = Arc::new(ChatClient::new(
-        http_client,
-        &ai_config.base_url,
-        &ai_config.api_key,
-        &ai_config.model,
-        ai_config.resolved_format,
-        ai_config.resolved_headers.clone(),
-    ));
-
-    {
         on_progress.lock().await(TranslateProgress {
             total,
             done: 0,
             failed: 0,
-            status: "translating".to_string(),
+            status: "no_paragraphs".into(),
             current_paragraph: None,
         });
+        return Ok((html.into(), result));
     }
-
-    tracing::info!(
-        total = total,
-        concurrency = concurrency,
-        "Starting concurrent translation"
+    let system = render_prompt(
+        html_system_prompt.unwrap_or(DEFAULT_HTML_SYSTEM_PROMPT),
+        target_lang,
     );
-
-    let done_counter = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let failed_counter = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-
-    let indexed: Vec<(usize, TranslatableElement)> = elements.into_iter().enumerate().collect();
-
-    let mut stream = stream::iter(indexed.into_iter().map(|(idx, elem)| {
-        let client = Arc::clone(&client);
-        let system_prompt = system_prompt.clone();
-        let user_template = user_template.clone();
-        let progress_cb = Arc::clone(&on_progress);
-        let done_counter = Arc::clone(&done_counter);
-        let failed_counter = Arc::clone(&failed_counter);
-
+    let user = render_prompt(
+        html_user_prompt.unwrap_or(DEFAULT_HTML_USER_PROMPT),
+        target_lang,
+    );
+    let draft = Arc::new(zoro_ai::workflow::build_client(
+        http_client.clone(),
+        ai_config,
+    ));
+    let review = Arc::new(zoro_ai::workflow::build_client(http_client, review_config));
+    let workflow = Arc::new(workflow.clone());
+    let force = selection.force_refined;
+    let mut stream = stream::iter(planned.into_iter().map(|(elem, seen, adjacent)| {
+        let draft = draft.clone();
+        let review = review.clone();
+        let workflow = workflow.clone();
+        let system = system.clone();
+        let user = user.replace("{{text}}", &elem.text_for_llm);
         async move {
-            let preview = if elem.text.len() > 80 {
-                format!("{}...", &elem.text[..80])
-            } else {
-                elem.text.clone()
-            };
-
-            match translate_paragraph(
-                &client,
+            let response = zoro_ai::workflow::translate(
+                &draft,
+                &review,
                 &elem.text_for_llm,
-                &system_prompt,
-                &user_template,
-                0.3,
+                &system,
+                &user,
+                &elem.section,
+                &adjacent,
+                &workflow,
+                &seen,
+                force,
             )
-            .await
-            {
-                Ok(translated) => {
-                    let done = done_counter.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
-                    let failed = failed_counter.load(std::sync::atomic::Ordering::Relaxed);
-                    progress_cb.lock().await(TranslateProgress {
-                        total,
-                        done,
-                        failed,
-                        status: "translating".to_string(),
-                        current_paragraph: Some(preview),
-                    });
-                    (idx, elem, Some(translated))
-                }
-                Err(e) => {
-                    tracing::warn!(idx = idx, error = %e, "Translation failed");
-                    let failed =
-                        failed_counter.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
-                    let done = done_counter.load(std::sync::atomic::Ordering::Relaxed);
-                    progress_cb.lock().await(TranslateProgress {
-                        total,
-                        done,
-                        failed,
-                        status: "translating".to_string(),
-                        current_paragraph: Some(preview),
-                    });
-                    (idx, elem, None)
-                }
-            }
+            .await;
+            (elem, response)
         }
     }))
     .buffer_unordered(concurrency);
-
-    let mut current_html = ensure_translation_style(html);
-
-    while let Some((_idx, elem, translated)) = stream.next().await {
-        match translated {
-            Some(translated_text) => {
-                let block = build_translation_block(&elem.tag, &translated_text, &elem.math_blocks);
-                if let Some(insert_pos) = find_element_end(&current_html, &elem.tag, &elem.text) {
-                    current_html.insert_str(insert_pos, &block);
-                    current_html = add_translation_attr(&current_html, &elem.tag, &elem.text);
-                    result.translated += 1;
+    let mut current = ensure_translation_style(html);
+    let mut degraded = 0;
+    while let Some((elem, response)) = stream.next().await {
+        match response {
+            Ok(output) => {
+                if !output.warnings.is_empty() {
+                    degraded += 1;
+                }
+                let block = build_translation_block(&elem.tag, &output.text, &elem.math_blocks);
+                if let Some(next) = apply_block(&current, &elem, &block) {
                     let para = TranslatedParagraph {
                         tag: elem.tag.clone(),
-                        original_text_snippet: safe_truncate(&elem.text, 80).to_string(),
+                        original_text_snippet: safe_truncate(&elem.text, 80).into(),
                         translation_html: block,
                     };
-                    on_inserted(&current_html, &para);
+                    // Commit before success accounting or frontend event.
+                    on_inserted(&next, &para)?;
+                    current = next;
+                    result.translated += 1;
                 } else {
                     result.skipped += 1;
-                    tracing::debug!(
-                        tag = %elem.tag,
-                        text_preview = &elem.text[..elem.text.len().min(60)],
-                        "Could not locate element in HTML, skipping"
-                    );
                 }
             }
-            None => {
+            Err(error) => {
                 result.failed += 1;
+                if result.error.is_none() {
+                    result.error = Some(error.to_string());
+                }
             }
         }
-    }
-
-    {
         on_progress.lock().await(TranslateProgress {
             total,
             done: result.translated,
             failed: result.failed,
-            status: if result.failed > 0 {
-                "partial".to_string()
-            } else {
-                "done".to_string()
-            },
-            current_paragraph: None,
+            status: "translating".into(),
+            current_paragraph: Some(safe_truncate(&elem.text, 80).into()),
         });
     }
-
-    Ok((current_html, result))
+    if degraded > 0 && result.error.is_none() {
+        result.error = Some(format!(
+            "{degraded} paragraphs used a corrected or unreviewed draft"
+        ));
+    }
+    if result.failed > 0 || result.skipped > 0 || degraded > 0 {
+        tracing::warn!(
+            failed = result.failed,
+            skipped = result.skipped,
+            degraded,
+            "HTML translation completed with local problems"
+        );
+    }
+    on_progress.lock().await(TranslateProgress {
+        total,
+        done: result.translated,
+        failed: result.failed,
+        status: if result.failed > 0 || result.skipped > 0 {
+            "partial"
+        } else {
+            "done"
+        }
+        .into(),
+        current_paragraph: None,
+    });
+    Ok((current, result))
 }
 
-/// Translate an HTML file in place.
-/// Writes to disk after each paragraph is inserted so the file stays up to date.
-/// Calls `on_inserted` after each paragraph is written.
 #[allow(clippy::too_many_arguments)]
 pub async fn translate_html_file<F, G>(
     path: &std::path::Path,
     ai_config: &AiConfig,
+    review_config: &AiConfig,
     target_lang: &str,
     html_system_prompt: Option<&str>,
     html_user_prompt: Option<&str>,
-    glossary_prompt: Option<&str>,
+    workflow: &TranslationContext,
+    selection: &Selection,
     concurrency: usize,
     http_client: reqwest::Client,
     on_progress: F,
@@ -629,26 +616,33 @@ where
 {
     let html = tokio::fs::read_to_string(path).await?;
     let path_buf = path.to_path_buf();
-
-    let wrapped = move |current_html: &str, para: &TranslatedParagraph| {
-        let _ = std::fs::write(&path_buf, current_html);
+    let mut previous = html.clone();
+    let wrapped = move |next: &str, para: &TranslatedParagraph| {
+        if std::fs::read_to_string(&path_buf)? != previous {
+            return Err(ArxivError::Translation(
+                "HTML changed during translation; previously committed paragraphs retained".into(),
+            ));
+        }
+        zoro_storage::paper_dir::atomic_write(&path_buf, next.as_bytes(), true)?;
+        previous = next.to_owned();
         on_inserted(para);
+        Ok(())
     };
-
     let (_, result) = translate_html(
         &html,
         ai_config,
+        review_config,
         target_lang,
         html_system_prompt,
         html_user_prompt,
-        glossary_prompt,
+        workflow,
+        selection,
         concurrency,
         http_client,
         on_progress,
         wrapped,
     )
     .await?;
-
     Ok(result)
 }
 
@@ -689,4 +683,37 @@ pub fn update_translation_block(
 /// Count the number of untranslated elements in an HTML string.
 pub fn count_untranslated(html: &str) -> usize {
     extract_untranslated_elements(html).len()
+}
+
+#[cfg(test)]
+mod workflow_tests {
+    use super::*;
+    #[test]
+    fn test_retranslate_exact_original_preserves_other_blocks() {
+        let html="<p data-zotero-translation=\"true\">The gate voltage is VDD.</p><p class=\"zr-translation-block\" data-zotero-translation=\"true\">old gate translation</p><p data-zotero-translation=\"true\">The aggregate voltage is high.</p><p class=\"zr-translation-block\" data-zotero-translation=\"true\">untouched</p>";
+        let selected: Vec<_> = extract_elements(html)
+            .into_iter()
+            .filter(|e| term_present(&e.text_for_llm, "gate"))
+            .collect();
+        assert_eq!(selected.len(), 1);
+        let new = build_translation_block("p", "new [MATH_0]", &[]);
+        let result = apply_block(html, &selected[0], &new).unwrap();
+        assert!(!result.contains("old gate translation"));
+        assert!(result.contains("untouched"));
+        assert!(result.contains("The gate voltage is VDD."));
+        assert_eq!(result.matches(TRANSLATION_CLASS).count(), 2);
+    }
+    #[test]
+    fn test_utf8_and_duplicate_original_ordinals() {
+        let html = "<p>中文段落足够长。</p><p>中文段落足够长。</p>";
+        let elems = extract_elements(html);
+        assert_eq!(elems.len(), 2);
+        let result = apply_block(
+            html,
+            &elems[1],
+            &build_translation_block("p", "second", &[]),
+        )
+        .unwrap();
+        assert!(result.starts_with("<p>中文段落足够长。</p><p data-zotero-translation"));
+    }
 }

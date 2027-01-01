@@ -144,28 +144,6 @@ pub async fn translate_fields(
     // resolve_for_model also resolves provider-specific base_url/api_key
     let task_ai_config = ai_config.resolve_for_model(&normal_model);
 
-    // Load glossary terms if enabled
-    let glossary = if ai_config.glossary_enabled {
-        let db = state
-            .db
-            .lock()
-            .map_err(|e| format!("DB lock error: {}", e))?;
-        let rows = zoro_db::queries::glossary::list_active_glossary(
-            &db.conn,
-            &target_lang,
-            ai_config.glossary_threshold as i64,
-        )
-        .unwrap_or_default();
-        rows.into_iter()
-            .map(|r| zoro_ai::translate::GlossaryEntry {
-                source: r.source_term,
-                translated: r.translated_term,
-            })
-            .collect::<Vec<_>>()
-    } else {
-        Vec::new()
-    };
-
     // Get original texts (need DB lock briefly)
     let originals = {
         let db = state
@@ -176,7 +154,31 @@ pub async fn translate_fields(
     };
 
     let mut results = Vec::new();
-    let mut all_original_text = String::new();
+    let source = format!(
+        "Title: {}\nAbstract: {}",
+        originals.get("title").map(String::as_str).unwrap_or(""),
+        originals
+            .get("abstract_text")
+            .map(String::as_str)
+            .unwrap_or("")
+    );
+    let paper = (entity_type == "paper").then_some(entity_id.as_str());
+    let context = super::research::prepare_context(
+        &state.db,
+        &state.http_client,
+        &ai_config,
+        paper,
+        &target_lang,
+        &source,
+        false,
+    )
+    .await?;
+    let review = if context.prefs.review_model.is_empty() {
+        task_ai_config.clone()
+    } else {
+        ai_config.resolve_for_model(&context.prefs.review_model)
+    };
+    let mut seen = std::collections::HashSet::new();
 
     for field in &fields {
         let original = match originals.get(field.as_str()) {
@@ -184,20 +186,28 @@ pub async fn translate_fields(
             _ => continue,
         };
 
-        all_original_text.push_str(&original);
-        all_original_text.push('\n');
-
-        let translated = zoro_ai::translate::translate_text(
+        let outcome = zoro_ai::translate::translate_field_workflow(
             &state.http_client,
             &task_ai_config,
+            &review,
             &ai_config.translation_prompts,
             field,
             &original,
             &target_lang,
-            &glossary,
+            &context,
+            &seen,
         )
         .await
-        .map_err(|e| format!("Translation error: {}", e))?;
+        .map_err(|e| format!("Translation error: {e}"))?;
+        if !outcome.warnings.is_empty() {
+            tracing::warn!(paper=%entity_id,field=%field,warnings=?outcome.warnings,"Translation retained corrected or unreviewed draft");
+        }
+        for term in &context.terms {
+            if zoro_core::research::term_present(&original, &term.source) {
+                seen.insert(term.source.clone());
+            }
+        }
+        let translated = outcome.text;
 
         let row = {
             let db = state
@@ -222,42 +232,6 @@ pub async fn translate_fields(
             translated_text: row.translated_text,
             model: row.model,
             created_date: row.created_date,
-        });
-    }
-
-    // Auto-extract glossary terms in the background
-    if ai_config.glossary_enabled && !all_original_text.trim().is_empty() {
-        let db = std::sync::Arc::clone(&state.db);
-        // resolve_for_model also resolves provider-specific base_url/api_key
-        let glossary_ai = ai_config.resolve_for_model(
-            &ai_config
-                .task_model_defaults
-                .resolve("glossary", &ai_config.model),
-        );
-        let lang = target_lang.clone();
-        let eid = entity_id.clone();
-        let glossary_http = state.http_client.clone();
-        tokio::spawn(async move {
-            match zoro_ai::translate::extract_glossary_terms(
-                &glossary_http,
-                &glossary_ai,
-                &all_original_text,
-                &lang,
-            )
-            .await
-            {
-                Ok(terms) if !terms.is_empty() => {
-                    if let Ok(db) = db.lock() {
-                        let _ = zoro_db::queries::glossary::upsert_extracted_terms(
-                            &db.conn, &terms, &lang, &eid,
-                        );
-                    }
-                }
-                Ok(_) => {}
-                Err(e) => {
-                    tracing::warn!(error = %e, "Glossary term extraction failed");
-                }
-            }
         });
     }
 
@@ -1043,7 +1017,18 @@ pub async fn translate_pdf(
     paper_id: String,
     pdf_filename: Option<String>,
 ) -> Result<(), String> {
-    let (pdf_path, paper_dir, paper_title, native_lang, pdf_cfg, ai_base_url, ai_api_key, ai_model) = {
+    let (
+        pdf_path,
+        paper_dir,
+        paper_title,
+        native_lang,
+        pdf_cfg,
+        ai_base_url,
+        ai_api_key,
+        ai_model,
+        full_ai,
+        context_source,
+    ) = {
         let config = state
             .config
             .lock()
@@ -1071,6 +1056,11 @@ pub async fn translate_pdf(
             .map_err(|e| format!("{}", e))?;
         let paper_dir = state.data_dir.join("library").join(&row.dir_path);
         let paper_title = row.title.clone();
+        let context_source = format!(
+            "Title: {}\nAbstract: {}",
+            row.title,
+            row.abstract_text.as_deref().unwrap_or("")
+        );
 
         // Find the PDF to translate.
         // If a specific filename is given, resolve it; otherwise fall back to
@@ -1125,6 +1115,8 @@ pub async fn translate_pdf(
             ai_base_url,
             ai_api_key,
             ai_model,
+            config.ai.clone(),
+            context_source,
         )
     };
 
@@ -1162,15 +1154,25 @@ pub async fn translate_pdf(
     }
 
     use zoro_metadata::translation_job::{
-        bounded_tail, collect_secret_values, find_translated_pdf, managed_extra_args,
-        parse_extra_argv, redact_tail, redacted_args,
+        bounded_tail, collect_secret_values, find_translated_pdf, parse_extra_argv,
+        pdf_glossary_options, redact_tail, redacted_args,
     };
     let extra = pdf_cfg
         .extra_argv
         .clone()
         .map(Ok)
         .unwrap_or_else(|| parse_extra_argv(&pdf_cfg.extra_args))?;
-    let extra = managed_extra_args(extra)?;
+    let glossary_options = pdf_glossary_options(extra)?;
+    let mut external_terms = Vec::new();
+    for filename in &glossary_options.files {
+        let content = std::fs::read_to_string(filename)
+            .map_err(|e| format!("Could not read user glossary {filename}: {e}"))?;
+        external_terms.extend(zoro_core::research::babel_terms_from_csv(
+            &content, &lang_out,
+        )?);
+    }
+    let extra = glossary_options.extra.clone();
+    let http_client = state.http_client.clone();
     let pid = paper_id.clone();
     let task_id = format!("pdf-translate-{task_uuid}");
     let cmd = pdf_cfg.babeldoc_command.clone();
@@ -1206,6 +1208,23 @@ pub async fn translate_pdf(
                 Ok(Ok(out)) if out.status.success() => String::from_utf8_lossy(&out.stdout).trim().chars().take(160).collect::<String>(),
                 _ => "unknown".into(),
             };
+            let preview_prefs={let db=db_handle.lock().map_err(|e|e.to_string())?;zoro_db::queries::research::prefs(&db.conn).map_err(|e|e.to_string())?};
+            let preflight_source=if preview_prefs.preflight_pdf {
+                let sample=snapshot.clone();
+                let text=tokio::task::spawn_blocking(move||{
+                    let doc=lopdf::Document::load(sample).ok()?;
+                    let pages:Vec<u32>=doc.get_pages().keys().copied().take(3).collect();
+                    doc.extract_text(&pages).ok()
+                }).await.ok().flatten().unwrap_or_default();
+                format!("{context_source}\nSource SHA-256: {source_digest}\n{}",text.chars().take(12000).collect::<String>())
+            }else{context_source.clone()};
+            let mut workflow=super::research::prepare_context(&db_handle,&http_client,&full_ai,Some(&pid),&native_lang,&preflight_source,true).await?;
+            workflow.terms=zoro_core::research::merge_terms([external_terms,workflow.terms]);
+            let glossary_path=temp_out.join("glossary.csv");
+            let has_glossary=!workflow.terms.is_empty();
+            if has_glossary {std::fs::write(&glossary_path,zoro_core::research::glossary_csv(&workflow.terms)?).map_err(|e|e.to_string())?;}
+            let term_model=if workflow.prefs.term_extraction_model.is_empty(){glossary_options.term_model.clone()}else{Some(workflow.prefs.term_extraction_model.clone())};
+            let save_extracted=workflow.prefs.save_auto_extracted_glossary||glossary_options.save_extracted;
             let output_dir = temp_out.join("output");
             std::fs::create_dir(&output_dir).map_err(|e| e.to_string())?;
             let mut command = tokio::process::Command::new(&resolved_cmd);
@@ -1221,6 +1240,13 @@ pub async fn translate_pdf(
                 .arg("--watermark-output-mode").arg("no_watermark")
                 .arg("--no-dual")
                 .args(&extra);
+            if has_glossary {
+                // The CLI splits glossary-files by comma. Use a relative,
+                // task-local file name so even Windows paths with commas work.
+                if glossary_path.to_string_lossy().contains(',') {command.current_dir(&temp_out).arg("--glossary-files").arg("glossary.csv");}else{command.arg("--glossary-files").arg(&glossary_path);}
+            }
+            if let Some(model)=&term_model {if !model.trim().is_empty(){command.arg("--openai-term-extraction-model").arg(model);}}
+            if save_extracted{command.arg("--save-auto-extracted-glossary");}
             if debug_mode { command.arg("--debug").arg("--ignore-cache"); }
             // Never log the argv, stdout or stderr before scrubbing. Unknown engine
             // flags may carry secrets, so only an exit code and sanitized tail escape.
@@ -1239,7 +1265,7 @@ pub async fn translate_pdf(
             let candidate = find_translated_pdf(&output_dir).ok_or("No unique monolingual translated PDF in job output")?;
             let a = snapshot.clone(); let b = candidate.clone();
             let quality = tokio::task::spawn_blocking(move || zoro_metadata::pdf_quality::inspect(&a,&b)).await.map_err(|e| e.to_string())?;
-            let config_fingerprint = format!("{:x}", Sha256::digest(serde_json::to_vec(&(&model,&lang_out,qps,debug_mode,redacted_args(&extra))).map_err(|e| e.to_string())?));
+            let config_fingerprint = format!("{:x}", Sha256::digest(serde_json::to_vec(&(&model,&lang_out,qps,debug_mode,redacted_args(&extra),&workflow.terms,&term_model,save_extracted)).map_err(|e| e.to_string())?));
             let output_filename = if quality.verdict == zoro_metadata::pdf_quality::Verdict::Unchecked {
                 output_filename.replace(&task_uuid,&format!("unchecked_{task_uuid}"))
             } else { output_filename.clone() };
@@ -1261,6 +1287,20 @@ pub async fn translate_pdf(
             // Register only after the exact candidate exists; preserve output on any failure.
             let db = db_handle.lock().map_err(|e| format!("DB lock error: {e}"))?;
             zoro_storage::paper_dir::publish_translation(&db,&pid,&candidate,&output_path,&provenance.to_string()).map_err(|e| e.to_string())?;
+            if save_extracted {
+                let mut candidates=Vec::new();
+                if let Ok(entries)=std::fs::read_dir(&output_dir) {
+                    for entry in entries.flatten() {
+                        if entry.file_type().is_ok_and(|kind|kind.is_file()) && entry.file_name().to_string_lossy().ends_with(".glossary.csv"){
+                            match std::fs::read_to_string(entry.path()).map_err(|e|e.to_string()).and_then(|data|zoro_core::research::babel_terms_from_csv(&data,&lang_out)){
+                                Ok(terms)=>candidates.extend(terms),
+                                Err(error)=>tracing::warn!(%error,"Could not parse extracted glossary; translated PDF retained"),
+                            }
+                        }
+                    }
+                }
+                if let Err(error)=zoro_db::queries::research::add_pending(&db.conn,&pid,&native_lang,&candidates){tracing::warn!(%error,"Could not register extracted terms; PDF retained");}
+            }
             let quality_message = if quality.verdict == Verdict::Unchecked { "PDF translation saved; some page checks were unavailable".to_string() }
                 else if !quality.reasons.is_empty() { format!("PDF translation completed with warnings: {}",quality.reasons.join("; ")) }
                 else { "PDF translation completed (structural checks passed)".into() };

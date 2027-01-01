@@ -29,3 +29,5 @@ pub mod terminal;
 pub mod translation;
 pub mod updater;
 pub mod zotero_import;
+
+pub mod research;

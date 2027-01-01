@@ -13,6 +13,7 @@ pub mod papers;
 pub mod papers_cool_cache;
 pub mod plugin_storage;
 pub mod reader_state;
+pub mod research;
 pub mod search;
 pub mod subscriptions;
 pub mod sync;
