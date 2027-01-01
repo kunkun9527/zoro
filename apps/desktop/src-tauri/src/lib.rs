@@ -389,7 +389,9 @@ pub fn run() {
             }
         })
         .invoke_handler({
-            let handler = tauri::generate_handler![
+            // The macro's closure uses Invoke before inference from its caller.
+            // Give it the desktop runtime explicitly; keep the main-WebView guard.
+            let handler: fn(tauri::ipc::Invoke<tauri::Wry>) -> bool = tauri::generate_handler![
             // ACP Agent commands
             commands::acp::acp_list_agents,
             commands::acp::acp_start_session,
@@ -641,7 +643,7 @@ commands::debug::push_frontend_log,
             // Menu
             menu::set_menu_language,
         ];
-            move |invoke: tauri::ipc::Invoke<_>| {
+            move |invoke: tauri::ipc::Invoke<tauri::Wry>| {
                 if invoke.message.webview().label() != "main" {
                     invoke.resolver.reject("Desktop commands require the trusted main WebView");
                     return true;
