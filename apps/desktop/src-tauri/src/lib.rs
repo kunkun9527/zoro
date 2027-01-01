@@ -43,6 +43,9 @@ pub struct AppState {
     pub filter_handle: FilterReloadHandle,
     /// Child process handle for the MCP server; None if not running.
     pub mcp_child: Mutex<Option<std::process::Child>>,
+    pub mcp_generation: std::sync::atomic::AtomicU64,
+    pub mcp_lifecycle: std::sync::Arc<tokio::sync::Mutex<()>>,
+    pub mcp_tail: Mutex<Option<std::sync::Arc<Mutex<Vec<u8>>>>>,
     /// Active embedded terminal sessions (PTY).
     pub terminals: Mutex<commands::terminal::TerminalMap>,
     /// Paper IDs currently being translated in background tasks.
@@ -183,6 +186,9 @@ pub fn run() {
                 log_buffer: log_buffer.clone(),
                 filter_handle: filter_handle.clone(),
                 mcp_child: Mutex::new(None),
+                mcp_generation: std::sync::atomic::AtomicU64::new(0),
+                mcp_lifecycle: std::sync::Arc::new(tokio::sync::Mutex::new(())),
+                mcp_tail: Mutex::new(None),
                 terminals: Mutex::new(commands::terminal::new_terminal_map()),
                 active_html_translations: Arc::new(Mutex::new(std::collections::HashSet::new())),
                 debug_mode: std::sync::atomic::AtomicBool::new(false),
@@ -261,7 +267,7 @@ pub fn run() {
             // Auto-start MCP server if enabled
             if config.mcp.enabled {
                 let app_handle4 = app.handle().clone();
-                let _ = commands::mcp::start_mcp_process(&app_handle4);
+                tauri::async_runtime::spawn(async move { let _ = commands::mcp::start_mcp_process(&app_handle4).await; });
             }
 
             // Auto-start Lab proxy if enabled and has configured providers
@@ -382,7 +388,8 @@ pub fn run() {
                 }
             }
         })
-        .invoke_handler(tauri::generate_handler![
+        .invoke_handler({
+            let handler = tauri::generate_handler![
             // ACP Agent commands
             commands::acp::acp_list_agents,
             commands::acp::acp_start_session,
@@ -633,7 +640,15 @@ commands::debug::push_frontend_log,
             commands::updater::update_updater_config,
             // Menu
             menu::set_menu_language,
-        ])
+        ];
+            move |invoke: tauri::ipc::Invoke<_>| {
+                if invoke.message.webview().label() != "main" {
+                    invoke.resolver.reject("Desktop commands require the trusted main WebView");
+                    return true;
+                }
+                handler(invoke)
+            }
+        })
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }

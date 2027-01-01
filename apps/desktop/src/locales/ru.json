@@ -677,6 +677,7 @@
 		"confirmWriteOpsDesc": "Требовать ручное подтверждение перед изменением библиотеки ИИ (добавление заметок, тегов и т.д.)",
 		"zoteroCompatDesc": "При включении Zoro слушает порт {{port}}, что позволяет расширению браузера Zotero сохранять статьи напрямую в Zoro.",
 		"status": "Статус",
+		"mcpAwaitingListener": "Ожидание HTTP-сервиса",
 		"mcpServer": "MCP-сервер",
 		"mcpBinaryNotFound": "MCP server binary (zoro-mcp) not found.",
 		"autoStartMcpDesc": "При включении MCP-сервер запускается автоматически вместе с приложением и останавливается при закрытии.",

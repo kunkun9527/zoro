@@ -677,6 +677,7 @@
 		"confirmWriteOpsDesc": "Manuelle Genehmigung erforderlich, bevor die AI Ihre Bibliothek ändert (Notizen, Tags hinzufügen usw.)",
 		"zoteroCompatDesc": "Wenn aktiviert, lauscht Zoro auf Port {{port}}, sodass die offizielle Zotero-Browsererweiterung Artikel direkt in Zoro statt in Zotero speichern kann.",
 		"status": "Status",
+		"mcpAwaitingListener": "Warte auf HTTP-Dienst",
 		"mcpServer": "MCP-Server",
 		"mcpBinaryNotFound": "MCP server binary (zoro-mcp) not found.",
 		"autoStartMcpDesc": "Wenn aktiviert, startet der MCP-Server automatisch mit der Desktop-App und stoppt beim Schließen der App.",

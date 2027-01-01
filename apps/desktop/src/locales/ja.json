@@ -677,6 +677,7 @@
 		"confirmWriteOpsDesc": "AIがライブラリを変更（ノートやタグの追加など）する前に手動承認を必要とする",
 		"zoteroCompatDesc": "有効にすると、Zoroはポート{{port}}でリッスンし、公式Zoteroブラウザ拡張機能がZoteroの代わりにZoroへ直接論文を保存できるようにします。",
 		"status": "ステータス",
+		"mcpAwaitingListener": "HTTP リスナーを待機中",
 		"mcpServer": "MCPサーバー",
 		"mcpBinaryNotFound": "MCP server binary (zoro-mcp) not found.",
 		"autoStartMcpDesc": "有効にすると、MCPサーバーはデスクトップアプリと共に自動的に起動し、アプリ終了時に停止します。",

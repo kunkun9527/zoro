@@ -679,6 +679,7 @@
 		"confirmWriteOpsDesc": "Require manual approval before the AI modifies your library (adding notes, tags, etc.)",
 		"zoteroCompatDesc": "When enabled, Zoro listens on port {{port}} so the official Zotero browser extension can save papers directly to Zoro instead of Zotero.",
 		"status": "Status",
+		"mcpAwaitingListener": "Waiting for HTTP listener",
 		"mcpServer": "MCP Server",
 		"mcpBinaryNotFound": "MCP server binary (zoro-mcp) not found. Make sure it is built and placed next to the application executable.",
 		"autoStartMcpDesc": "When enabled, the MCP server starts automatically with the desktop app and stops when the app closes.",

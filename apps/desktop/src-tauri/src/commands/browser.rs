@@ -96,6 +96,9 @@ pub async fn create_browser_webview(
         .ok_or_else(|| "Main window not found".to_string())?;
 
     let parsed_url: url::Url = url.parse().map_err(|e| format!("Invalid URL: {}", e))?;
+    if !matches!(parsed_url.scheme(), "http" | "https") {
+        return Err("Browser requires an HTTP(S) URL".into());
+    }
 
     let label_for_event = label.clone();
     let app_for_event = app.clone();
@@ -143,7 +146,7 @@ pub async fn create_browser_webview(
                 );
                 return false; // Block the fake navigation
             }
-            true
+            matches!(url.scheme(), "http" | "https" | "about")
         })
         .on_page_load(move |webview, payload| {
             if matches!(payload.event(), tauri::webview::PageLoadEvent::Finished) {
