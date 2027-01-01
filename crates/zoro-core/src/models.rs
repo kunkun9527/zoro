@@ -509,6 +509,9 @@ pub struct PdfTranslationConfig {
     /// Users can put any additional flags here (e.g. "--no-dual --skip-clean").
     #[serde(default = "default_extra_args")]
     pub extra_args: String,
+    /// Optional pre-tokenized arguments. The legacy text editor resets this on edit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extra_argv: Option<Vec<String>>,
 }
 
 fn default_babeldoc_command() -> String {
@@ -542,6 +545,7 @@ impl Default for PdfTranslationConfig {
             custom_model: String::new(),
             qps: default_qps(),
             extra_args: default_extra_args(),
+            extra_argv: None,
         }
     }
 }

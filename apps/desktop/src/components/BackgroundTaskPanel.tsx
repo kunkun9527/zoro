@@ -162,14 +162,21 @@ export function BackgroundTaskPanel() {
 										<div className="truncate text-foreground mt-0.5">
 											{task.paperTitle}
 										</div>
-										{task.message && task.status === "failed" && (
-											<div
-												className="text-red-500 mt-0.5 truncate"
-												title={task.message}
-											>
-												{task.message}
-											</div>
-										)}
+										{task.message &&
+											(task.status === "failed" ||
+												task.taskType === "pdf-translation") && (
+												<div
+													className={cn(
+														"mt-0.5 truncate",
+														task.status === "failed"
+															? "text-red-500"
+															: "text-muted-foreground",
+													)}
+													title={task.message}
+												>
+													{task.message}
+												</div>
+											)}
 									</div>
 									<button
 										type="button"

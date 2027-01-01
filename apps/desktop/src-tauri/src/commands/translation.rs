@@ -24,15 +24,14 @@ pub async fn get_translations(
     entity_type: String,
     entity_id: String,
 ) -> Result<Vec<TranslationResponse>, String> {
-    let db = state
-        .db
-        .lock()
-        .map_err(|e| format!("DB lock error: {}", e))?;
-    let config = state
+    let target_lang = state
         .config
         .lock()
-        .map_err(|e| format!("Config lock error: {}", e))?;
-    let target_lang = &config.general.native_lang;
+        .map_err(|e| format!("Config lock error: {e}"))?
+        .general
+        .native_lang
+        .clone();
+    let db = state.db.lock().map_err(|e| format!("DB lock error: {e}"))?;
 
     if target_lang.is_empty() {
         return Ok(Vec::new());
@@ -42,7 +41,7 @@ pub async fn get_translations(
         &db.conn,
         &entity_type,
         &entity_id,
-        target_lang,
+        &target_lang,
     )
     .map_err(|e| format!("DB error: {}", e))?;
 
@@ -73,15 +72,14 @@ pub async fn get_translations_batch(
     entity_type: String,
     entity_ids: Vec<String>,
 ) -> Result<Vec<BatchTranslationResponse>, String> {
-    let db = state
-        .db
-        .lock()
-        .map_err(|e| format!("DB lock error: {}", e))?;
-    let config = state
+    let target_lang = state
         .config
         .lock()
-        .map_err(|e| format!("Config lock error: {}", e))?;
-    let target_lang = &config.general.native_lang;
+        .map_err(|e| format!("Config lock error: {e}"))?
+        .general
+        .native_lang
+        .clone();
+    let db = state.db.lock().map_err(|e| format!("DB lock error: {e}"))?;
 
     if target_lang.is_empty() || entity_ids.is_empty() {
         return Ok(Vec::new());
@@ -91,7 +89,7 @@ pub async fn get_translations_batch(
         &db.conn,
         &entity_type,
         &entity_ids,
-        target_lang,
+        &target_lang,
     )
     .map_err(|e| format!("DB error: {}", e))?;
 
@@ -328,6 +326,7 @@ pub async fn get_ai_config(
             custom_model: config.ai.pdf_translation.custom_model.clone(),
             qps: config.ai.pdf_translation.qps,
             extra_args: config.ai.pdf_translation.extra_args.clone(),
+            extra_argv: config.ai.pdf_translation.extra_argv.clone(),
         },
         providers: {
             let mut providers: Vec<AiProviderResponse> = config
@@ -423,6 +422,7 @@ pub struct PdfTranslationConfigResponse {
     pub custom_model: String,
     pub qps: u32,
     pub extra_args: String,
+    pub extra_argv: Option<Vec<String>>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -522,6 +522,10 @@ pub async fn update_ai_config(
         }
         if let Some(v) = pdf.extra_args {
             config.ai.pdf_translation.extra_args = v;
+            config.ai.pdf_translation.extra_argv = None;
+        }
+        if let Some(argv) = pdf.extra_argv {
+            config.ai.pdf_translation.extra_argv = Some(argv);
         }
     }
     if let Some(tmd) = input.task_model_defaults {
@@ -655,6 +659,7 @@ pub struct UpdatePdfTranslationInput {
     pub custom_model: Option<String>,
     pub qps: Option<u32>,
     pub extra_args: Option<String>,
+    pub extra_argv: Option<Vec<String>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -892,7 +897,9 @@ fn resolve_command_path(cmd: &str) -> Option<std::path::PathBuf> {
         let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".to_string());
         if let Ok(output) = std::process::Command::new(&shell)
             .arg("-lc")
-            .arg(format!("which {}", cmd))
+            .arg("which \"$1\"")
+            .arg("zoro-which")
+            .arg(cmd)
             .output()
         {
             if output.status.success() {
@@ -1040,7 +1047,8 @@ pub async fn translate_pdf(
         let config = state
             .config
             .lock()
-            .map_err(|e| format!("Config lock error: {}", e))?;
+            .map_err(|e| format!("Config lock error: {}", e))?
+            .clone();
 
         if !config.ai.pdf_translation.enabled {
             return Err(
@@ -1120,14 +1128,22 @@ pub async fn translate_pdf(
         )
     };
 
+    let pdf_path = pdf_path.canonicalize().map_err(|e| e.to_string())?;
+    let paper_dir = paper_dir.canonicalize().map_err(|e| e.to_string())?;
+    if !pdf_path.starts_with(&paper_dir) || !pdf_path.is_file() {
+        return Err("Source PDF must be an existing file inside the paper directory".into());
+    }
     let lang_out = babeldoc_lang_out(&native_lang).to_string();
-    // Derive output filename from the source PDF stem: {stem}.{lang}.pdf
     let source_stem = pdf_path
         .file_stem()
         .and_then(|s| s.to_str())
         .unwrap_or("paper");
-    let output_filename = format!("{}.{}.pdf", source_stem, native_lang);
-    let output_path = paper_dir.join(&output_filename);
+    let task_uuid = uuid::Uuid::new_v4().simple().to_string();
+    let safe_language = native_lang
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+        .collect::<String>();
+    let output_filename = format!("{source_stem}.{safe_language}_{task_uuid}.pdf");
 
     let (api_key, base_url, model) = if pdf_cfg.use_ai_config {
         (ai_api_key, ai_base_url, ai_model)
@@ -1145,370 +1161,140 @@ pub async fn translate_pdf(
         );
     }
 
+    use zoro_metadata::translation_job::{
+        bounded_tail, collect_secret_values, find_translated_pdf, managed_extra_args,
+        parse_extra_argv, redact_tail, redacted_args,
+    };
+    let extra = pdf_cfg
+        .extra_argv
+        .clone()
+        .map(Ok)
+        .unwrap_or_else(|| parse_extra_argv(&pdf_cfg.extra_args))?;
+    let extra = managed_extra_args(extra)?;
     let pid = paper_id.clone();
-    let task_id = format!("pdf-translate-{}", pid);
+    let task_id = format!("pdf-translate-{task_uuid}");
     let cmd = pdf_cfg.babeldoc_command.clone();
     let qps = pdf_cfg.qps;
     let debug_mode = state.debug_mode.load(std::sync::atomic::Ordering::Relaxed);
     let db_handle = state.db.clone();
-    let output_filename_clone = output_filename.clone();
-
     tokio::spawn(async move {
-        let _ = app.emit(
-            "background-task",
-            serde_json::json!({
-                "task_id": task_id,
-                "paper_id": pid,
-                "paper_title": paper_title,
-                "task_type": "pdf-translation",
-                "status": "running",
-                "message": "Starting PDF translation…",
-            }),
-        );
-
-        // Build a temp output dir so babeldoc writes there.
-        // Clean up any stale files from previous runs first (e.g. debug-mode
-        // PDFs that were never properly cleaned up).
-        let temp_out = paper_dir.join("_babeldoc_temp");
-        let _ = std::fs::remove_dir_all(&temp_out);
-        let _ = std::fs::create_dir_all(&temp_out);
-
-        // Resolve the babeldoc command path (GUI apps may not have the user's PATH)
-        let resolved_cmd =
-            resolve_command_path(&cmd).unwrap_or_else(|| std::path::PathBuf::from(&cmd));
-
-        use std::process::Stdio;
-
-        // In debug mode, redirect babeldoc output to a log file and tail it
-        // for clean, complete lines. This avoids the fragmented output caused
-        // by the terminal-width line splitting when reading piped bytes.
-        let log_file_path = temp_out.join("babeldoc.log");
-
-        let mut command = tokio::process::Command::new(&resolved_cmd);
-
-        // Inject the user's shell PATH so babeldoc can find its own dependencies
-        if let Some(path) = get_shell_path() {
-            command.env("PATH", &path);
-        }
-
-        // Force babeldoc to use a very wide terminal so it doesn't wrap lines
-        command.env("COLUMNS", "9999");
-
-        command
-            .arg("--openai")
-            .arg("--openai-model")
-            .arg(&model)
-            .arg("--openai-base-url")
-            .arg(&base_url)
-            .arg("--openai-api-key")
-            .arg(&api_key)
-            .arg("--files")
-            .arg(&pdf_path)
-            .arg("--output")
-            .arg(&temp_out)
-            .arg("--lang-out")
-            .arg(&lang_out)
-            .arg("--qps")
-            .arg(qps.to_string())
-            .arg("--watermark-output-mode")
-            .arg("no_watermark");
-
-        // Append user-supplied extra arguments (e.g. "--no-dual --skip-clean")
-        let extra_args = pdf_cfg.extra_args.clone();
-        for token in extra_args.split_whitespace() {
-            command.arg(token);
-        }
-
-        if debug_mode {
-            command.arg("--debug").arg("--ignore-cache");
-        }
-
-        // Log the full command line for debugging (mask the API key)
-        {
-            let prog = resolved_cmd.to_string_lossy();
-            let args: Vec<String> = command
-                .as_std()
-                .get_args()
-                .map(|a| {
-                    let s = a.to_string_lossy().to_string();
-                    s
-                })
-                .collect();
-            // Mask --openai-api-key value (the arg right after the flag)
-            let mut masked = Vec::with_capacity(args.len());
-            let mut mask_next = false;
-            for arg in &args {
-                if mask_next {
-                    masked.push("***".to_string());
-                    mask_next = false;
-                } else if arg == "--openai-api-key" {
-                    masked.push(arg.clone());
-                    mask_next = true;
-                } else {
-                    masked.push(arg.clone());
-                }
-            }
-            tracing::debug!("[babeldoc] command: {} {}", prog, masked.join(" "));
-        }
-
-        // Create the log file and redirect stdout/stderr to it
-        let log_file = match std::fs::File::create(&log_file_path) {
-            Ok(f) => f,
-            Err(e) => {
-                let _ = app.emit(
-                    "background-task",
-                    serde_json::json!({
-                        "task_id": task_id,
-                        "paper_id": pid,
-                        "task_type": "pdf-translation",
-                        "status": "failed",
-                        "message": format!("Failed to create log file: {}", e),
-                    }),
-                );
-                return;
-            }
+        let notify = |status: &str, message: &str| {
+            let _ = app.emit(
+                "background-task",
+                serde_json::json!({
+                    "task_id": task_id, "paper_id": pid, "paper_title": paper_title,
+                    "task_type": "pdf-translation", "status": status, "message": message,
+                }),
+            );
         };
-        let log_file_clone = log_file.try_clone().unwrap();
-        command
-            .stdout(Stdio::from(log_file))
-            .stderr(Stdio::from(log_file_clone));
-
-        let spawn_result = command.spawn();
-
-        match spawn_result {
-            Ok(mut child) => {
-                // Spawn an async task that tails the log file, reading complete
-                // lines and forwarding them via tracing::debug!
-                let tail_log_path = log_file_path.clone();
-                let stop_flag = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-                let stop_flag_clone = stop_flag.clone();
-
-                let tail_task = tokio::spawn(async move {
-                    use tokio::io::AsyncBufReadExt;
-
-                    // Wait briefly for the file to be created / first bytes written
-                    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
-
-                    let file = match tokio::fs::File::open(&tail_log_path).await {
-                        Ok(f) => f,
-                        Err(_) => return,
-                    };
-                    let mut reader = tokio::io::BufReader::new(file);
-                    let mut line = String::new();
-
-                    loop {
-                        line.clear();
-                        match reader.read_line(&mut line).await {
-                            Ok(0) => {
-                                // EOF — check if the process has finished
-                                if stop_flag_clone.load(std::sync::atomic::Ordering::Relaxed) {
-                                    // Do one final drain pass
-                                    loop {
-                                        line.clear();
-                                        match reader.read_line(&mut line).await {
-                                            Ok(0) | Err(_) => break,
-                                            Ok(_) => {
-                                                let trimmed = line.trim();
-                                                if !trimmed.is_empty() {
-                                                    tracing::debug!("[babeldoc] {}", trimmed);
-                                                }
-                                            }
-                                        }
-                                    }
-                                    break;
-                                }
-                                // Process still running — wait a bit and retry
-                                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-                            }
-                            Ok(_) => {
-                                let trimmed = line.trim();
-                                if !trimmed.is_empty() {
-                                    tracing::debug!("[babeldoc] {}", trimmed);
-                                }
-                            }
-                            Err(_) => break,
-                        }
-                    }
-                });
-
-                // Wait for the process to finish
-                let status = child.wait().await;
-                // Signal the tail task to stop and drain remaining lines
-                stop_flag.store(true, std::sync::atomic::Ordering::Relaxed);
-                let _ = tail_task.await;
-
-                // Read stderr content from the log file for error reporting
-                let stderr_str = std::fs::read_to_string(&log_file_path).unwrap_or_default();
-
-                match status {
-                    Ok(exit_status) if exit_status.success() => {
-                        // BabelDOC outputs translated file(s) in the temp dir — find the translated PDF
-                        let found = find_translated_pdf(&temp_out);
-                        match found {
-                            Some(src) => {
-                                if let Err(e) = std::fs::rename(&src, &output_path) {
-                                    if let Err(e2) = std::fs::copy(&src, &output_path) {
-                                        let _ = app.emit(
-                                        "background-task",
-                                        serde_json::json!({
-                                            "task_id": task_id,
-                                            "paper_id": pid,
-                                            "task_type": "pdf-translation",
-                                            "status": "failed",
-                                            "message": format!("Failed to move output: {} / {}", e, e2),
-                                        }),
-                                    );
-                                        let _ = std::fs::remove_dir_all(&temp_out);
-                                        return;
-                                    }
-                                }
-                                let _ = std::fs::remove_dir_all(&temp_out);
-
-                                // Register the translated PDF as an attachment in DB
-                                let file_size =
-                                    std::fs::metadata(&output_path).map(|m| m.len() as i64).ok();
-                                if let Ok(db) = db_handle.lock() {
-                                    let _ = attachments::insert_attachment(
-                                        &db.conn,
-                                        &pid,
-                                        &output_filename_clone,
-                                        "pdf",
-                                        Some("application/pdf"),
-                                        file_size,
-                                        &output_filename_clone,
-                                        "pdf-translation",
-                                    );
-                                }
-
-                                let _ = app.emit(
-                                    "background-task",
-                                    serde_json::json!({
-                                        "task_id": task_id,
-                                        "paper_id": pid,
-                                        "task_type": "pdf-translation",
-                                        "status": "completed",
-                                        "message": "PDF translation completed",
-                                    }),
-                                );
-
-                                // Emit dedicated completion event for UI to refresh
-                                let _ = app.emit(
-                                    "pdf-translation-complete",
-                                    serde_json::json!({
-                                        "paperId": pid,
-                                        "outputFilename": output_filename_clone,
-                                        "status": "completed",
-                                    }),
-                                );
-
-                                // Emit paper-updated so the library list refreshes
-                                let _ = app.emit(
-                                    "paper-updated",
-                                    serde_json::json!({
-                                        "paperId": pid,
-                                    }),
-                                );
-                            }
-                            None => {
-                                let _ = std::fs::remove_dir_all(&temp_out);
-                                let _ = app.emit(
-                                "background-task",
-                                serde_json::json!({
-                                    "task_id": task_id,
-                                    "paper_id": pid,
-                    "task_type": "pdf-translation",
-                                    "status": "failed",
-                                    "message": "PDF translation server finished but no translated PDF found in output",
-                                }),
-                            );
-                            }
-                        }
-                    }
-                    Ok(exit_status) => {
-                        let _ = std::fs::remove_dir_all(&temp_out);
-                        let msg = if stderr_str.len() > 300 {
-                            format!("{}…", &stderr_str[..300])
-                        } else {
-                            stderr_str
-                        };
-                        let _ = app.emit(
-                            "background-task",
-                            serde_json::json!({
-                                "task_id": task_id,
-                                "paper_id": pid,
-                                "task_type": "pdf-translation",
-                                "status": "failed",
-                                "message": format!("PDF translation server exited with code {}: {}", exit_status, msg),
-                            }),
-                        );
-                    }
-                    Err(e) => {
-                        let _ = std::fs::remove_dir_all(&temp_out);
-                        let _ = app.emit(
-                            "background-task",
-                            serde_json::json!({
-                                "task_id": task_id,
-                                "paper_id": pid,
-                                "task_type": "pdf-translation",
-                                "status": "failed",
-                                "message": format!("Failed to wait for PDF translation server: {}", e),
-                            }),
-                        );
-                    }
-                }
+        notify("running", "Starting PDF translation…");
+        let temp_out = paper_dir.join(format!("_babeldoc_job_{task_uuid}"));
+        let result: Result<String, String> = async {
+            use sha2::{Digest, Sha256};
+            use std::process::Stdio;
+            std::fs::create_dir(&temp_out).map_err(|e| e.to_string())?;
+            // Snapshot the actual source so a concurrent agent edit cannot change the job input.
+            let snapshot = temp_out.join(pdf_path.file_name().ok_or("Missing source name")?);
+            std::fs::copy(&pdf_path,&snapshot).map_err(|e| e.to_string())?;
+            let source_digest = file_sha256(&snapshot)?;
+            let resolved_cmd = resolve_command_path(&cmd).ok_or("PDF translation executable not found")?;
+            let shell_path = get_shell_path();
+            let mut version_command = tokio::process::Command::new(&resolved_cmd);
+            if let Some(path) = &shell_path { version_command.env("PATH",path); }
+            version_command.arg("--version").kill_on_drop(true);
+            let engine_version = match tokio::time::timeout(std::time::Duration::from_secs(10),version_command.output()).await {
+                Ok(Ok(out)) if out.status.success() => String::from_utf8_lossy(&out.stdout).trim().chars().take(160).collect::<String>(),
+                _ => "unknown".into(),
+            };
+            let output_dir = temp_out.join("output");
+            std::fs::create_dir(&output_dir).map_err(|e| e.to_string())?;
+            let mut command = tokio::process::Command::new(&resolved_cmd);
+            if let Some(path) = shell_path { command.env("PATH",path); }
+            command.env("COLUMNS","9999").arg("--openai")
+                .arg("--openai-model").arg(&model)
+                .arg("--openai-base-url").arg(&base_url)
+                .arg("--openai-api-key").arg(&api_key)
+                .arg("--files").arg(&snapshot)
+                .arg("--output").arg(&output_dir)
+                .arg("--lang-out").arg(&lang_out)
+                .arg("--qps").arg(qps.to_string())
+                .arg("--watermark-output-mode").arg("no_watermark")
+                .arg("--no-dual")
+                .args(&extra);
+            if debug_mode { command.arg("--debug").arg("--ignore-cache"); }
+            // Never log the argv, stdout or stderr before scrubbing. Unknown engine
+            // flags may carry secrets, so only an exit code and sanitized tail escape.
+            let mut secrets = collect_secret_values(&extra);
+            secrets.push(api_key.clone());
+            secrets.push(base_url.clone());
+            let mut child = command.stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true)
+                .spawn().map_err(|e| format!("Failed to run PDF translation server: {e}"))?;
+            let out = child.stdout.take().ok_or("Missing stdout")?;
+            let err = child.stderr.take().ok_or("Missing stderr")?;
+            let (status, _, tail) = tokio::join!(child.wait(), bounded_tail(out), bounded_tail(err));
+            let status = status.map_err(|e| e.to_string())?;
+            if !status.success() {
+                return Err(format!("PDF translator exited: {status}; {}", redact_tail(&tail, &secrets)));
             }
-            Err(e) => {
-                let _ = std::fs::remove_dir_all(&temp_out);
-                let _ = app.emit(
-                    "background-task",
-                    serde_json::json!({
-                        "task_id": task_id,
-                        "paper_id": pid,
-                        "task_type": "pdf-translation",
-                        "status": "failed",
-                        "message": format!("Failed to run PDF translation server: {}. Is it installed?", e),
-                    }),
-                );
+            let candidate = find_translated_pdf(&output_dir).ok_or("No unique monolingual translated PDF in job output")?;
+            let a = snapshot.clone(); let b = candidate.clone();
+            let quality = tokio::task::spawn_blocking(move || zoro_metadata::pdf_quality::inspect(&a,&b)).await.map_err(|e| e.to_string())?;
+            let config_fingerprint = format!("{:x}", Sha256::digest(serde_json::to_vec(&(&model,&lang_out,qps,debug_mode,redacted_args(&extra))).map_err(|e| e.to_string())?));
+            let output_filename = if quality.verdict == zoro_metadata::pdf_quality::Verdict::Unchecked {
+                output_filename.replace(&task_uuid,&format!("unchecked_{task_uuid}"))
+            } else { output_filename.clone() };
+            let output_path = paper_dir.join(&output_filename);
+            let provenance = serde_json::json!({
+                "task_id":task_id,"source_sha256": source_digest,"engine_path":resolved_cmd,
+                "engine_version":redact_tail(engine_version.as_bytes(),&secrets),"config_fingerprint":config_fingerprint,
+                "artifact_type":"mono","quality":quality,"output":output_filename,
+            });
+            std::fs::write(temp_out.join("provenance.json"),serde_json::to_vec_pretty(&provenance).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;
+            use zoro_metadata::pdf_quality::Verdict;
+            if matches!(quality.verdict,Verdict::Invalid|Verdict::Suspect) {
+                return Err(format!("Candidate rejected: {}. Original and previous translations are retained.", quality.reasons.join("; ")));
             }
+            if file_sha256(&pdf_path)? != source_digest {
+                return Err("Original changed during translation; candidate retained".into());
+            }
+            // Versioned final names never replace an open or previously verified file.
+            // Register only after the exact candidate exists; preserve output on any failure.
+            let db = db_handle.lock().map_err(|e| format!("DB lock error: {e}"))?;
+            zoro_storage::paper_dir::publish_translation(&db,&pid,&candidate,&output_path,&provenance.to_string()).map_err(|e| e.to_string())?;
+            let quality_message = if quality.verdict == Verdict::Unchecked { "PDF translation saved; some page checks were unavailable".to_string() }
+                else if !quality.reasons.is_empty() { format!("PDF translation completed with warnings: {}",quality.reasons.join("; ")) }
+                else { "PDF translation completed (structural checks passed)".into() };
+            let _ = app.emit("pdf-translation-complete",serde_json::json!({"paperId":pid,"outputFilename":output_filename,"status":"completed"}));
+            let _ = app.emit("paper-updated", serde_json::json!({"paperId":pid}));
+            // Job directory contains only this specific task. Cleanup after confirmed registration.
+            if let Err(error)=std::fs::remove_dir_all(&temp_out) { tracing::warn!(%error,"Could not remove completed PDF job directory"); }
+            Ok(quality_message)
+        }.await;
+        match result {
+            Ok(message) => notify("completed", &message),
+            Err(error) => notify(
+                "failed",
+                &format!("{error}. Job retained at {}", temp_out.display()),
+            ),
         }
     });
-
     Ok(())
 }
 
-/// Find the translated PDF output by PDF translation server in the temp directory.
-/// PDF translation server typically creates files like `paper_translated.pdf` or `paper_dual.pdf`.
-fn find_translated_pdf(dir: &std::path::Path) -> Option<std::path::PathBuf> {
-    let entries = std::fs::read_dir(dir).ok()?;
-    let mut pdfs: Vec<std::path::PathBuf> = entries
-        .filter_map(|e| e.ok())
-        .map(|e| e.path())
-        .filter(|p| {
-            p.extension()
-                .and_then(|e| e.to_str())
-                .map(|e| e.eq_ignore_ascii_case("pdf"))
-                .unwrap_or(false)
-        })
-        .collect();
-
-    // Prefer files with "translated" or "dual" in the name
-    pdfs.sort_by(|a, b| {
-        let a_name = a
-            .file_name()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .to_lowercase();
-        let b_name = b
-            .file_name()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .to_lowercase();
-        let a_prio = a_name.contains("translate");
-        let b_prio = b_name.contains("translate");
-        b_prio.cmp(&a_prio)
-    });
-
-    pdfs.into_iter().next()
+fn file_sha256(path: &std::path::Path) -> Result<String, String> {
+    use sha2::{Digest, Sha256};
+    use std::io::Read;
+    let mut file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+    let mut hash = Sha256::new();
+    let mut buf = [0; 65536];
+    loop {
+        let n = file.read(&mut buf).map_err(|e| e.to_string())?;
+        if n == 0 {
+            break;
+        }
+        hash.update(&buf[..n]);
+    }
+    Ok(format!("{:x}", hash.finalize()))
 }
 
 // --- Helpers ---
