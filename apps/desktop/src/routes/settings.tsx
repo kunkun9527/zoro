@@ -1784,7 +1784,7 @@ export function Settings() {
 		}
 	};
 
-	const handlePdfTranslationSave = async () => {
+	const handlePdfTranslationSave = useCallback(async () => {
 		const revision = pdfFence.current.current;
 		if (revision === pdfFence.current.saved) return;
 		const payload = {
@@ -1814,7 +1814,7 @@ export function Settings() {
 		};
 		pdfSaveQueue.current = pdfSaveQueue.current.then(save, save);
 		await pdfSaveQueue.current;
-	};
+	}, [pdfEnabled, pdfBabeldocCmd, pdfUseAiConfig, pdfCustomApiKey, pdfCustomBaseUrl, pdfCustomModel, pdfQps, pdfExtraArgs, fetchAiConfig]);
 
 	const handleMcpSave = async () => {
 		setMcpSaving(true);
@@ -1862,7 +1862,7 @@ export function Settings() {
 
 	// Auto-save: PDF Translation (debounce 1500ms)
 	useEffect(() => {
-		if (!pdfConfigLoadedRef.current) return;
+		if (!pdfHydrated || !pdfConfigLoadedRef.current) return;
 		if (pdfSaveTimerRef.current) clearTimeout(pdfSaveTimerRef.current);
 		pdfSaveTimerRef.current = setTimeout(() => {
 			handlePdfTranslationSave();
@@ -1870,16 +1870,7 @@ export function Settings() {
 		return () => {
 			if (pdfSaveTimerRef.current) clearTimeout(pdfSaveTimerRef.current);
 		};
-	}, [pdfHydrated,
-		pdfEnabled,
-		pdfBabeldocCmd,
-		pdfUseAiConfig,
-		pdfCustomApiKey,
-		pdfCustomBaseUrl,
-		pdfCustomModel,
-		pdfQps,
-		pdfExtraArgs,
-	]);
+	}, [pdfHydrated, handlePdfTranslationSave]);
 
 	// Auto-save: Chat (debounce 1500ms)
 	useEffect(() => {
