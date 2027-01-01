@@ -283,3 +283,9 @@ INSERT INTO papers_fts(papers_fts) VALUES('rebuild');
 - [Data Model & API Reference](data-model.md) -- Database schema and command API
 - [Browser Extension](browser-extension.md) -- Extension development
 - [Contributing Guide](contributing.md) -- How to contribute
+
+## Offline PDF and state regressions
+
+Run `cargo test --workspace --exclude zoro-desktop --locked` and `cargo clippy --workspace --exclude zoro-desktop --all-targets --all-features --locked -- -D warnings` where Linux GUI development libraries are unavailable; these do not replace full desktop verification on supported machines. The synthetic PDF fixture creates inline masks, vector geometry, malformed bytes, and a large font stream at test time; no copyrighted PDF is included. For an authorized pair on your own disk, `cargo run -p zoro-metadata --example quality_probe -- SOURCE CANDIDATE` prints structural metrics. `pnpm --filter @zoro/desktop test` uses Node's built-in test runner (Node 22.18+ / 24 with TypeScript type stripping), no model or network.
+
+Legacy `ai.pdf_translation.extra_args` supports balanced single/double quotes and preserves ordinary Windows backslashes. Advanced configurations may set `extra_argv` as a TOML string array; editing the legacy text field switches back to parsing it. The host owns input, output, target language, provider and monolingual full-document publication. Options overriding those managed arguments are not silently forwarded. Unknown engine options otherwise pass through. A 64 MiB per-page decoded-content budget and 32-level Form inspection depth prevent pathological PDFs from making inspection unbounded; exceeding either yields unchecked. Suspect detection is intentionally conservative: a large loss of drawing operators combined with image/text loss or a previously populated page becoming empty. Growth above 5x and 8 MiB is an inspection warning, not proof of corruption.

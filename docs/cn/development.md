@@ -285,3 +285,9 @@ export RUSTC_WRAPPER=sccache
 ```bash
 rm -rf ~/.zoro
 ```
+
+## 离线 PDF 与状态回归
+
+Linux 缺 GUI 开发库时运行 `cargo test --workspace --exclude zoro-desktop --locked` 和 `cargo clippy --workspace --exclude zoro-desktop --all-targets --all-features --locked -- -D warnings`；不能代替有相应依赖的平台全桌面验证。合成 PDF 测试运行时产生内联图像遮罩、矢量几何、损坏文件及大字体流，无版权论文。用户本机授权文件对可用 `cargo run -p zoro-metadata --example quality_probe -- SOURCE CANDIDATE` 输出结构检查。前端 `pnpm --filter @zoro/desktop test` 使用 Node 内置测试运行器（Node 22.18+ 或 24 的 TS 类型擦除），无需模型或网络。
+
+旧 `ai.pdf_translation.extra_args` 支持配对单双引号并保留普通 Windows 反斜线；高级配置可用 TOML 字符串数组 `extra_argv`，编辑旧文本栏时恢复文本解析模式。宿主管理输入、输出、语言、provider 与完整单语产物，重复受管项不透传，其余未知引擎选项正常向前兼容。每页 64 MiB 解码内容预算与 32 层 Form 递归检查用于防病态 PDF 无界消耗；超出视为未检查。缺失判定保守：显著丢失绘图且伴随图像/文本减少，或原本有内容的页面完全变空。5 倍且增加 8 MiB 的体积增长仅作检查警示，不直接断言损坏。
