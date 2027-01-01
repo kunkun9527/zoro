@@ -1245,7 +1245,7 @@ pub async fn translate_pdf(
             } else { output_filename.clone() };
             let output_path = paper_dir.join(&output_filename);
             let provenance = serde_json::json!({
-                "task_id":task_id,"source_sha256": source_digest,"engine_path":resolved_cmd,
+                "task_id":task_id,"source_sha256": source_digest,"source_path": pdf_path.strip_prefix(&paper_dir).ok().map(|p|p.to_string_lossy().into_owned()), "engine_path":resolved_cmd.to_string_lossy(),
                 "engine_version":redact_tail(engine_version.as_bytes(),&secrets),"config_fingerprint":config_fingerprint,
                 "artifact_type":"mono","quality":quality,"output":output_filename,
             });

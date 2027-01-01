@@ -709,6 +709,7 @@ export function Settings() {
 	const mcpConfigLoadedRef = useRef(false);
 	const storageInfoLoadedRef = useRef(false);
 	const pdfConfigLoadedRef = useRef(false);
+	const [pdfHydrated, setPdfHydrated] = useState(false);
 	const pdfFence = useRef(new RevisionFence());
 	const pdfSaveQueue = useRef<Promise<void>>(Promise.resolve());
 	const pdfArgsEdited = useRef(false);
@@ -1074,6 +1075,7 @@ export function Settings() {
 			}
 			aiConfigLoadedRef.current = true;
 			pdfConfigLoadedRef.current = true;
+			setPdfHydrated(true);
 		} catch (err) {
 			logger.error("settings", "Failed to load AI config", err);
 		}
@@ -1868,7 +1870,7 @@ export function Settings() {
 		return () => {
 			if (pdfSaveTimerRef.current) clearTimeout(pdfSaveTimerRef.current);
 		};
-	}, [
+	}, [pdfHydrated,
 		pdfEnabled,
 		pdfBabeldocCmd,
 		pdfUseAiConfig,
