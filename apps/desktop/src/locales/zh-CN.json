@@ -679,6 +679,7 @@
 		"confirmWriteOpsDesc": "AI 修改你的文库（添加笔记、标签等）前需要手动批准",
 		"zoteroCompatDesc": "启用后，Zoro 将监听端口 {{port}}，使官方 Zotero 浏览器扩展可以直接将论文保存到 Zoro 而非 Zotero。",
 		"status": "状态",
+		"mcpAwaitingListener": "等待 HTTP 服务就绪",
 		"mcpServer": "MCP 服务器",
 		"mcpBinaryNotFound": "未找到 MCP 服务器二进制文件 (zoro-mcp)。请确保已编译并放置在应用程序可执行文件旁边。",
 		"autoStartMcpDesc": "启用后，MCP 服务器会随桌面应用自动启动，并在应用关闭时停止。",

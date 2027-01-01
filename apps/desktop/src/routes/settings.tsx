@@ -2,6 +2,7 @@
 // Licensed under the AGPL-3.0 license.
 // See LICENSE file in the project root for full license information.
 
+import { RevisionFence } from "@/lib/revisionFence";
 import { ZoteroImportDialog } from "@/components/library/ZoteroImportDialog";
 import { KeyboardShortcutsSettings } from "@/components/KeyboardShortcutsSettings";
 import { Badge } from "@/components/ui/badge";
@@ -173,7 +174,11 @@ const NAV_GROUPS: NavGroup[] = [
 				icon: Globe,
 			},
 			{ id: "subscriptions", labelKey: "settings.navSubscriptions", icon: Rss },
-			{ id: "storage-sync", labelKey: "settings.navStorageSync", icon: HardDrive },
+			{
+				id: "storage-sync",
+				labelKey: "settings.navStorageSync",
+				icon: HardDrive,
+			},
 			{ id: "about", labelKey: "settings.navAbout", icon: Info },
 		],
 	},
@@ -616,7 +621,9 @@ export function Settings() {
 	);
 
 	// Read initial section from tab's settingsSection (e.g. navigating from reader)
-	const settingsTab = useTabStore((s) => s.tabs.find((tab) => tab.id === "settings"));
+	const settingsTab = useTabStore((s) =>
+		s.tabs.find((tab) => tab.id === "settings"),
+	);
 	const [section, setSection] = useState<SettingsSection>(
 		(settingsTab?.settingsSection as SettingsSection) || "ai-general",
 	);
@@ -694,12 +701,21 @@ export function Settings() {
 	const pdfSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 	const chatSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 	const mcpSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-	const retentionSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+	const retentionSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
+		null,
+	);
 	const aiConfigLoadedRef = useRef(false);
 	const chatConfigLoadedRef = useRef(false);
 	const mcpConfigLoadedRef = useRef(false);
 	const storageInfoLoadedRef = useRef(false);
 	const pdfConfigLoadedRef = useRef(false);
+	const [pdfHydrated, setPdfHydrated] = useState(false);
+	const pdfFence = useRef(new RevisionFence());
+	const pdfSaveQueue = useRef<Promise<void>>(Promise.resolve());
+	const pdfArgsEdited = useRef(false);
+	const markPdfDirty = () => {
+		pdfFence.current.edit();
+	};
 	const [proxyTestUrl, setProxyTestUrl] = useState("https://www.google.com");
 	const [proxyTesting, setProxyTesting] = useState(false);
 	const [proxyTestResult, setProxyTestResult] = useState<{
@@ -890,7 +906,9 @@ export function Settings() {
 	const [mcpStarting, setMcpStarting] = useState(false);
 
 	// CLI state
-	const [cliStatus, setCliStatus] = useState<commands.CliStatusResponse | null>(null);
+	const [cliStatus, setCliStatus] = useState<commands.CliStatusResponse | null>(
+		null,
+	);
 	const [cliLoading, setCliLoading] = useState(false);
 
 	// Subscription toggling/refreshing
@@ -947,6 +965,7 @@ export function Settings() {
 	}, []);
 
 	const loadAiConfig = useCallback(async () => {
+		const pdfToken = pdfFence.current.startRead();
 		try {
 			const config = await commands.getAiConfig();
 			setAiConfig(config);
@@ -959,13 +978,16 @@ export function Settings() {
 			setHtmlConcurrency(config.htmlConcurrency || 8);
 			setGlossaryEnabled(config.glossaryEnabled ?? true);
 			setGlossaryThreshold(config.glossaryThreshold ?? 5);
-			setPdfEnabled(config.pdfTranslation.enabled);
-			setPdfBabeldocCmd(config.pdfTranslation.babeldocCommand || "babeldoc");
-			setPdfUseAiConfig(config.pdfTranslation.useAiConfig);
-			setPdfCustomBaseUrl(config.pdfTranslation.customBaseUrl);
-			setPdfCustomModel(config.pdfTranslation.customModel);
-			setPdfQps(config.pdfTranslation.qps || 4);
-			setPdfExtraArgs(config.pdfTranslation.extraArgs ?? "--no-dual");
+			if (pdfFence.current.canApply(pdfToken)) {
+				setPdfEnabled(config.pdfTranslation.enabled);
+				setPdfBabeldocCmd(config.pdfTranslation.babeldocCommand || "babeldoc");
+				setPdfUseAiConfig(config.pdfTranslation.useAiConfig);
+				setPdfCustomBaseUrl(config.pdfTranslation.customBaseUrl);
+				setPdfCustomModel(config.pdfTranslation.customModel);
+				setPdfQps(config.pdfTranslation.qps || 4);
+				setPdfExtraArgs(config.pdfTranslation.extraArgs ?? "--no-dual");
+			}
+
 			setPendingProviderKeys({});
 
 			// Load global default model
@@ -1053,6 +1075,7 @@ export function Settings() {
 			}
 			aiConfigLoadedRef.current = true;
 			pdfConfigLoadedRef.current = true;
+			setPdfHydrated(true);
 		} catch (err) {
 			logger.error("settings", "Failed to load AI config", err);
 		}
@@ -1092,24 +1115,44 @@ export function Settings() {
 	}, []);
 
 	useEffect(() => {
-		commands.getConnectorStatus().then(setConnectorStatus).catch((e: unknown) => logger.error("settings", "Failed to get connector status", e));
-		commands.getLogConfig().then((cfg) => {
+		commands
+			.getConnectorStatus()
+			.then(setConnectorStatus)
+			.catch((e: unknown) =>
+				logger.error("settings", "Failed to get connector status", e),
+			);
+		commands
+			.getLogConfig()
+			.then((cfg) => {
 			setLogToFile(cfg.logToFile);
 			setLogRetentionDays(cfg.logRetentionDays);
 			setLogConfigLoaded(true);
-		}).catch((e: unknown) => logger.error("settings", "Failed to load log config", e));
-		commands.getProxyConfig().then((cfg) => {
+			})
+			.catch((e: unknown) =>
+				logger.error("settings", "Failed to load log config", e),
+			);
+		commands
+			.getProxyConfig()
+			.then((cfg) => {
 			setProxyEnabled(cfg.enabled);
 			setProxyUrl(cfg.url);
 			setProxyNoProxy(cfg.noProxy);
 			setProxyConfigLoaded(true);
-		}).catch((e: unknown) => logger.error("settings", "Failed to load proxy config", e));
-		commands.getHtmlFetchConfig().then((cfg) => {
+			})
+			.catch((e: unknown) =>
+				logger.error("settings", "Failed to load proxy config", e),
+			);
+		commands
+			.getHtmlFetchConfig()
+			.then((cfg) => {
 			setAutoFetchArxivHtml(cfg.autoFetchArxivHtml);
 			setHtmlFetchConcurrency(cfg.htmlFetchConcurrency);
 			setHtmlFetchDelaySecs(cfg.htmlFetchDelaySecs);
 			setHtmlFetchConfigLoaded(true);
-		}).catch((e: unknown) => logger.error("settings", "Failed to load HTML fetch config", e));
+			})
+			.catch((e: unknown) =>
+				logger.error("settings", "Failed to load HTML fetch config", e),
+			);
 		fetchSubscriptions();
 		fetchStorageInfo();
 		fetchSyncStatus();
@@ -1124,7 +1167,13 @@ export function Settings() {
 			commands
 				.getConnectorStatus()
 				.then(setConnectorStatus)
-				.catch((e: unknown) => logger.error("settings", "Failed to get connector status on zotero error", e));
+				.catch((e: unknown) =>
+					logger.error(
+						"settings",
+						"Failed to get connector status on zotero error",
+						e,
+					),
+				);
 		});
 		return () => {
 			unlistenZoteroError.then((fn) => fn());
@@ -1198,7 +1247,11 @@ export function Settings() {
 							}
 						}
 					} catch (fetchErr) {
-					logger.warn("settings", "Failed to fetch models from proxy /v1/models", fetchErr);
+						logger.warn(
+							"settings",
+							"Failed to fetch models from proxy /v1/models",
+							fetchErr,
+						);
 					}
 					if (modelIds.length > 0) {
 						labProxy = {
@@ -1249,7 +1302,11 @@ export function Settings() {
 				// Reload AI config to pick up the new models in UI
 				await loadAiConfig();
 			} catch (err) {
-				logger.error("settings", "Failed to sync lab proxy provider to AI config", err);
+				logger.error(
+					"settings",
+					"Failed to sync lab proxy provider to AI config",
+					err,
+				);
 			}
 		};
 		syncLabProxyProvider();
@@ -1592,7 +1649,11 @@ export function Settings() {
 						}
 					}
 				} catch (fetchErr) {
-				logger.warn("settings", "Failed to fetch proxy models during save", fetchErr);
+					logger.warn(
+						"settings",
+						"Failed to fetch proxy models during save",
+						fetchErr,
+					);
 				}
 			}
 
@@ -1723,11 +1784,10 @@ export function Settings() {
 		}
 	};
 
-	const handlePdfTranslationSave = async () => {
-		setPdfSaving(true);
-		try {
-			await commands.updateAiConfig({
-				pdfTranslation: {
+	const handlePdfTranslationSave = useCallback(async () => {
+		const revision = pdfFence.current.current;
+		if (revision === pdfFence.current.saved) return;
+		const payload = {
 					enabled: pdfEnabled,
 					babeldocCommand: pdfBabeldocCmd,
 					useAiConfig: pdfUseAiConfig,
@@ -1735,18 +1795,26 @@ export function Settings() {
 					customBaseUrl: pdfCustomBaseUrl,
 					customModel: pdfCustomModel,
 					qps: pdfQps,
-					extraArgs: pdfExtraArgs,
-				},
-			});
+			extraArgs: pdfArgsEdited.current ? pdfExtraArgs : undefined,
+		};
+		const save = async () => {
+			setPdfSaving(true);
+			try {
+				await commands.updateAiConfig({ pdfTranslation: payload });
+				if (pdfFence.current.ack(revision)) {
+					pdfArgsEdited.current = false;
 			setPdfCustomApiKey("");
-			await loadAiConfig();
 			await fetchAiConfig();
+				}
 		} catch (err) {
 			logger.error("settings", "Failed to save PDF translation config", err);
 		} finally {
 			setPdfSaving(false);
 		}
-	};
+		};
+		pdfSaveQueue.current = pdfSaveQueue.current.then(save, save);
+		await pdfSaveQueue.current;
+	}, [pdfEnabled, pdfBabeldocCmd, pdfUseAiConfig, pdfCustomApiKey, pdfCustomBaseUrl, pdfCustomModel, pdfQps, pdfExtraArgs, fetchAiConfig]);
 
 	const handleMcpSave = async () => {
 		setMcpSaving(true);
@@ -1773,14 +1841,28 @@ export function Settings() {
 		return () => {
 			if (aiSaveTimerRef.current) clearTimeout(aiSaveTimerRef.current);
 		};
-	}, [aiNativeLang, customNativeLang, aiAutoTranslate, globalDefaultModel,
-		taskQuickModel, taskNormalModel, taskHeavyModel, taskGlossaryModel,
-		promptTitleSystem, promptTitleUser, promptAbstractSystem, promptAbstractUser,
-		htmlConcurrency, aiProviders, glossaryEnabled, glossaryThreshold]);
+	}, [
+		aiNativeLang,
+		customNativeLang,
+		aiAutoTranslate,
+		globalDefaultModel,
+		taskQuickModel,
+		taskNormalModel,
+		taskHeavyModel,
+		taskGlossaryModel,
+		promptTitleSystem,
+		promptTitleUser,
+		promptAbstractSystem,
+		promptAbstractUser,
+		htmlConcurrency,
+		aiProviders,
+		glossaryEnabled,
+		glossaryThreshold,
+	]);
 
 	// Auto-save: PDF Translation (debounce 1500ms)
 	useEffect(() => {
-		if (!pdfConfigLoadedRef.current) return;
+		if (!pdfHydrated || !pdfConfigLoadedRef.current) return;
 		if (pdfSaveTimerRef.current) clearTimeout(pdfSaveTimerRef.current);
 		pdfSaveTimerRef.current = setTimeout(() => {
 			handlePdfTranslationSave();
@@ -1788,8 +1870,7 @@ export function Settings() {
 		return () => {
 			if (pdfSaveTimerRef.current) clearTimeout(pdfSaveTimerRef.current);
 		};
-	}, [pdfEnabled, pdfBabeldocCmd, pdfUseAiConfig, pdfCustomApiKey,
-		pdfCustomBaseUrl, pdfCustomModel, pdfQps, pdfExtraArgs]);
+	}, [pdfHydrated, handlePdfTranslationSave]);
 
 	// Auto-save: Chat (debounce 1500ms)
 	useEffect(() => {
@@ -2093,7 +2174,14 @@ export function Settings() {
 											<button
 												type="button"
 												className="flex items-center justify-center size-7 rounded-md border text-sm hover:bg-accent transition-colors disabled:opacity-40"
-												onClick={() => setUiScale(Math.max(0.5, Math.round((uiScale - 0.05) * 20) / 20))}
+												onClick={() =>
+													setUiScale(
+														Math.max(
+															0.5,
+															Math.round((uiScale - 0.05) * 20) / 20,
+														),
+													)
+												}
 												disabled={uiScale <= 0.5}
 											>
 												−
@@ -2109,7 +2197,11 @@ export function Settings() {
 											<button
 												type="button"
 												className="flex items-center justify-center size-7 rounded-md border text-sm hover:bg-accent transition-colors disabled:opacity-40"
-												onClick={() => setUiScale(Math.min(2, Math.round((uiScale + 0.05) * 20) / 20))}
+												onClick={() =>
+													setUiScale(
+														Math.min(2, Math.round((uiScale + 0.05) * 20) / 20),
+													)
+												}
 												disabled={uiScale >= 2}
 											>
 												+
@@ -2546,9 +2638,7 @@ export function Settings() {
 							</div>
 						)}
 
-						{section === "keybindings" && (
-							<KeyboardShortcutsSettings />
-						)}
+						{section === "keybindings" && <KeyboardShortcutsSettings />}
 
 						{section === "ai-general" && (
 							<div className="space-y-5">
@@ -2793,7 +2883,10 @@ export function Settings() {
 													onChange={(e) =>
 														setEditingProvider({
 															...editingProvider,
-															format: e.target.value as "openai" | "gemini" | "anthropic",
+															format: e.target.value as
+																| "openai"
+																| "gemini"
+																| "anthropic",
 														})
 													}
 													className="mt-1 h-8 w-full rounded-md border bg-transparent px-2 text-sm"
@@ -2919,7 +3012,11 @@ export function Settings() {
 																			editingProvider.id,
 																		);
 																	} catch (e) {
-																logger.warn("settings", "Failed to retrieve saved API key for fetchModels", e);
+																		logger.warn(
+																			"settings",
+																			"Failed to retrieve saved API key for fetchModels",
+																			e,
+																		);
 																	}
 																}
 																const headers: Record<string, string> = {
@@ -2935,23 +3032,36 @@ export function Settings() {
 																}
 																// Merge custom headers (override system defaults)
 																if (editingProvider.headers) {
-																	for (const [k, v] of Object.entries(editingProvider.headers)) {
+																	for (const [k, v] of Object.entries(
+																		editingProvider.headers,
+																	)) {
 																		if (k.trim()) headers[k.trim()] = v;
 																	}
 																}
 																const fetchUrl = `${baseUrl}/models`;
-															logger.info("settings", `fetchModels requesting: ${fetchUrl} (apiKey: ${apiKey ? "yes" : "none"})`);
+																logger.info(
+																	"settings",
+																	`fetchModels requesting: ${fetchUrl} (apiKey: ${apiKey ? "yes" : "none"})`,
+																);
 																const resp = await commands.httpProxyGet(
 																	fetchUrl,
 																	headers,
 																);
-															logger.info("settings", `fetchModels response status: ${resp.status}, body length: ${resp.body?.length ?? 0}`);
+																logger.info(
+																	"settings",
+																	`fetchModels response status: ${resp.status}, body length: ${resp.body?.length ?? 0}`,
+																);
 																if (resp.status >= 200 && resp.status < 300) {
 																	let json: Record<string, unknown>;
 																	try {
 																		json = JSON.parse(resp.body);
 																	} catch (parseErr) {
-																	logger.error("settings", "fetchModels JSON parse error", parseErr, resp.body?.slice(0, 500));
+																		logger.error(
+																			"settings",
+																			"fetchModels JSON parse error",
+																			parseErr,
+																			resp.body?.slice(0, 500),
+																		);
 																		alert(
 																			`Failed to parse response as JSON.\n\n${resp.body?.slice(0, 300)}`,
 																		);
@@ -2972,7 +3082,11 @@ export function Settings() {
 																			)
 																			.filter(Boolean);
 																	}
-																logger.info("settings", `fetchModels parsed ${modelIds.length} model(s)`, modelIds.slice(0, 10));
+																	logger.info(
+																		"settings",
+																		`fetchModels parsed ${modelIds.length} model(s)`,
+																		modelIds.slice(0, 10),
+																	);
 																	if (modelIds.length > 0) {
 																		const existing = editingProvider.models
 																			.split(",")
@@ -2986,19 +3100,31 @@ export function Settings() {
 																			models: merged.join(", "),
 																		});
 																	} else {
-																	logger.warn("settings", "fetchModels no models found in response", Object.keys(json));
+																		logger.warn(
+																			"settings",
+																			"fetchModels no models found in response",
+																			Object.keys(json),
+																		);
 																		alert(
 																			`No models found in response.\nResponse keys: ${Object.keys(json).join(", ")}\n\nBody preview:\n${resp.body?.slice(0, 300)}`,
 																		);
 																	}
 																} else {
-																logger.error("settings", `fetchModels HTTP ${resp.status} from ${fetchUrl}`, resp.body?.slice(0, 500));
+																	logger.error(
+																		"settings",
+																		`fetchModels HTTP ${resp.status} from ${fetchUrl}`,
+																		resp.body?.slice(0, 500),
+																	);
 																	alert(
 																		`Failed to fetch models: HTTP ${resp.status}\n\n${resp.body?.slice(0, 300)}`,
 																	);
 																}
 															} catch (err) {
-															logger.error("settings", "fetchModels exception", err);
+																logger.error(
+																	"settings",
+																	"fetchModels exception",
+																	err,
+																);
 																alert(
 																	`Failed to fetch models:\n${err instanceof Error ? err.message : String(err)}`,
 																);
@@ -3136,7 +3262,9 @@ export function Settings() {
 															.filter(Boolean);
 														// Clean headers: remove entries with empty keys
 														const cleanHeaders: Record<string, string> = {};
-														for (const [k, v] of Object.entries(editingProvider.headers)) {
+														for (const [k, v] of Object.entries(
+															editingProvider.headers,
+														)) {
 															if (k.trim()) cleanHeaders[k.trim()] = v;
 														}
 														// Store pending API key if provided
@@ -3548,7 +3676,10 @@ export function Settings() {
 										<input
 											type="checkbox"
 											checked={pdfEnabled}
-											onChange={(e) => setPdfEnabled(e.target.checked)}
+											onChange={(e) => {
+												markPdfDirty();
+												setPdfEnabled(e.target.checked);
+											}}
 											className="rounded"
 										/>
 										{t("settings.enablePdfTranslation")}
@@ -3567,7 +3698,10 @@ export function Settings() {
 													id="pdf-babeldoc-cmd"
 													type="text"
 													value={pdfBabeldocCmd}
-													onChange={(e) => setPdfBabeldocCmd(e.target.value)}
+													onChange={(e) => {
+														markPdfDirty();
+														setPdfBabeldocCmd(e.target.value);
+													}}
 													placeholder="babeldoc"
 													className="mt-1 h-8 w-full rounded-md border bg-transparent px-2 text-sm font-mono"
 												/>
@@ -3580,7 +3714,10 @@ export function Settings() {
 												<input
 													type="checkbox"
 													checked={pdfUseAiConfig}
-													onChange={(e) => setPdfUseAiConfig(e.target.checked)}
+													onChange={(e) => {
+														markPdfDirty();
+														setPdfUseAiConfig(e.target.checked);
+													}}
 													className="rounded"
 												/>
 												{t("settings.useMainAiConfig")}
@@ -3602,9 +3739,10 @@ export function Settings() {
 															id="pdf-base-url"
 															type="url"
 															value={pdfCustomBaseUrl}
-															onChange={(e) =>
-																setPdfCustomBaseUrl(e.target.value)
-															}
+															onChange={(e) => {
+																markPdfDirty();
+																setPdfCustomBaseUrl(e.target.value);
+															}}
 															placeholder="https://api.openai.com/v1"
 															className="mt-1 h-8 w-full rounded-md border bg-transparent px-2 text-sm"
 														/>
@@ -3626,9 +3764,10 @@ export function Settings() {
 																id="pdf-api-key"
 																type="password"
 																value={pdfCustomApiKey}
-																onChange={(e) =>
-																	setPdfCustomApiKey(e.target.value)
-																}
+																onChange={(e) => {
+																	markPdfDirty();
+																	setPdfCustomApiKey(e.target.value);
+																}}
 																placeholder={
 																	aiConfig?.pdfTranslation?.customApiKeySet
 																		? "••••••••"
@@ -3648,9 +3787,10 @@ export function Settings() {
 																id="pdf-model"
 																type="text"
 																value={pdfCustomModel}
-																onChange={(e) =>
-																	setPdfCustomModel(e.target.value)
-																}
+																onChange={(e) => {
+																	markPdfDirty();
+																	setPdfCustomModel(e.target.value);
+																}}
 																placeholder="gpt-4o-mini"
 																className="mt-1 h-8 w-full rounded-md border bg-transparent px-2 text-sm"
 															/>
@@ -3673,7 +3813,8 @@ export function Settings() {
 														min={1}
 														max={20}
 														value={pdfQps}
-														onChange={(e) =>
+														onChange={(e) => {
+															markPdfDirty();
 															setPdfQps(
 																Math.max(
 																	1,
@@ -3682,8 +3823,8 @@ export function Settings() {
 																		Number.parseInt(e.target.value) || 4,
 																	),
 																),
-															)
-														}
+															);
+														}}
 														className="h-8 w-20 rounded-md border bg-transparent px-2 text-sm"
 													/>
 													<span className="text-xs text-muted-foreground">
@@ -3703,7 +3844,11 @@ export function Settings() {
 													id="pdf-extra-args"
 													type="text"
 													value={pdfExtraArgs}
-													onChange={(e) => setPdfExtraArgs(e.target.value)}
+													onChange={(e) => {
+														markPdfDirty();
+														pdfArgsEdited.current = true;
+														setPdfExtraArgs(e.target.value);
+													}}
 													placeholder="--no-dual"
 													className="mt-1 h-8 w-full rounded-md border bg-transparent px-2 text-sm font-mono"
 												/>
@@ -4021,7 +4166,7 @@ export function Settings() {
 											variant={mcpStatus?.running ? "default" : "secondary"}
 										>
 											{mcpStatus?.running
-												? t("settings.running")
+												? (mcpStatus.transport === "http" && mcpStatus.listening === false ? t("settings.mcpAwaitingListener") : t("settings.running"))
 												: t("settings.stopped")}
 										</Badge>
 										{mcpStatus?.running && mcpStatus.pid && (
@@ -4030,6 +4175,7 @@ export function Settings() {
 											</span>
 										)}
 									</div>
+									{mcpStatus?.diagnostic_tail && <pre className="whitespace-pre-wrap break-all text-xs text-muted-foreground">{mcpStatus.diagnostic_tail}</pre>}
 									{mcpStatus && !mcpStatus.binary_found && (
 										<div className="flex items-center gap-2 rounded-md border border-amber-500/30 bg-amber-50 p-2 text-xs text-amber-700 dark:bg-amber-950 dark:text-amber-300">
 											<AlertCircle className="h-3.5 w-3.5 shrink-0" />
@@ -4811,7 +4957,9 @@ export function Settings() {
 											<select
 												id="pdf-download-mode"
 												value={pdfDownloadMode}
-												onChange={(e) => setPdfDownloadMode(e.target.value)}
+													onChange={(e) => {
+														setPdfDownloadMode(e.target.value);
+													}}
 												className="mt-1 h-8 w-full rounded-md border bg-transparent px-2 text-sm"
 											>
 												<option value="on_demand">
@@ -4965,9 +5113,7 @@ export function Settings() {
 							</div>
 						)}
 
-						{section === "about" && (
-							<AboutSection />
-						)}
+						{section === "about" && <AboutSection />}
 
 						{section === "ai-lab" && <LabSection />}
 
@@ -5246,9 +5392,7 @@ export function Settings() {
 											id="bilingual-layout"
 											value={bilingualLayout}
 											onChange={(e) =>
-												setBilingualLayout(
-													e.target.value as BilingualLayout,
-												)
+													setBilingualLayout(e.target.value as BilingualLayout)
 											}
 											className="h-8 w-full max-w-[280px] rounded-md border bg-transparent px-2 text-sm"
 										>
@@ -5485,7 +5629,11 @@ function LabSection() {
 		// Apply the config change to running workers in real-time
 		if (acpStatus?.running) {
 			commands.acpProxyApplyConfigOption(configId, value).catch((err) => {
-logger.warn("settings", "Failed to apply config option to workers", err);
+				logger.warn(
+					"settings",
+					"Failed to apply config option to workers",
+					err,
+				);
 			});
 		}
 	};
@@ -5802,7 +5950,8 @@ logger.warn("settings", "Failed to apply config option to workers", err);
 														</span>
 														{isConfigured && (
 															<span className="inline-flex items-center gap-1 rounded-full bg-green-100 dark:bg-green-900/40 px-2 py-0.5 text-[10px] font-medium text-green-700 dark:text-green-400">
-																{t("settings.labConfigured")} · {provider.model_count}
+																{t("settings.labConfigured")} ·{" "}
+																{provider.model_count}
 															</span>
 														)}
 													</div>
@@ -6133,8 +6282,12 @@ logger.warn("settings", "Failed to apply config option to workers", err);
 										const isExpanded = expandedModelGroups[providerId] ?? false;
 										const shouldCollapse = providerModels.length > COLLAPSED_COUNT;
 										// When collapsed, prioritize enabled models at the top
-										const sortedModels = shouldCollapse && !isExpanded
-											? [...providerModels].sort((a, b) => Number(a.disabled) - Number(b.disabled))
+													const sortedModels =
+														shouldCollapse && !isExpanded
+															? [...providerModels].sort(
+																	(a, b) =>
+																		Number(a.disabled) - Number(b.disabled),
+																)
 											: providerModels;
 										const visibleModels = shouldCollapse && !isExpanded
 											? sortedModels.slice(0, COLLAPSED_COUNT)
@@ -6160,7 +6313,9 @@ logger.warn("settings", "Failed to apply config option to workers", err);
 													) : (
 														<>
 															<ChevronRight className="h-3 w-3 transition-transform" />
-															{t("settings.labShowAllModels", { count: providerModels.length })}
+																			{t("settings.labShowAllModels", {
+																				count: providerModels.length,
+																			})}
 															</>
 														)}
 													</button>
@@ -6960,7 +7115,9 @@ function AboutSection() {
 			<div className="space-y-1">
 				<h3 className="text-lg font-bold">Zoro</h3>
 				<p className="text-sm text-muted-foreground">
-					{t("settings.version", { version: updateInfo?.currentVersion ?? "0.1.0" })}
+					{t("settings.version", {
+						version: updateInfo?.currentVersion ?? "0.1.0",
+					})}
 				</p>
 			</div>
 
@@ -7004,7 +7161,9 @@ function AboutSection() {
 							{t("settings.newVersion", { version: updateInfo.version })}
 						</p>
 						<p className="text-xs text-muted-foreground">
-							{t("settings.currentVersion", { version: updateInfo.currentVersion })}
+							{t("settings.currentVersion", {
+								version: updateInfo.currentVersion,
+							})}
 						</p>
 						{updateInfo.body && (
 							<p className="text-xs text-muted-foreground whitespace-pre-wrap max-h-32 overflow-y-auto border rounded p-2 mt-1">
@@ -7046,7 +7205,9 @@ function AboutSection() {
 							<p className="text-sm font-medium">{t("settings.upToDate")}</p>
 						</div>
 						<p className="text-xs text-muted-foreground">
-							{t("settings.upToDateDesc", { version: updateInfo.currentVersion })}
+							{t("settings.upToDateDesc", {
+								version: updateInfo.currentVersion,
+							})}
 						</p>
 					</div>
 				)}
@@ -7110,8 +7271,14 @@ function AboutSection() {
 /** Quick Prompts settings section with drag-and-drop reordering */
 function QuickPromptsSettings() {
 	const { t } = useTranslation();
-	const { prompts, addPrompt, updatePrompt, removePrompt, reorderPrompts, resetToDefaults } =
-		useQuickPromptStore();
+	const {
+		prompts,
+		addPrompt,
+		updatePrompt,
+		removePrompt,
+		reorderPrompts,
+		resetToDefaults,
+	} = useQuickPromptStore();
 	const [expandedId, setExpandedId] = useState<string | null>(null);
 
 	const sensors = useSensors(
@@ -7174,9 +7341,7 @@ function QuickPromptsSettings() {
 								prompt={prompt}
 								expanded={expandedId === prompt.id}
 								onToggleExpand={() =>
-									setExpandedId(
-										expandedId === prompt.id ? null : prompt.id,
-									)
+									setExpandedId(expandedId === prompt.id ? null : prompt.id)
 								}
 								onUpdate={(patch) => updatePrompt(prompt.id, patch)}
 								onRemove={() => removePrompt(prompt.id)}
@@ -7316,7 +7481,13 @@ function SortablePromptItem({
 								)}
 								onClick={() =>
 									onUpdate({
-										indicator: { type: "emoji", value: prompt.indicator.type === "emoji" ? prompt.indicator.value : "✨" },
+										indicator: {
+											type: "emoji",
+											value:
+												prompt.indicator.type === "emoji"
+													? prompt.indicator.value
+													: "✨",
+										},
 									})
 								}
 							>
@@ -7464,9 +7635,7 @@ function ReaderPanelsSettings() {
 
 	const renderSideList = (side: "left" | "right") => {
 		const tabIds = config[side];
-		const availableToAdd = allTabs.filter(
-			(tab) => !tabIds.includes(tab.id),
-		);
+		const availableToAdd = allTabs.filter((tab) => !tabIds.includes(tab.id));
 
 		return (
 			<div className="flex-1 min-w-[180px]">

@@ -677,6 +677,7 @@
 		"confirmWriteOpsDesc": "Requiere aprobacion manual antes de que la IA modifique tu biblioteca (agregar notas, etiquetas, etc.)",
 		"zoteroCompatDesc": "Cuando esta activado, Zoro escucha en el puerto {{port}} para que la extension oficial de Zotero pueda guardar articulos directamente en Zoro en lugar de Zotero.",
 		"status": "Estado",
+		"mcpAwaitingListener": "Esperando el servicio HTTP",
 		"mcpServer": "Servidor MCP",
 		"mcpBinaryNotFound": "MCP server binary (zoro-mcp) not found.",
 		"autoStartMcpDesc": "Cuando esta activado, el servidor MCP se inicia automaticamente con la aplicacion y se detiene al cerrarla.",

@@ -3,7 +3,6 @@
 // See LICENSE file in the project root for full license information.
 
 use std::collections::HashMap;
-use std::fs;
 use std::path::Path;
 
 use zoro_core::models::{AnnotationMetadata, Author, PaperMetadata, ReadStatus};
@@ -12,16 +11,24 @@ use zoro_db::Database;
 
 /// Rebuild metadata.json for a single paper from the current DB state.
 pub fn sync_paper_metadata(db: &Database, data_dir: &Path, paper_id: &str) {
-    let conn = &db.conn;
-    let row = match papers::get_paper(conn, paper_id) {
-        Ok(r) => r,
-        Err(_) => return,
-    };
-    let author_list = papers::get_paper_authors(conn, paper_id).unwrap_or_default();
-    let tag_list = tags::get_paper_tags(conn, paper_id).unwrap_or_default();
-    let collection_list =
-        collections::get_collections_for_paper(conn, paper_id).unwrap_or_default();
-    let annotation_list = annotations::list_all_annotations(conn, paper_id).unwrap_or_default();
+    if let Err(error) = try_sync_paper_metadata(db, data_dir, paper_id) {
+        tracing::warn!(%paper_id, %error, "Metadata mirror retained; refresh failed");
+    }
+}
+
+/// Return an error to callers needing a confirmed durable mirror.
+pub fn try_sync_paper_metadata(
+    db: &Database,
+    data_dir: &Path,
+    paper_id: &str,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let snapshot = db.conn.unchecked_transaction()?;
+    let conn = &snapshot;
+    let row = papers::get_paper(conn, paper_id)?;
+    let author_list = papers::get_paper_authors(conn, paper_id)?;
+    let tag_list = tags::get_paper_tags(conn, paper_id)?;
+    let collection_list = collections::get_collections_for_paper(conn, paper_id)?;
+    let annotation_list = annotations::list_all_annotations(conn, paper_id)?;
 
     let read_status = match row.read_status.as_str() {
         "reading" => ReadStatus::Reading,
@@ -89,19 +96,31 @@ pub fn sync_paper_metadata(db: &Database, data_dir: &Path, paper_id: &str) {
     };
 
     let paper_dir = data_dir.join("library").join(&row.dir_path);
-    let _ = super::paper_dir::write_metadata(&paper_dir, &metadata);
+    snapshot.commit()?;
+    super::paper_dir::write_metadata(&paper_dir, &metadata)?;
+    Ok(())
 }
 
 /// Rebuild library-index.json from the current DB state.
 /// This file gives agents a global view of the library structure.
 pub fn rebuild_library_index(db: &Database, data_dir: &Path) {
-    let conn = &db.conn;
+    if let Err(error) = try_rebuild_library_index(db, data_dir) {
+        tracing::warn!(%error, "Library index retained; refresh failed");
+    }
+}
+
+pub fn try_rebuild_library_index(
+    db: &Database,
+    data_dir: &Path,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let snapshot = db.conn.unchecked_transaction()?;
+    let conn = &snapshot;
 
     // Get all collections
-    let all_collections = collections::list_collections(conn).unwrap_or_default();
-    let all_tags = tags::list_tags(conn).unwrap_or_default();
-    let total_papers = papers::count_papers(conn).unwrap_or(0);
-    let uncategorized_count = collections::count_uncategorized_papers(conn).unwrap_or(0);
+    let all_collections = collections::list_collections(conn)?;
+    let all_tags = tags::list_tags(conn)?;
+    let total_papers = papers::count_papers(conn)?;
+    let uncategorized_count = collections::count_uncategorized_papers(conn)?;
 
     // Build collection tree as a JSON structure
     // First, map each collection to its papers
@@ -119,7 +138,7 @@ pub fn rebuild_library_index(db: &Database, data_dir: &Path) {
             limit: Some(10000),
             offset: Some(0),
         };
-        let paper_rows = papers::list_papers(conn, &filter).unwrap_or_default();
+        let paper_rows = papers::list_papers(conn, &filter)?;
         let slugs: Vec<String> = paper_rows.iter().map(|p| p.slug.clone()).collect();
         collection_papers.insert(col.id.clone(), slugs);
     }
@@ -138,7 +157,7 @@ pub fn rebuild_library_index(db: &Database, data_dir: &Path) {
             limit: Some(10000),
             offset: Some(0),
         };
-        let paper_rows = papers::list_papers(conn, &filter).unwrap_or_default();
+        let paper_rows = papers::list_papers(conn, &filter)?;
         let slugs: Vec<String> = paper_rows.iter().map(|p| p.slug.clone()).collect();
         tag_papers.insert(tag.name.clone(), slugs);
     }
@@ -182,8 +201,7 @@ pub fn rebuild_library_index(db: &Database, data_dir: &Path) {
         limit: Some(10000),
         offset: Some(0),
     };
-    let uncategorized_papers = papers::list_papers(conn, &uncategorized_filter)
-        .unwrap_or_default()
+    let uncategorized_papers = papers::list_papers(conn, &uncategorized_filter)?
         .iter()
         .map(|p| p.slug.clone())
         .collect::<Vec<_>>();
@@ -198,6 +216,39 @@ pub fn rebuild_library_index(db: &Database, data_dir: &Path) {
     });
 
     let index_path = data_dir.join("library-index.json");
-    let json = serde_json::to_string_pretty(&index).unwrap_or_default();
-    let _ = fs::write(index_path, json);
+    let json = serde_json::to_string_pretty(&index)?;
+    snapshot.commit()?;
+    super::paper_dir::atomic_write(&index_path, json.as_bytes(), true)?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn failed_annotation_query_retains_paper_metadata() {
+        let db = Database::open_in_memory().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let input:papers::CreatePaperInput=serde_json::from_value(serde_json::json!({"slug":"synthetic","title":"Synthetic paper","dir_path":"papers/synthetic"})).unwrap();
+        let row = papers::insert_paper(&db.conn, &input).unwrap();
+        let folder = dir.path().join("library/papers/synthetic");
+        std::fs::create_dir_all(&folder).unwrap();
+        try_sync_paper_metadata(&db, dir.path(), &row.id).unwrap();
+        let file = folder.join("metadata.json");
+        let good = std::fs::read(&file).unwrap();
+        db.conn.execute_batch("DROP TABLE annotations").unwrap();
+        assert!(try_sync_paper_metadata(&db, dir.path(), &row.id).is_err());
+        assert_eq!(std::fs::read(file).unwrap(), good);
+    }
+    #[test]
+    fn index_keeps_last_good_on_failed_query() {
+        let db = Database::open_in_memory().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        try_rebuild_library_index(&db, dir.path()).unwrap();
+        let path = dir.path().join("library-index.json");
+        let good = std::fs::read(&path).unwrap();
+        db.conn.execute_batch("DROP TABLE collections").unwrap();
+        assert!(try_rebuild_library_index(&db, dir.path()).is_err());
+        assert_eq!(std::fs::read(path).unwrap(), good);
+    }
 }

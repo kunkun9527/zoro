@@ -322,12 +322,16 @@ fn resolve_html_path(state: &AppState, paper_id: &str) -> Option<PathBuf> {
 
 // ─── PDF annotation injection via lopdf ────────────────────────────────────
 
-fn hex_color_to_rgb(hex: &str) -> (f32, f32, f32) {
+fn hex_color_to_rgb(hex: &str) -> (f64, f64, f64) {
     let hex = hex.trim_start_matches('#');
-    let r = u8::from_str_radix(&hex[0..2], 16).unwrap_or(255) as f32 / 255.0;
-    let g = u8::from_str_radix(&hex[2..4], 16).unwrap_or(230) as f32 / 255.0;
-    let b = u8::from_str_radix(&hex[4..6], 16).unwrap_or(143) as f32 / 255.0;
-    (r, g, b)
+    let channel = |start: usize, fallback: u8| {
+        let value = hex
+            .get(start..start + 2)
+            .and_then(|pair| u8::from_str_radix(pair, 16).ok())
+            .unwrap_or(fallback);
+        f64::from(value) / 255.0
+    };
+    (channel(0, 255), channel(2, 230), channel(4, 143))
 }
 
 /// Get the MediaBox of a page (in PDF points).  Returns (width, height).
@@ -354,7 +358,7 @@ fn page_media_box(doc: &lopdf::Document, page_id: lopdf::ObjectId) -> Option<(f6
 fn obj_to_f64(obj: &lopdf::Object) -> Option<f64> {
     match obj {
         lopdf::Object::Integer(i) => Some(*i as f64),
-        lopdf::Object::Real(f) => Some(*f as f64),
+        lopdf::Object::Real(f) => Some(*f),
         _ => None,
     }
 }
@@ -397,14 +401,14 @@ fn build_quad_points(
         let (px1, py1, px2, py2) =
             convert_rect(rx1, ry1, rx2, ry2, stored_w, stored_h, page_w, page_h);
         // QuadPoints order: top-left, top-right, bottom-left, bottom-right
-        quads.push(lopdf::Object::Real(px1 as f32));
-        quads.push(lopdf::Object::Real(py2 as f32));
-        quads.push(lopdf::Object::Real(px2 as f32));
-        quads.push(lopdf::Object::Real(py2 as f32));
-        quads.push(lopdf::Object::Real(px1 as f32));
-        quads.push(lopdf::Object::Real(py1 as f32));
-        quads.push(lopdf::Object::Real(px2 as f32));
-        quads.push(lopdf::Object::Real(py1 as f32));
+        quads.push(lopdf::Object::Real(px1));
+        quads.push(lopdf::Object::Real(py2));
+        quads.push(lopdf::Object::Real(px2));
+        quads.push(lopdf::Object::Real(py2));
+        quads.push(lopdf::Object::Real(px1));
+        quads.push(lopdf::Object::Real(py1));
+        quads.push(lopdf::Object::Real(px2));
+        quads.push(lopdf::Object::Real(py1));
     }
     quads
 }
@@ -469,10 +473,10 @@ fn inject_pdf_annotations(
                 lopdf::Object::Real(cb),
             ];
             let rect_arr = vec![
-                lopdf::Object::Real(pdf_x1 as f32),
-                lopdf::Object::Real(pdf_y1 as f32),
-                lopdf::Object::Real(pdf_x2 as f32),
-                lopdf::Object::Real(pdf_y2 as f32),
+                lopdf::Object::Real(pdf_x1),
+                lopdf::Object::Real(pdf_y1),
+                lopdf::Object::Real(pdf_x2),
+                lopdf::Object::Real(pdf_y2),
             ];
 
             let ann_dict = match ann.annotation_type.as_str() {
@@ -582,8 +586,8 @@ fn inject_pdf_annotations(
                                     let sy = page_h / stored_h;
                                     let pdf_x = px * sx;
                                     let pdf_y = page_h - py * sy;
-                                    path.push(lopdf::Object::Real(pdf_x as f32));
-                                    path.push(lopdf::Object::Real(pdf_y as f32));
+                                    path.push(lopdf::Object::Real(pdf_x));
+                                    path.push(lopdf::Object::Real(pdf_y));
                                 }
                                 ink_list.push(lopdf::Object::Array(path));
                             }
@@ -599,7 +603,7 @@ fn inject_pdf_annotations(
                         ]);
                         // BS dictionary for border/stroke width
                         let bs = lopdf::Dictionary::from_iter(vec![
-                            ("W", lopdf::Object::Real(stroke_w as f32)),
+                            ("W", lopdf::Object::Real(stroke_w)),
                             ("Type", lopdf::Object::Name(b"Border".to_vec())),
                         ]);
                         dict.set("BS", lopdf::Object::Dictionary(bs));
@@ -671,6 +675,170 @@ fn inject_pdf_annotations(
         .map_err(|e| format!("Failed to save annotated PDF: {}", e))?;
 
     Ok(())
+}
+
+// These tests exercise the real lopdf serialization boundary rather than
+// relying on type casts alone. No WebView is needed for the fixture.
+#[cfg(test)]
+mod pdf_annotation_tests {
+    use super::*;
+    use lopdf::{dictionary, Document, Object, Stream};
+
+    struct FixtureDir(PathBuf);
+
+    impl Drop for FixtureDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn assert_reals(values: &[Object], expected: &[f64]) {
+        assert_eq!(values.len(), expected.len());
+        for (value, expected) in values.iter().zip(expected) {
+            let actual = value.as_f64().unwrap();
+            assert!((actual - expected).abs() < 1e-9, "{actual} != {expected}");
+        }
+    }
+
+    #[test]
+    fn color_and_coordinate_helpers_keep_f64_precision() {
+        let (r, g, b) = hex_color_to_rgb("#123456");
+        assert_eq!((r, g, b), (18.0 / 255.0, 52.0 / 255.0, 86.0 / 255.0));
+        assert_eq!(hex_color_to_rgb(""), (1.0, 230.0 / 255.0, 143.0 / 255.0));
+        assert_eq!(hex_color_to_rgb("#é"), (1.0, 230.0 / 255.0, 143.0 / 255.0));
+        let exact = 123.123456789;
+        assert_eq!(obj_to_f64(&Object::Real(exact)), Some(exact));
+        assert_ne!(f64::from(exact as f32), exact);
+        let rect = serde_json::json!({"x1": exact, "y1": 10.25, "x2": 150.5, "y2": 20.75});
+        assert_reals(
+            &build_quad_points(&[rect], 600.0, 800.0, 600.0, 800.0),
+            &[exact, 789.75, 150.5, 789.75, exact, 779.25, 150.5, 779.25],
+        );
+    }
+
+    #[test]
+    fn exported_annotations_round_trip_all_numeric_fields() {
+        let root = FixtureDir(
+            std::env::temp_dir().join(format!("zoro-annotation-export-{}", uuid::Uuid::new_v4())),
+        );
+        std::fs::create_dir(&root.0).unwrap();
+        let input = root.0.join("original.pdf");
+        let output = root.0.join("annotated.pdf");
+        let mut doc = Document::with_version("1.4");
+        let pages = doc.new_object_id();
+        let content = doc.add_object(Stream::new(dictionary! {}, b"10 10 m 20 20 l S".to_vec()));
+        let old_annot = doc.add_object(dictionary! {
+            "Type" => "Annot", "Subtype" => "Text",
+            "Rect" => vec![0.into(), 0.into(), 1.into(), 1.into()],
+        });
+        let page = doc.add_object(dictionary! {
+            "Type" => "Page", "Parent" => pages, "Contents" => content,
+            "Annots" => vec![Object::Reference(old_annot)],
+            "MediaBox" => vec![0.into(), 0.into(), Object::Real(600.0), Object::Real(800.0)],
+        });
+        doc.objects.insert(
+            pages,
+            Object::Dictionary(dictionary! {
+                "Type" => "Pages", "Kids" => vec![Object::Reference(page)], "Count" => 1,
+            }),
+        );
+        let catalog = doc.add_object(dictionary! {"Type" => "Catalog", "Pages" => pages});
+        doc.trailer.set("Root", catalog);
+        doc.save(&input).unwrap();
+
+        let position = serde_json::json!({
+            "boundingRect": {"x1": 10.125, "y1": 20.25, "x2": 30.5, "y2": 40.75, "width": 600, "height": 800},
+            "inkStrokes": [{"strokeWidth": 2.125, "points": [{"x": 10.125, "y": 20.25}, {"x": 30.5, "y": 40.75}]}],
+        }).to_string();
+        let rows: Vec<_> = ["highlight", "underline", "note", "ink", "area"]
+            .into_iter()
+            .map(|kind| annotations::AnnotationRow {
+                id: kind.into(),
+                paper_id: "fixture".into(),
+                annotation_type: kind.into(),
+                color: "#ff0000".into(),
+                comment: Some("test".into()),
+                selected_text: None,
+                image_data: None,
+                position_json: position.clone(),
+                page_number: 1,
+                created_date: String::new(),
+                modified_date: String::new(),
+                source_file: "original.pdf".into(),
+            })
+            .collect();
+        let original = std::fs::read(&input).unwrap();
+        inject_pdf_annotations(&input, &rows, &output).unwrap();
+        assert_eq!(std::fs::read(&input).unwrap(), original);
+        let exported = Document::load(&output).unwrap();
+        let exported_page = exported.get_pages()[&1];
+        assert_eq!(
+            page_media_box(&exported, exported_page),
+            Some((600.0, 800.0))
+        );
+        let refs = exported
+            .get_object(exported_page)
+            .unwrap()
+            .as_dict()
+            .unwrap()
+            .get(b"Annots")
+            .unwrap()
+            .as_array()
+            .unwrap();
+        assert_eq!(refs.len(), 6);
+        assert_eq!(refs[0].as_reference().unwrap(), old_annot);
+        for (reference, subtype) in
+            refs[1..]
+                .iter()
+                .zip(["Highlight", "Underline", "Text", "Ink", "Square"])
+        {
+            let dict = exported
+                .get_object(reference.as_reference().unwrap())
+                .unwrap()
+                .as_dict()
+                .unwrap();
+            assert_eq!(
+                dict.get(b"Subtype").unwrap().as_name().unwrap(),
+                subtype.as_bytes()
+            );
+            assert_reals(
+                dict.get(b"C").unwrap().as_array().unwrap(),
+                &[1.0, 0.0, 0.0],
+            );
+            assert_reals(
+                dict.get(b"Rect").unwrap().as_array().unwrap(),
+                &[10.125, 759.25, 30.5, 779.75],
+            );
+            match subtype {
+                "Highlight" | "Underline" => assert_reals(
+                    dict.get(b"QuadPoints").unwrap().as_array().unwrap(),
+                    &[10.125, 779.75, 30.5, 779.75, 10.125, 759.25, 30.5, 759.25],
+                ),
+                "Ink" => {
+                    let ink = dict.get(b"InkList").unwrap().as_array().unwrap();
+                    assert_eq!(ink.len(), 1);
+                    assert_reals(ink[0].as_array().unwrap(), &[10.125, 779.75, 30.5, 759.25]);
+                    assert_reals(
+                        std::slice::from_ref(
+                            dict.get(b"BS")
+                                .unwrap()
+                                .as_dict()
+                                .unwrap()
+                                .get(b"W")
+                                .unwrap(),
+                        ),
+                        &[2.125],
+                    );
+                }
+                "Square" => assert_reals(
+                    dict.get(b"IC").unwrap().as_array().unwrap(),
+                    &[1.0, 0.7, 0.7],
+                ),
+                "Text" => {}
+                _ => unreachable!(),
+            }
+        }
+    }
 }
 
 // ─── HTML annotation injection ─────────────────────────────────────────────

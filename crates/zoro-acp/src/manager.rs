@@ -541,12 +541,44 @@ async fn spawn_agent_connection(
     Ok((session_id, connection))
 }
 
+async fn await_prompt_with_control<T, F, Cancel, CancelFuture>(
+    prompt: F,
+    rx: &mut mpsc::UnboundedReceiver<AgentCommand>,
+    deferred: &mut std::collections::VecDeque<AgentCommand>,
+    mut cancel: Cancel,
+) -> Option<T>
+where
+    F: std::future::Future<Output = T>,
+    Cancel: FnMut() -> CancelFuture,
+    CancelFuture: std::future::Future<Output = Result<(), AcpError>>,
+{
+    tokio::pin!(prompt);
+    loop {
+        tokio::select! {
+            result=&mut prompt => return Some(result),
+            next=rx.recv() => match next {
+                Some(AgentCommand::Cancel{reply}) => {let _=reply.send(cancel().await);}
+                Some(AgentCommand::Stop)|None => return None,
+                Some(other)=>deferred.push_back(other),
+            }
+        }
+    }
+}
+
 async fn run_command_loop(
     mut cmd_rx: mpsc::UnboundedReceiver<AgentCommand>,
     connection: ClientSideConnection,
     session_id: &str,
 ) {
-    while let Some(cmd) = cmd_rx.recv().await {
+    let mut deferred = std::collections::VecDeque::new();
+    loop {
+        let cmd = match deferred.pop_front() {
+            Some(cmd) => cmd,
+            None => match cmd_rx.recv().await {
+                Some(cmd) => cmd,
+                None => break,
+            },
+        };
         match cmd {
             AgentCommand::Prompt {
                 text,
@@ -568,7 +600,21 @@ async fn run_command_loop(
 
                 let request = PromptRequest::new(session_id.to_owned(), prompt_content);
 
-                let result = connection.prompt(request).await;
+                let Some(result) = await_prompt_with_control(
+                    connection.prompt(request),
+                    &mut cmd_rx,
+                    &mut deferred,
+                    || async {
+                        connection
+                            .cancel(CancelNotification::new(session_id.to_owned()))
+                            .await
+                            .map_err(|e| AcpError::Protocol(format!("session/cancel failed: {e}")))
+                    },
+                )
+                .await
+                else {
+                    return;
+                };
                 let _ = reply.send(
                     result
                         .map(|r| stop_reason_str(r.stop_reason))
@@ -888,5 +934,34 @@ impl agent_client_protocol::Client for AcpClient {
         }
 
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod cancellation_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn cancel_reaches_stalled_prompt_without_waiting_for_completion() {
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let mut deferred = std::collections::VecDeque::new();
+        let (cancel_ack, ack) = oneshot::channel();
+        tx.send(AgentCommand::Cancel { reply: cancel_ack })
+            .unwrap_or_else(|_| panic!("send"));
+        let (end, ended) = oneshot::channel();
+        let cancel_end = std::cell::RefCell::new(Some(end));
+        let result = await_prompt_with_control(ended, &mut rx, &mut deferred, || async {
+            cancel_end
+                .borrow_mut()
+                .take()
+                .unwrap()
+                .send("cancelled")
+                .unwrap();
+            Ok(())
+        })
+        .await;
+        assert_eq!(result.unwrap().unwrap(), "cancelled");
+        assert!(ack.await.unwrap().is_ok());
+        assert!(deferred.is_empty());
     }
 }

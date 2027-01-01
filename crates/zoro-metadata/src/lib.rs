@@ -8,8 +8,10 @@ pub mod doi_content_negotiation;
 pub mod error;
 pub mod openalex;
 pub mod pdf_extract;
+pub mod pdf_quality;
 pub mod pdf_resolve;
 pub mod semantic_scholar;
+pub mod translation_job;
 pub mod unpaywall;
 
 pub use error::MetadataError;

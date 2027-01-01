@@ -66,6 +66,16 @@ struct ToolCallAccumulator {
     arguments: String,
 }
 
+// SSE chunks may split a UTF-8 code point. Decode only once a complete line arrives.
+fn take_sse_line(buffer: &mut Vec<u8>) -> Option<String> {
+    let end = buffer.iter().position(|&b| b == b'\n')?;
+    let line = String::from_utf8_lossy(&buffer[..end])
+        .trim_end()
+        .to_owned();
+    buffer.drain(..=end);
+    Some(line)
+}
+
 pub struct StreamingClient {
     http: reqwest::Client,
     base_url: String,
@@ -176,19 +186,16 @@ impl StreamingClient {
         }
 
         let mut stream = pin!(resp.bytes_stream());
-        let mut buffer = String::new();
+        let mut buffer = Vec::new();
         let mut accumulated_text = String::new();
         let mut tool_accumulators: Vec<ToolCallAccumulator> = Vec::new();
         let mut finish_reason: Option<String> = None;
 
         while let Some(chunk_result) = stream.next().await {
             let bytes = chunk_result.map_err(AiError::Http)?;
-            buffer.push_str(&String::from_utf8_lossy(&bytes));
+            buffer.extend_from_slice(&bytes);
 
-            while let Some(newline_pos) = buffer.find('\n') {
-                let line = buffer[..newline_pos].trim_end().to_string();
-                buffer = buffer[newline_pos + 1..].to_string();
-
+            while let Some(line) = take_sse_line(&mut buffer) {
                 if line.is_empty() || line.starts_with(':') {
                     continue;
                 }
@@ -418,7 +425,7 @@ impl StreamingClient {
 
         // Parse Anthropic SSE stream
         let mut stream = pin!(resp.bytes_stream());
-        let mut buffer = String::new();
+        let mut buffer = Vec::new();
         let mut accumulated_text = String::new();
         let mut tool_accumulators: Vec<ToolCallAccumulator> = Vec::new();
         let mut finish_reason: Option<String> = None;
@@ -428,12 +435,9 @@ impl StreamingClient {
 
         while let Some(chunk_result) = stream.next().await {
             let bytes = chunk_result.map_err(AiError::Http)?;
-            buffer.push_str(&String::from_utf8_lossy(&bytes));
+            buffer.extend_from_slice(&bytes);
 
-            while let Some(newline_pos) = buffer.find('\n') {
-                let line = buffer[..newline_pos].trim_end().to_string();
-                buffer = buffer[newline_pos + 1..].to_string();
-
+            while let Some(line) = take_sse_line(&mut buffer) {
                 if line.is_empty() {
                     continue;
                 }
@@ -637,4 +641,29 @@ fn convert_content_for_anthropic(content: Option<&serde_json::Value>) -> serde_j
     }
 
     content.clone()
+}
+
+#[cfg(test)]
+mod sse_encoding_tests {
+    use super::*;
+    #[test]
+    fn both_protocols_preserve_unicode_across_every_byte_boundary() {
+        for source in [
+            "data: {\"choices\":[{\"delta\":{\"content\":\"论文😀\"}}]}\r\n",
+            "data: {\"type\":\"content_block_delta\",\"delta\":{\"text\":\"电路汉字😀\"}}\n",
+        ] {
+            for step in 1..=source.len() {
+                let mut buffer = Vec::new();
+                let mut result = Vec::new();
+                for chunk in source.as_bytes().chunks(step) {
+                    buffer.extend_from_slice(chunk);
+                    while let Some(line) = take_sse_line(&mut buffer) {
+                        result.push(line);
+                    }
+                }
+                assert_eq!(result, [source.trim_end()]);
+                assert!(buffer.is_empty());
+            }
+        }
+    }
 }

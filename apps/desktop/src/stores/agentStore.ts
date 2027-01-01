@@ -12,6 +12,7 @@ import type {
 	SystemPromptPreset,
 } from "@/lib/commands";
 import { logger } from "@/lib/logger";
+import { RevisionFence } from "@/lib/revisionFence";
 import { listen } from "@tauri-apps/api/event";
 import { create } from "zustand";
 
@@ -133,6 +134,7 @@ interface AgentState {
 let eventUnlisten: (() => void) | null = null;
 let chatStartLock = false;
 let msgCounter = 0;
+const chatNavigation = new RevisionFence();
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
 
 function nextMsgId(): string {
@@ -1135,6 +1137,7 @@ export const useAgentStore = create<AgentState>((set, get) => ({
 	},
 
 	newChat: () => {
+		chatNavigation.edit();
 		const { messageMap, activeChatId } = get();
 		if (activeChatId && Object.keys(messageMap).length > 0) {
 			get().saveCurrentChat();
@@ -1148,12 +1151,14 @@ export const useAgentStore = create<AgentState>((set, get) => ({
 	},
 
 	switchChat: async (chatId: string) => {
+		const epoch = chatNavigation.edit();
 		const { activeChatId, messageMap } = get();
 		if (activeChatId && Object.keys(messageMap).length > 0) {
 			await get().saveCurrentChat();
 		}
 		try {
 			const session = await commands.acpLoadChatSession(chatId);
+			if (!chatNavigation.isCurrent(epoch)) return;
 			const rawMessages = session.messages as unknown as ChatMessage[];
 
 			// Detect if messages already have tree fields or are legacy flat format

@@ -364,3 +364,9 @@ zoro/
   Cargo.toml                    # Workspace root
   rustfmt.toml                  # Rust formatting config
 ```
+
+## Translation and local-process reliability (M0/M1)
+
+PDF translations run in per-job directories from a source snapshot. An exit code of zero is a candidate, not proof of completion: compare PDF page counts and bounded content statistics (including inline images and Form XObjects), and record size/encoded font-stream evidence. Heuristic warnings and inaccessible content statistics are distinct from corrupt or missing pages. An invalid or suspect candidate remains in its job directory; open the original or an existing good bilingual version and retry after inspecting the candidate. Unchecked derivatives have an explicit filename marker and are offered behind structurally checked derivatives. This is structural triage, not translation fidelity certification.
+
+WebDAV conflicts are copied and verified before replacing the official version. A strong GET ETag is used with If-Match; without it the new version is kept in a conflict copy, rather than overwriting remote bytes without a reliable compare-and-set. Repeated identical conflicts reuse content-addressed copies. Local metadata/index mirrors use a consistent SQLite query snapshot and staged same-directory writes; read/write failure retains the old mirror. ACP prompt execution keeps its own ordering while cancel notifications can reach the in-flight request. Desktop app commands and plugin permissions are scoped to the trusted main WebView; saved HTML removes executable document content and uses nonce-authorized reader scripts and session-bound messages.

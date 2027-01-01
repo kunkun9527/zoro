@@ -9,3 +9,5 @@ zoro-db = { path = "../zoro-db" }
 serde_json.workspace = true
 tracing.workspace = true
 reqwest.workspace = true
+tempfile = "3"
+rusqlite.workspace = true

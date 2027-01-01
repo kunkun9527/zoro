@@ -2,6 +2,7 @@
 // Licensed under the AGPL-3.0 license.
 // See LICENSE file in the project root for full license information.
 
+import { isReaderMessage } from "@/lib/revisionFence";
 import { BilingualText } from "@/components/BilingualText";
 import { DisplayModeToggle } from "@/components/DisplayModeToggle";
 import { AnnotationToolbar } from "@/components/reader/AnnotationToolbar";
@@ -26,17 +27,11 @@ import { useAutoscroll } from "@/hooks/useAutoscroll";
 import { useKeybindings } from "@/hooks/useKeybindings";
 import { useLocalAnnotations } from "@/hooks/useLocalAnnotations";
 import * as commands from "@/lib/commands";
-import type {
-	FeedItemResponse,
-	PaperResponse,
-} from "@/lib/commands";
+import type { FeedItemResponse, PaperResponse } from "@/lib/commands";
 import { getHtmlAnnotationScript } from "@/lib/htmlAnnotation";
 import { getAllAvailableTabs } from "@/lib/readerTabs";
 import { cn } from "@/lib/utils";
-import {
-	emitParagraphHover,
-	emitTextSelected,
-} from "@/plugins/PluginManager";
+import { emitParagraphHover, emitTextSelected } from "@/plugins/PluginManager";
 import { PluginSlot } from "@/plugins/PluginSlot";
 import { usePluginStore } from "@/plugins/pluginStore";
 import { useAnnotationStore } from "@/stores/annotationStore";
@@ -61,7 +56,10 @@ import {
 	DropdownMenuSeparator,
 	DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { useQuickPromptStore, type PromptIndicator } from "@/stores/quickPromptStore";
+import {
+	useQuickPromptStore,
+	type PromptIndicator,
+} from "@/stores/quickPromptStore";
 import { useIsDarkMode, useUiStore } from "@/stores/uiStore";
 import type {
 	HtmlReaderFontFamily,
@@ -220,10 +218,19 @@ export function Reader({
 			`^${stem.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\.\\w+\\.pdf$`,
 			"i",
 		);
-		return paper.attachments.filter(
-			(a) =>
-				pattern.test(a.filename) && a.filename !== `${stem}.pdf` && a.is_local,
-		);
+		return paper.attachments
+			.filter(
+				(a) =>
+					pattern.test(a.filename) &&
+					a.filename !== `${stem}.pdf` &&
+					a.is_local,
+			)
+			.reverse()
+			.sort(
+				(a, b) =>
+					Number(a.filename.includes("_unchecked_")) -
+					Number(b.filename.includes("_unchecked_")),
+			);
 	}, [paper?.attachments, sourcePdfStem]);
 
 	// Check if the currently opened PDF is itself a translation file,
@@ -1560,9 +1567,13 @@ function QuickPromptsDropdown() {
 	);
 }
 
-function QuickPromptIndicatorBadge({ indicator }: { indicator: PromptIndicator }) {
+function QuickPromptIndicatorBadge({
+	indicator,
+}: { indicator: PromptIndicator }) {
 	if (indicator.type === "emoji") {
-		return <span className="text-sm leading-none shrink-0">{indicator.value}</span>;
+		return (
+			<span className="text-sm leading-none shrink-0">{indicator.value}</span>
+		);
 	}
 	return (
 		<span
@@ -1628,6 +1639,15 @@ function HtmlReader({
 }: { paperId?: string; version?: number; isActive?: boolean }) {
 	const { t } = useTranslation();
 	const [htmlContent, setHtmlContent] = useState<string | null>(null);
+	const iframeSession = useMemo(
+		() =>
+			htmlContent && paperId
+				? Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) =>
+						b.toString(16).padStart(2, "0"),
+					).join("")
+				: "",
+		[htmlContent, paperId],
+	);
 	const [htmlBasePath, setHtmlBasePath] = useState<string | null>(null);
 	const [error, setError] = useState<string | null>(null);
 	const [loading, setLoading] = useState(false);
@@ -1853,7 +1873,10 @@ function HtmlReader({
 	// Sync bilingual layout (interleaved / side-by-side) to iframe
 	useEffect(() => {
 		if (!iframeReadyRef.current) return;
-		postToIframe({ type: "zr-html-set-bilingual-layout", layout: bilingualLayout });
+		postToIframe({
+			type: "zr-html-set-bilingual-layout",
+			layout: bilingualLayout,
+		});
 	}, [bilingualLayout, postToIframe]);
 
 	// Send annotations to iframe whenever they change
@@ -2004,8 +2027,16 @@ function HtmlReader({
 	useEffect(() => {
 		if (!paperId) return;
 		const handler = async (event: MessageEvent) => {
+			if (
+				!isReaderMessage(
+					event,
+					iframeRef.current?.contentWindow,
+					window.location.origin,
+					iframeSession,
+				)
+			)
+				return;
 			const data = event.data;
-			if (!data?.type) return;
 
 			switch (data.type) {
 				case "zr-html-annotation-ready": {
@@ -2191,7 +2222,7 @@ function HtmlReader({
 				}
 
 				case "zr-open-url": {
-					if (typeof data.url === "string") {
+					if (typeof data.url === "string" && /^https?:\/\//i.test(data.url)) {
 						try {
 							const { open } = await import("@tauri-apps/plugin-shell");
 							await open(data.url);
@@ -2227,6 +2258,7 @@ function HtmlReader({
 		};
 	}, [
 		paperId,
+		iframeSession,
 		postToIframe,
 		addHtmlAnnotation,
 		addHtmlInkAnnotation,
@@ -2516,17 +2548,46 @@ function HtmlReader({
 			);
 		}
 
-		const injected = resolvedHtml.replace(
-			"</body>",
-			`${editScript}${annotationScript}</body>`,
+		const safeDocument = new DOMParser().parseFromString(
+			resolvedHtml,
+			"text/html",
 		);
+		for (const node of safeDocument.querySelectorAll(
+			"script, iframe, frame, object, embed, base, meta[http-equiv]",
+		))
+			node.remove();
+		for (const element of safeDocument.querySelectorAll("*")) {
+			for (const attr of Array.from(element.attributes)) {
+				if (
+					/^on/i.test(attr.name) ||
+					/^(?:javascript|vbscript):/i.test(
+						Array.from(attr.value)
+							.filter((c) => c.charCodeAt(0) > 32 && c.trim())
+							.join(""),
+					)
+				)
+					element.removeAttribute(attr.name);
+			}
+		}
+		const nonce = iframeSession;
+		const csp = safeDocument.createElement("meta");
+		csp.httpEquiv = "Content-Security-Policy";
+		csp.content = `script-src 'nonce-${nonce}'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'`;
+		safeDocument.head.prepend(csp);
+		const trusted = `${editScript}${annotationScript}`
+			.replace(/<script>/g, `<script nonce="${nonce}">`)
+			.replace(
+				/window\.parent\.postMessage\(\{/g,
+				`window.parent.postMessage({zoroSession:"${nonce}",`,
+			);
+		const injected = `<!doctype html>${safeDocument.documentElement.outerHTML.replace("</body>", `${trusted}</body>`)}`;
 
 		return (
 			<div className="h-full w-full relative">
 				<iframe
 					ref={iframeRef}
 					srcDoc={injected}
-					sandbox="allow-same-origin allow-scripts allow-forms allow-modals"
+					sandbox="allow-same-origin allow-scripts"
 					title={t("reader.htmlReader")}
 					className="h-full w-full border-0"
 					onLoad={handleIframeLoad}

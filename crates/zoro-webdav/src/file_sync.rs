@@ -171,35 +171,20 @@ async fn sync_root_files(
                     continue;
                 }
 
-                let local_hash = compute_file_md5(&local_path)?;
-                let remote_data = client.get(&remote_path).await?;
-                let remote_hash = compute_data_md5(&remote_data);
-
-                if local_hash == remote_hash {
-                    continue; // Identical
-                }
-
                 let remote_entry = &remote_files[filename];
-                let local_newer =
-                    is_local_newer(&local_metadata, remote_entry.last_modified.as_deref());
-
-                if local_newer {
-                    let conflict_name = make_conflict_name(filename, device_id);
-                    let conflict_remote = format!("{}/{}", remote_paper_dir, conflict_name);
-                    let _ = client.put(&conflict_remote, remote_data).await;
-
-                    let local_data = std::fs::read(&local_path)?;
-                    client.put(&remote_path, local_data).await?;
-                    stats.uploaded += 1;
-                    stats.conflicts += 1;
-                } else {
-                    let conflict_name = make_conflict_name(filename, device_id);
-                    let conflict_path = local_paper_dir.join(&conflict_name);
-                    let _ = std::fs::copy(&local_path, &conflict_path);
-
-                    std::fs::write(&local_path, &remote_data)?;
-                    stats.downloaded += 1;
-                    stats.conflicts += 1;
+                if let Err(error) = resolve_existing(
+                    client,
+                    device_id,
+                    &local_path,
+                    &remote_path,
+                    remote_entry.last_modified.as_deref(),
+                    max_file_size,
+                    stats,
+                )
+                .await
+                {
+                    stats.skipped += 1;
+                    warn!(filename, %error, "File conflict unresolved; both versions retained");
                 }
             }
             (true, false) => {
@@ -227,7 +212,13 @@ async fn sync_root_files(
                             stats.skipped += 1;
                             continue;
                         }
-                        std::fs::write(&local_path, &data)?;
+                        if let Err(error) =
+                            zoro_storage::paper_dir::atomic_write(&local_path, &data, false)
+                        {
+                            stats.skipped += 1;
+                            warn!(%error,"Download not published; local file retained");
+                            continue;
+                        }
                         stats.downloaded += 1;
                         debug!(filename, "Downloaded root file from remote");
                     }
@@ -274,7 +265,7 @@ async fn sync_directory(
         .filter_map(|e| {
             let name = e.href.trim_end_matches('/').rsplit('/').next()?.to_string();
             // Skip conflict files
-            if name.contains(".conflict-") {
+            if !safe_filename(&name) || name.contains(".conflict-") {
                 return None;
             }
             Some((name, e))
@@ -301,7 +292,7 @@ async fn sync_directory(
         };
 
         // Skip conflict files and files too large for L2 sync
-        if filename.contains(".conflict-") {
+        if !safe_filename(&filename) || filename.contains(".conflict-") {
             continue;
         }
         let metadata = match std::fs::metadata(&path) {
@@ -317,39 +308,19 @@ async fn sync_directory(
         let remote_path = format!("{}/{}", remote_dir, filename);
 
         if let Some(remote_entry) = remote_files.get(&filename) {
-            // File exists both locally and remotely — compare by hash
-            let local_hash = compute_file_md5(&path)?;
-            let remote_data = client.get(&remote_path).await?;
-            let remote_hash = compute_data_md5(&remote_data);
-
-            if local_hash == remote_hash {
-                // Identical, skip
-                continue;
-            }
-
-            // Conflict: use local modification time vs remote last-modified
-            // We use last-write-wins; assume local is newer if remote has no date
-            let local_newer = is_local_newer(&metadata, remote_entry.last_modified.as_deref());
-
-            if local_newer {
-                // Upload local, backup remote as conflict file
-                let conflict_name = make_conflict_name(&filename, device_id);
-                let conflict_remote = format!("{}/{}", remote_dir, conflict_name);
-                let _ = client.put(&conflict_remote, remote_data).await;
-
-                let local_data = std::fs::read(&path)?;
-                client.put(&remote_path, local_data).await?;
-                stats.uploaded += 1;
-                stats.conflicts += 1;
-            } else {
-                // Download remote, backup local as conflict file
-                let conflict_name = make_conflict_name(&filename, device_id);
-                let conflict_path = local_dir.join(&conflict_name);
-                let _ = std::fs::copy(&path, &conflict_path);
-
-                std::fs::write(&path, &remote_data)?;
-                stats.downloaded += 1;
-                stats.conflicts += 1;
+            if let Err(error) = resolve_existing(
+                client,
+                device_id,
+                &path,
+                &remote_path,
+                remote_entry.last_modified.as_deref(),
+                max_file_size,
+                stats,
+            )
+            .await
+            {
+                stats.skipped += 1;
+                warn!(filename, %error, "File conflict unresolved; both versions retained");
             }
         } else {
             // File exists locally but not remotely — upload
@@ -378,7 +349,12 @@ async fn sync_directory(
                     continue;
                 }
                 std::fs::create_dir_all(local_dir)?;
-                std::fs::write(&local_path, &data)?;
+                if let Err(error) = zoro_storage::paper_dir::atomic_write(&local_path, &data, false)
+                {
+                    stats.skipped += 1;
+                    warn!(%error,"Download not published; local file retained");
+                    continue;
+                }
                 stats.downloaded += 1;
                 debug!(filename, "Downloaded remote file");
             }
@@ -414,7 +390,7 @@ async fn download_missing_directory(
             Some(n) => n.to_string(),
             None => continue,
         };
-        if filename.contains(".conflict-") {
+        if !safe_filename(&filename) || filename.contains(".conflict-") {
             continue;
         }
 
@@ -426,7 +402,13 @@ async fn download_missing_directory(
                     continue;
                 }
                 std::fs::create_dir_all(local_dir)?;
-                std::fs::write(local_dir.join(&filename), &data)?;
+                if let Err(error) =
+                    zoro_storage::paper_dir::atomic_write(&local_dir.join(&filename), &data, false)
+                {
+                    stats.skipped += 1;
+                    warn!(%error,"Download not published; local file retained");
+                    continue;
+                }
                 stats.downloaded += 1;
             }
             Err(e) => {
@@ -437,19 +419,153 @@ async fn download_missing_directory(
     Ok(())
 }
 
-/// Compute MD5 hash of a file on disk.
-fn compute_file_md5(path: &Path) -> Result<String, WebDavError> {
-    use md5::{Digest, Md5};
-    let data = std::fs::read(path)?;
-    let hash = Md5::digest(&data);
-    Ok(format!("{:x}", hash))
+trait ConflictRemote {
+    async fn get_version(&self, path: &str) -> Result<(Vec<u8>, Option<String>), WebDavError>;
+    async fn fetch(&self, path: &str) -> Result<Vec<u8>, WebDavError>;
+    async fn conditional_put(
+        &self,
+        path: &str,
+        data: Vec<u8>,
+        header: &str,
+        value: &str,
+    ) -> Result<(), WebDavError>;
+}
+impl ConflictRemote for WebDavClient {
+    async fn get_version(&self, path: &str) -> Result<(Vec<u8>, Option<String>), WebDavError> {
+        self.get_versioned(path).await
+    }
+    async fn fetch(&self, path: &str) -> Result<Vec<u8>, WebDavError> {
+        self.get(path).await
+    }
+    async fn conditional_put(
+        &self,
+        path: &str,
+        data: Vec<u8>,
+        header: &str,
+        value: &str,
+    ) -> Result<(), WebDavError> {
+        self.put_conditionally(path, data, header, value).await
+    }
 }
 
-/// Compute MD5 hash of in-memory data.
-fn compute_data_md5(data: &[u8]) -> String {
-    use md5::{Digest, Md5};
-    let hash = Md5::digest(data);
-    format!("{:x}", hash)
+/// Resolve using the exact bytes that will be backed up. On servers without a
+/// strong ETag, preserve both copies and verify remote bytes again before PUT.
+async fn resolve_existing(
+    client: &impl ConflictRemote,
+    device_id: &str,
+    path: &Path,
+    remote_path: &str,
+    modified: Option<&str>,
+    max_file_size: u64,
+    stats: &mut SyncSmallFilesStats,
+) -> Result<(), WebDavError> {
+    let metadata = std::fs::metadata(path)?;
+    let local = std::fs::read(path)?;
+    let (remote, etag) = client.get_version(remote_path).await?;
+    if local == remote {
+        return Ok(());
+    }
+    if max_file_size > 0 && remote.len() as u64 > max_file_size {
+        stats.skipped += 1;
+        return Ok(());
+    }
+    let filename = path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .ok_or_else(|| WebDavError::Other("invalid filename".into()))?;
+    let version = if is_local_newer(&metadata, modified)
+        && etag
+            .as_ref()
+            .is_some_and(|tag| tag.starts_with('"') && tag.ends_with('"'))
+    {
+        &remote
+    } else {
+        &local
+    };
+    let backup = make_conflict_name(filename, device_id, version);
+    if is_local_newer(&metadata, modified) {
+        let remote_parent = remote_path
+            .rsplit_once('/')
+            .ok_or_else(|| WebDavError::Other("invalid remote path".into()))?
+            .0;
+        let remote_backup = format!("{remote_parent}/{backup}");
+        if let Some(etag) = etag.filter(|tag| tag.starts_with('"') && tag.ends_with('"')) {
+            let backup_result = client
+                .conditional_put(&remote_backup, remote.clone(), "If-None-Match", "*")
+                .await;
+            if let Err(error) = backup_result {
+                if client.fetch(&remote_backup).await.ok().as_deref() != Some(remote.as_slice()) {
+                    return Err(error);
+                }
+            }
+            if client.fetch(&remote_backup).await? != remote {
+                return Err(WebDavError::SyncConflict(
+                    "remote backup verification failed".into(),
+                ));
+            }
+            if std::fs::read(path)? != local {
+                return Err(WebDavError::SyncConflict(
+                    "local file changed while copying".into(),
+                ));
+            }
+            client
+                .conditional_put(remote_path, local, "If-Match", &etag)
+                .await?;
+        } else {
+            // Without a strong ETag don't overwrite the remote version: publish only a separate conflict copy.
+            let backup_result = client
+                .conditional_put(&remote_backup, local.clone(), "If-None-Match", "*")
+                .await;
+            if let Err(error) = backup_result {
+                if client.fetch(&remote_backup).await.ok().as_deref() != Some(local.as_slice()) {
+                    return Err(error);
+                }
+            }
+            if client.fetch(&remote_backup).await? != local {
+                return Err(WebDavError::SyncConflict(
+                    "remote conflict copy verification failed".into(),
+                ));
+            }
+            stats.skipped += 1;
+            stats.conflicts += 1;
+            return Ok(());
+        }
+        stats.uploaded += 1;
+    } else {
+        let local_backup = path.with_file_name(backup);
+        preserve_before_replace(path, &local_backup, &local, &remote)?;
+        stats.downloaded += 1;
+    }
+    stats.conflicts += 1;
+    Ok(())
+}
+
+fn preserve_before_replace(
+    path: &Path,
+    backup: &Path,
+    expected: &[u8],
+    replacement: &[u8],
+) -> Result<(), WebDavError> {
+    if let Err(error) = zoro_storage::paper_dir::atomic_write(backup, expected, false) {
+        if std::fs::read(backup).ok().as_deref() != Some(expected) {
+            return Err(error.into());
+        }
+    }
+    if std::fs::read(path)? != expected {
+        return Err(WebDavError::SyncConflict(
+            "local file changed while backing up".into(),
+        ));
+    }
+    zoro_storage::paper_dir::atomic_write(path, replacement, true)?;
+    Ok(())
+}
+
+fn safe_filename(name: &str) -> bool {
+    !name.is_empty()
+        && name != "."
+        && name != ".."
+        && !name.contains(['/', '\\', ':'])
+        && !name.chars().any(char::is_control)
 }
 
 /// Determine if the local file is newer than the remote file.
@@ -480,12 +596,15 @@ fn is_local_newer(local_metadata: &std::fs::Metadata, remote_last_modified: Opti
 
 /// Generate a conflict backup filename.
 /// e.g. "notes.md" -> "notes.conflict-device123.md"
-fn make_conflict_name(filename: &str, device_id: &str) -> String {
-    let short_id = if device_id.len() > 8 {
-        &device_id[..8]
-    } else {
-        device_id
-    };
+fn make_conflict_name(filename: &str, device_id: &str, bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    let digest = format!("{:x}", Sha256::digest(bytes));
+    let short_id = device_id
+        .chars()
+        .take(8)
+        .filter(|c| c.is_ascii_alphanumeric())
+        .collect::<String>();
+    let short_id = format!("{short_id}-{digest}");
 
     if let Some(dot_pos) = filename.rfind('.') {
         let (name, ext) = filename.split_at(dot_pos);
@@ -550,4 +669,100 @@ pub async fn sync_all_small_files(
     }
 
     Ok(total_stats)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn conflict_backup_failure_preserves_official_file() {
+        let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        std::fs::create_dir(&root).unwrap();
+        let path = root.join("paper.pdf");
+        let backup = root.join("conflict.pdf");
+        std::fs::write(&path, b"original").unwrap();
+        std::fs::create_dir(&backup).unwrap();
+        assert!(preserve_before_replace(&path, &backup, b"original", b"download").is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), b"original");
+        let backup = root.join("safe.pdf");
+        preserve_before_replace(&path, &backup, b"original", b"download").unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"download");
+        assert_eq!(std::fs::read(&backup).unwrap(), b"original");
+        assert!(
+            preserve_before_replace(&path, &root.join("raced.pdf"), b"earlier", b"bad").is_err()
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), b"download");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod remote_failure_tests {
+    use super::*;
+    struct Fake {
+        fail_backup: bool,
+        fail_update: bool,
+        official: std::cell::RefCell<Vec<u8>>,
+        backup: std::cell::RefCell<Vec<u8>>,
+    }
+    impl ConflictRemote for Fake {
+        async fn get_version(&self, _: &str) -> Result<(Vec<u8>, Option<String>), WebDavError> {
+            Ok((self.official.borrow().clone(), Some("\"v1\"".into())))
+        }
+        async fn fetch(&self, _: &str) -> Result<Vec<u8>, WebDavError> {
+            Ok(self.backup.borrow().clone())
+        }
+        async fn conditional_put(
+            &self,
+            _: &str,
+            data: Vec<u8>,
+            header: &str,
+            value: &str,
+        ) -> Result<(), WebDavError> {
+            if header == "If-None-Match" {
+                assert_eq!(value, "*");
+                if self.fail_backup {
+                    return Err(WebDavError::Other("backup failure".into()));
+                }
+                *self.backup.borrow_mut() = data;
+            } else {
+                assert_eq!((header, value), ("If-Match", "\"v1\""));
+                assert_eq!(*self.backup.borrow(), b"remote");
+                if self.fail_update {
+                    return Err(WebDavError::SyncConflict("changed".into()));
+                }
+                *self.official.borrow_mut() = data;
+            }
+            Ok(())
+        }
+    }
+    #[tokio::test]
+    async fn backup_failure_or_etag_conflict_never_overwrites() {
+        let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        std::fs::create_dir(&root).unwrap();
+        let file = root.join("paper.pdf");
+        std::fs::write(&file, b"local").unwrap();
+        for (fail_backup, fail_update) in [(true, false), (false, true), (false, false)] {
+            let f = Fake {
+                fail_backup,
+                fail_update,
+                official: std::cell::RefCell::new(b"remote".to_vec()),
+                backup: std::cell::RefCell::new(vec![]),
+            };
+            let mut stats = SyncSmallFilesStats::default();
+            let r = resolve_existing(&f, "device", &file, "/paper.pdf", None, 0, &mut stats).await;
+            assert_eq!(r.is_err(), fail_backup || fail_update);
+            assert_eq!(
+                &*f.official.borrow(),
+                if fail_backup || fail_update {
+                    b"remote".as_slice()
+                } else {
+                    b"local".as_slice()
+                }
+            );
+            assert_eq!(std::fs::read(&file).unwrap(), b"local");
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
 }

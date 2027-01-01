@@ -456,25 +456,27 @@ export const useTranslationStore = create<TranslationState>((set, get) => ({
 	},
 }));
 
-// Global event listeners for PDF translation progress via background-task events
+// A paper may have multiple independent translation jobs.
+const runningPdfJobs = new Map<string, Map<string, string | null>>();
 listen<BackgroundTaskPayload>("background-task", (event) => {
 	const p = event.payload;
 	if (p.task_type !== "pdf-translation") return;
-
-	if (p.status === "running") {
-		useTranslationStore.setState((s) => ({
-			pdfTranslations: {
-				...s.pdfTranslations,
-				[p.paper_id]: { translating: true, message: p.message },
-			},
-		}));
-	} else if (p.status === "completed" || p.status === "failed") {
-		useTranslationStore.setState((s) => {
-			const next = { ...s.pdfTranslations };
-			delete next[p.paper_id];
-			return { pdfTranslations: next };
-		});
-	}
+	const jobs = runningPdfJobs.get(p.paper_id) ?? new Map();
+	if (p.status === "running") jobs.set(p.task_id, p.message);
+	else if (p.status === "completed" || p.status === "failed")
+		jobs.delete(p.task_id);
+	if (jobs.size) runningPdfJobs.set(p.paper_id, jobs);
+	else runningPdfJobs.delete(p.paper_id);
+	useTranslationStore.setState((s) => {
+		const next = { ...s.pdfTranslations };
+		if (jobs.size)
+			next[p.paper_id] = {
+				translating: true,
+				message: Array.from(jobs.values()).slice(-1)[0] ?? null,
+			};
+		else delete next[p.paper_id];
+		return { pdfTranslations: next };
+	});
 });
 
 // Global event listeners for HTML translation progress & completion

@@ -209,6 +209,20 @@ impl WebDavClient {
         Ok(())
     }
 
+    /// Only update the observed resource version (or create a fresh backup).
+    pub(crate) async fn put_conditionally(
+        &self,
+        path: &str,
+        data: Vec<u8>,
+        header: &str,
+        value: &str,
+    ) -> Result<(), WebDavError> {
+        let url = self.resolve_url(path)?;
+        self.execute_with_retry(Method::PUT, &url, Some(data), Some(vec![(header, value)]))
+            .await?;
+        Ok(())
+    }
+
     /// Upload data with a specific content type.
     pub async fn put_with_content_type(
         &self,
@@ -230,13 +244,24 @@ impl WebDavClient {
 
     /// Download a file from the WebDAV server as bytes.
     pub async fn get(&self, path: &str) -> Result<Vec<u8>, WebDavError> {
+        self.get_versioned(path).await.map(|(bytes, _)| bytes)
+    }
+
+    /// ETag from the same GET that supplied the backup bytes, not an older listing.
+    pub(crate) async fn get_versioned(
+        &self,
+        path: &str,
+    ) -> Result<(Vec<u8>, Option<String>), WebDavError> {
         let url = self.resolve_url(path)?;
-        debug!(path, "Downloading file");
         let resp = self
             .execute_with_retry(Method::GET, &url, None, None)
             .await?;
-        let bytes = resp.bytes().await?;
-        Ok(bytes.to_vec())
+        let etag = resp
+            .headers()
+            .get("etag")
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_owned);
+        Ok((resp.bytes().await?.to_vec(), etag))
     }
 
     /// Download a file to a local path, reporting progress via callback.

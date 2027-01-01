@@ -38,15 +38,15 @@ axum = "0.7"
 tower-http = { version = "0.5", features = ["cors"] }
 toml = "0.8"
 tokio-util = { version = "0.7", features = ["compat"] }
-tauri = { version = "2", features = ["unstable"] }
-tauri-build = "2"
+tauri = { version = "2.13.1", features = ["unstable"] }
+tauri-build = "2.8.1"
 tauri-plugin-shell = "2"
 tauri-plugin-dialog = "2"
 tauri-plugin-fs = "2"
 tauri-plugin-clipboard-manager = "2"
 tauri-plugin-decorum = "1"
 tauri-plugin-updater = "2"
-lopdf = "0.34"
+lopdf = "0.48"
 regex = "1"
 scraper = "0.22"
 base64 = "0.22"

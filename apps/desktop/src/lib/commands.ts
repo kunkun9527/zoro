@@ -496,8 +496,11 @@ export const setDebugMode = (enabled: boolean) =>
 
 export const clearLogs = () => invoke<void>("clear_logs");
 
-export const pushFrontendLog = (level: string, source: string, message: string) =>
-	invoke<void>("push_frontend_log", { level, source, message });
+export const pushFrontendLog = (
+	level: string,
+	source: string,
+	message: string,
+) => invoke<void>("push_frontend_log", { level, source, message });
 
 export interface LogConfigResponse {
 	logToFile: boolean;
@@ -507,7 +510,10 @@ export interface LogConfigResponse {
 export const getLogConfig = () =>
 	invoke<LogConfigResponse>("get_log_config");
 
-export const updateLogConfig = (logToFile?: boolean, logRetentionDays?: number) =>
+export const updateLogConfig = (
+	logToFile?: boolean,
+	logRetentionDays?: number,
+) =>
 	invoke<void>("update_log_config", {
 		logToFile: logToFile ?? null,
 		logRetentionDays: logRetentionDays ?? null,
@@ -914,6 +920,8 @@ export const cancelSync = () => invoke<void>("cancel_sync");
 
 // MCP Server
 export interface McpStatusResponse {
+	listening?: boolean;
+	diagnostic_tail?: string | null;
 	enabled: boolean;
 	running: boolean;
 	transport: string;
@@ -979,6 +987,7 @@ export interface PdfTranslationConfigResponse {
 	customModel: string;
 	qps: number;
 	extraArgs: string;
+	extraArgv?: string[] | null;
 }
 
 export interface AiProviderResponse {
@@ -1050,6 +1059,7 @@ export interface UpdatePdfTranslationInput {
 	customModel?: string;
 	qps?: number;
 	extraArgs?: string;
+	extraArgv?: string[];
 }
 
 export interface UpdateAiConfigInput {

@@ -617,3 +617,7 @@ The connector server (axum, default port 23120) provides HTTP endpoints for exte
 - [Architecture Overview](architecture.md) -- System design
 - [Agent Integration Guide](agent-integration.md) -- `metadata.json` schema and filesystem layout
 - [Browser Extension](browser-extension.md) -- Connector API request/response details
+
+## PDF translation versions
+
+A translation is stored as an immutable derivative named `<source-stem>.<language>_<job-id>.pdf` (the unchecked variant adds `unchecked_`). Older `<source-stem>.<language>.pdf` attachments remain readable. The attachment's `metadata_json` records the source SHA-256, actual executable path/version, redacted configuration fingerprint, result type and quality verdict/reasons. Register the derivative only via a successful attachment transaction. A failed registration or rejected product preserves the source and previous derivative, as well as the independent `_babeldoc_job_<id>` recovery directory; it must not display completion. Cleanup of old versions is not automatic.
