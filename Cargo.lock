@@ -7675,6 +7675,7 @@ dependencies = [
  "chrono",
  "csv",
  "reqwest 0.12.28",
+ "schemars 1.2.1",
  "serde",
  "serde_json",
  "serde_yaml_ng",
@@ -7854,6 +7855,7 @@ dependencies = [
 name = "zoro-storage"
 version = "0.1.0"
 dependencies = [
+ "lopdf",
  "reqwest 0.12.28",
  "rusqlite",
  "serde",
@@ -7862,6 +7864,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tracing",
+ "url",
  "zoro-core",
  "zoro-db",
 ]

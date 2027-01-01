@@ -9,6 +9,7 @@ pub fn create_tables(conn: &Connection) -> Result<(), DbError> {
     create_legacy_tables(conn)?;
     crate::queries::research::migrate(conn)?;
     crate::queries::zotero_sync::migrate(conn)?;
+    crate::queries::evidence::migrate(conn)?;
     Ok(())
 }
 

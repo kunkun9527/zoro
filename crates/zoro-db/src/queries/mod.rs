@@ -6,6 +6,7 @@ pub mod annotations;
 pub mod attachments;
 pub mod citations;
 pub mod collections;
+pub mod evidence;
 pub mod glossary;
 pub mod notes;
 pub mod paper_links;

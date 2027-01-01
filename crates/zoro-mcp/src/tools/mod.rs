@@ -5,6 +5,7 @@
 pub mod annotations;
 pub mod citations;
 pub mod collections;
+pub mod evidence;
 pub mod import_export;
 pub mod notes;
 pub mod papers;

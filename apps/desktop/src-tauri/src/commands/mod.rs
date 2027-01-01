@@ -30,4 +30,5 @@ pub mod translation;
 pub mod updater;
 pub mod zotero_import;
 
+pub mod evidence;
 pub mod research;
