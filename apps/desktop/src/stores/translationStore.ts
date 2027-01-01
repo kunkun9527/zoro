@@ -305,6 +305,7 @@ export const useTranslationStore = create<TranslationState>((set, get) => ({
 						const entry: TranslationResponse = {
 							field: item.field,
 							originalText: "",
+							qualityWarnings: item.qualityWarnings,
 							translatedText: item.translatedText,
 							model: null,
 							createdDate: "",

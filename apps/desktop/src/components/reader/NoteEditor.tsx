@@ -4,6 +4,7 @@
 
 import * as commands from "@/lib/commands";
 import type { PaperResponse } from "@/lib/commands";
+import { isEvidenceAnchor } from "@/lib/research";
 import { Citation } from "@/lib/tiptapCitation";
 import { ZoroKeymap } from "@/lib/tiptapKeybindings";
 import { PaperLink } from "@/lib/tiptapPaperLink";
@@ -11,6 +12,7 @@ import type { PaperLinkAttributes } from "@/lib/tiptapPaperLink";
 import { cn } from "@/lib/utils";
 import { useKeybindingStore } from "@/stores/keybindingStore";
 import { useNoteStore } from "@/stores/noteStore";
+import { openEvidence, useResearchStore } from "@/stores/researchStore";
 import Image from "@tiptap/extension-image";
 import Link from "@tiptap/extension-link";
 import Placeholder from "@tiptap/extension-placeholder";
@@ -150,6 +152,10 @@ export function NoteEditor({
 		const container = editorContainerRef.current;
 		const citationHandler = (e: Event) => {
 			const detail = (e as CustomEvent).detail;
+      if(detail?.evidenceAnchor){
+        try{const anchor:unknown=JSON.parse(detail.evidenceAnchor);if(isEvidenceAnchor(anchor)){void openEvidence(anchor);return;}}catch{/* Invalid structured citation; never guess a region. */}
+        useResearchStore.getState().setNotice("Invalid evidence citation");return;
+      }
 			if (detail && onCitationJump) onCitationJump(detail);
 		};
 		const paperLinkHandler = (e: Event) => {
@@ -214,6 +220,7 @@ export function NoteEditor({
 				page: citationClipboard.pageNumber,
 				position: btoa(citationClipboard.position),
 				text: citationClipboard.selectedText,
+        evidenceAnchor:citationClipboard.anchor?JSON.stringify(citationClipboard.anchor):undefined,
 			})
 			.run();
 		setCitationClipboard(null);

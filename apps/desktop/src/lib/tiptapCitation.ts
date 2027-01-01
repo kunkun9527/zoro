@@ -9,6 +9,7 @@ export interface CitationAttributes {
 	page: number;
 	position: string;
 	text: string;
+	evidenceAnchor?: string;
 }
 
 declare module "@tiptap/react" {
@@ -31,6 +32,7 @@ export const Citation = Node.create({
 			page: { default: 0 },
 			position: { default: "" },
 			text: { default: "" },
+			evidenceAnchor: { default: "" },
 		};
 	},
 
@@ -45,6 +47,7 @@ export const Citation = Node.create({
 						page: Number.parseInt(el.getAttribute("data-page") || "0", 10),
 						position: el.getAttribute("data-position") || "",
 						text: el.textContent || "",
+						evidenceAnchor: el.getAttribute("data-evidence-anchor") || "",
 					};
 				},
 			},
@@ -59,6 +62,7 @@ export const Citation = Node.create({
 				"data-format": HTMLAttributes.format,
 				"data-page": String(HTMLAttributes.page),
 				"data-position": HTMLAttributes.position,
+				"data-evidence-anchor": HTMLAttributes.evidenceAnchor,
 			}),
 			HTMLAttributes.text,
 		];
@@ -103,6 +107,7 @@ export const Citation = Node.create({
 						format: node.attrs.format,
 						page: node.attrs.page,
 						position: node.attrs.position,
+						evidenceAnchor: node.attrs.evidenceAnchor,
 					},
 				});
 				wrapper.dispatchEvent(event);

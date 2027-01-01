@@ -10,10 +10,14 @@ import {
 	Popup,
 } from "react-pdf-highlighter";
 import "react-pdf-highlighter/dist/style.css";
+import { ResearchSelection } from "@/components/research/ResearchSelection";
 import * as commands from "@/lib/commands";
+import { normalizedSelection, pdfCoordinateSelection, rotateBbox } from "@/lib/research";
+import type { RegionKind } from "@/lib/research";
 import { useAnnotationStore } from "@/stores/annotationStore";
 import type { AnnotationType, ZoroHighlight } from "@/stores/annotationStore";
 import { useNoteStore } from "@/stores/noteStore";
+import { useResearchStore } from "@/stores/researchStore";
 import { useIsDarkMode } from "@/stores/uiStore";
 import { writeText as tauriWriteText } from "@tauri-apps/plugin-clipboard-manager";
 import { readFile } from "@tauri-apps/plugin-fs";
@@ -232,6 +236,9 @@ export function PdfAnnotationViewer({
 	const [loading, setLoading] = useState(true);
 	const [error, setError] = useState<string | null>(null);
 	const blobUrlRef = useRef<string | null>(null);
+  const loadedDigest=useRef<Promise<string>|null>(null);
+  const markerRef=useRef<HTMLElement|null>(null);
+  const pendingEvidence=useResearchStore((s)=>s.pending);
 	const containerRef = useRef<HTMLDivElement>(null);
 	const pdfHighlighterRef = useRef<PdfHighlighter<ZoroHighlight>>(null);
 	// The pdf.js scale value when pdfScaleValue="auto" is applied (i.e. "fit width").
@@ -609,7 +616,10 @@ export function PdfAnnotationViewer({
 			return;
 		}
 
-		let cancelled = false;
+		localPdfDocRef.current=null;
+    loadedDigest.current=null;
+    markerRef.current?.remove();
+    let cancelled = false;
 		setLoading(true);
 		setError(null);
 		setPdfBlobUrl(null);
@@ -631,6 +641,7 @@ export function PdfAnnotationViewer({
 					data = await readFile(pdfPath);
 				}
 				if (!cancelled) {
+          loadedDigest.current=crypto.subtle.digest("SHA-256",data as unknown as BufferSource).then((hash)=>Array.from(new Uint8Array(hash)).map((b)=>b.toString(16).padStart(2,"0")).join("")).catch(()=>"");
 					const url = createBlobUrl(data);
 					blobUrlRef.current = url;
 					setPdfBlobUrl(url);
@@ -649,6 +660,8 @@ export function PdfAnnotationViewer({
 
 		return () => {
 			cancelled = true;
+      loadedDigest.current=null;
+      markerRef.current?.remove();
 			if (blobUrlRef.current) {
 				URL.revokeObjectURL(blobUrlRef.current);
 				blobUrlRef.current = null;
@@ -1175,6 +1188,48 @@ export function PdfAnnotationViewer({
 	// Fix: enlarge buffer to 30+, patch rendering queue to pre-render 5 pages ahead,
 	// disable idle cleanup, enable HWA, and actively drive multi-page pre-rendering.
 	const viewerInstanceRef = useRef<Record<string, unknown> | null>(null);
+  useEffect(()=>{
+    if(!pendingEvidence||!isActive||isolated||pendingEvidence.anchor.paper_id!==paperId||pendingEvidence.filename!==sourceFile||!storePdfDocument||!pdfBlobUrl)return;
+    let cancelled=false;
+    void(async()=>{
+      const pending=pendingEvidence;
+      const doc=localPdfDocRef.current;
+      if(!doc)return;
+      const hash=await loadedDigest.current;
+      if(cancelled||useResearchStore.getState().pending!==pending)return;
+      const pageNumber=pending.anchor.page;
+      if(pageNumber>doc.numPages){useResearchStore.getState().setNotice("Original page unavailable");useResearchStore.getState().setPending(null);return;}
+      const page=await doc.getPage(pageNumber);
+      if(cancelled)return;
+      const viewer=(pdfHighlighterRef.current as unknown as {viewer?:{currentPageNumber:number;scrollPageIntoView?:(arg:{pageNumber:number;destArray:unknown[]})=>void;getPageView?:(n:number)=>{viewport:{rotation:number}}}})?.viewer;
+      const box=pending.matched&&hash===pending.anchor.source_hash?pending.anchor.bbox:null;
+      if(!box&&pending.anchor.bbox)useResearchStore.getState().setNotice("Original hash changed; page only");
+      if(viewer){
+        viewer.currentPageNumber=pageNumber;
+        if(box&&viewer.scrollPageIntoView){
+          const [x0,y0,x1,y1]=page.view;
+          viewer.scrollPageIntoView({pageNumber,destArray:[null,{name:"XYZ"},x0+box[0]*(x1-x0),y1-box[1]*(y1-y0),null]});
+        }
+      }else useAnnotationStore.getState().navigateToPage(pageNumber);
+      markerRef.current?.remove();
+      const rotation=viewer?.getPageView?.(pageNumber-1)?.viewport.rotation;
+      const rotated=box&&typeof rotation==="number"?rotateBbox(box,rotation):null;
+      const pageDiv=containerRef.current?.querySelector<HTMLElement>(`.page[data-page-number="${pageNumber}"]`);
+      if(rotated&&pageDiv){
+        const marker=document.createElement("div");marker.setAttribute("aria-hidden","true");
+        Object.assign(marker.style,{position:"absolute",pointerEvents:"none",left:`${rotated[0]*100}%`,top:`${rotated[1]*100}%`,width:`${(rotated[2]-rotated[0])*100}%`,height:`${(rotated[3]-rotated[1])*100}%`,background:"rgba(59,130,246,.15)",border:"2px solid #3b82f6",zIndex:"20"});
+        pageDiv.appendChild(marker);markerRef.current=marker;
+        // Recheck rotation before every frame of this short-lived flash;
+        // remove rather than show stale geometry when rotated.
+        const start=performance.now();
+        const flash=()=>{if(!marker.isConnected)return;if(performance.now()-start>1800||viewer?.getPageView?.(pageNumber-1)?.viewport.rotation!==rotation){marker.remove();return;}requestAnimationFrame(flash);};
+        requestAnimationFrame(flash);
+      }
+      if(useResearchStore.getState().pending===pending)useResearchStore.getState().setPending(null);
+    })().catch((e)=>{if(!cancelled){useResearchStore.getState().setNotice(String(e));useResearchStore.getState().setPending(null);}});
+    return()=>{cancelled=true;};
+  },[pendingEvidence,isActive,isolated,paperId,sourceFile,storePdfDocument,pdfBlobUrl]);
+
 	useEffect(() => {
 		if (!pdfBlobUrl) return;
 		let cancelled = false;
@@ -1516,12 +1571,25 @@ export function PdfAnnotationViewer({
 				return null;
 			}
 
+      const makeAnchor=async(kind:RegionKind)=>{
+        if(!paperId)throw new Error("No library paper");
+        const doc=localPdfDocRef.current;
+        const page=await doc?.getPage(position.pageNumber);
+        const viewer=(pdfHighlighterRef.current as unknown as {viewer?:{getPageView?:(n:number)=>{viewport:{rotation:number}}}})?.viewer;
+        const rotation=viewer?.getPageView?.(position.pageNumber-1)?.viewport.rotation;
+        const multiPage=position.rects.some((r)=>r.pageNumber!==undefined&&r.pageNumber!==position.pageNumber);
+        const bbox=multiPage?null:position.usePdfCoordinates&&page?pdfCoordinateSelection(position.boundingRect,page.view):typeof rotation==="number"?normalizedSelection(position.boundingRect,rotation):null;
+        const hash=await loadedDigest.current??"";
+        return commands.evidenceMake({paper_id:paperId,filename:pdfFilename??null,loaded_hash:hash,page:position.pageNumber,bbox,kind,label:content.text?.trim().slice(0,100)||`${kind} · p.${position.pageNumber}`,text:content.text??null});
+      };
+
 			const dismiss = () => {
 				lastSelectedTextRef.current = null;
 				hideTipAndSelection();
 			};
 
 			return (
+        <div>
 				<AnnotationToolbar
 					onConfirm={async (
 						type: AnnotationType,
@@ -1546,18 +1614,18 @@ export function PdfAnnotationViewer({
 					onCancel={dismiss}
 					selectedText={content.text}
 					onCite={() => {
-						useNoteStore.getState().setCitationClipboard({
-							format: "pdf",
-							selectedText: content.text ?? "",
-							position: JSON.stringify(position),
-							pageNumber: position.pageNumber,
-						});
-						dismiss();
+            void makeAnchor("excerpt").then((resolved)=>{
+              useNoteStore.getState().setCitationClipboard({format:"pdf",selectedText:content.text??"",position:JSON.stringify(position),pageNumber:resolved.anchor.page,anchor:resolved.anchor});
+              useResearchStore.getState().setNotice(resolved.reason);
+              dismiss();
+            }).catch((error)=>{useResearchStore.getState().setNotice(String(error));});
 					}}
 				/>
+        {paperId&&<ResearchSelection paperId={paperId} text={content.text??""} makeAnchor={makeAnchor} onClose={dismiss}/>}
+        </div>
 			);
 		},
-		[paperId, sourceFile, annotationOverrides, storeAddAnnotation],
+		[paperId, pdfFilename, sourceFile, annotationOverrides, storeAddAnnotation],
 	);
 
 	// Worker URL imported statically via Vite's ?url suffix — guaranteed correct path
