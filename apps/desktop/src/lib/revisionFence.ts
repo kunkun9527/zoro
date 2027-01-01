@@ -11,10 +11,15 @@ export class RevisionFence {
 		return ++this.current;
 	}
 	startRead() {
-		return { revision: this.current, read: ++this.read };
+		return {
+			revision: this.current,
+			read: ++this.read,
+			clean: this.saved === this.current,
+		};
 	}
-	canApply(token: { revision: number; read: number }) {
+	canApply(token: { revision: number; read: number; clean: boolean }) {
 		return (
+			token.clean &&
 			token.read === this.read &&
 			token.revision === this.current &&
 			this.saved === this.current

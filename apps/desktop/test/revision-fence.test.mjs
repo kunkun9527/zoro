@@ -16,6 +16,13 @@ test("late reads cannot replace freshly edited PDF settings",()=>{
   assert.equal(f.canApply(old),false);
   assert.equal(f.canApply(fresh),true);
 });
+test("read issued during dirty save stays stale even when save acknowledges first",()=>{
+  const f=new RevisionFence();
+  const revision=f.edit(), stale=f.startRead();
+  assert.equal(f.ack(revision),true);
+  assert.equal(f.canApply(stale),false);
+  assert.equal(f.canApply(f.startRead()),true);
+});
 test("reverse navigation cannot claim the current chat",async()=>{
   const fence=new RevisionFence(); const applied=[];
   let finishA; const a=new Promise(r=>{finishA=r});
