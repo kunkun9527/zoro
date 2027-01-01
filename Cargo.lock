@@ -7707,6 +7707,7 @@ dependencies = [
  "axum",
  "chrono",
  "lopdf",
+ "open",
  "portable-pty",
  "regex",
  "reqwest 0.12.28",
@@ -7855,6 +7856,9 @@ version = "0.1.0"
 dependencies = [
  "reqwest 0.12.28",
  "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
  "serde_json",
  "tempfile",
  "tracing",

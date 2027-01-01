@@ -8,6 +8,7 @@ use rusqlite::Connection;
 pub fn create_tables(conn: &Connection) -> Result<(), DbError> {
     create_legacy_tables(conn)?;
     crate::queries::research::migrate(conn)?;
+    crate::queries::zotero_sync::migrate(conn)?;
     Ok(())
 }
 

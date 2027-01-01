@@ -46,6 +46,7 @@ pub struct AppState {
     pub mcp_generation: std::sync::atomic::AtomicU64,
     pub mcp_lifecycle: std::sync::Arc<tokio::sync::Mutex<()>>,
     pub mcp_tail: Mutex<Option<std::sync::Arc<Mutex<Vec<u8>>>>>,
+    pub zotero_sync_gate: Arc<tokio::sync::Mutex<()>>,
     /// Active embedded terminal sessions (PTY).
     pub terminals: Mutex<commands::terminal::TerminalMap>,
     /// Paper IDs currently being translated in background tasks.
@@ -189,6 +190,7 @@ pub fn run() {
                 mcp_generation: std::sync::atomic::AtomicU64::new(0),
                 mcp_lifecycle: std::sync::Arc::new(tokio::sync::Mutex::new(())),
                 mcp_tail: Mutex::new(None),
+                zotero_sync_gate: Arc::new(tokio::sync::Mutex::new(())),
                 terminals: Mutex::new(commands::terminal::new_terminal_map()),
                 active_html_translations: Arc::new(Mutex::new(std::collections::HashSet::new())),
                 debug_mode: std::sync::atomic::AtomicBool::new(false),
@@ -465,6 +467,10 @@ pub fn run() {
             commands::zotero_import::validate_zotero_dir,
             commands::zotero_import::scan_zotero_library,
             commands::zotero_import::import_zotero_library,
+            commands::zotero_import::zotero_sync_libraries,
+            commands::zotero_import::zotero_incremental_sync,
+            commands::zotero_import::zotero_links,
+            commands::zotero_import::zotero_open_item,
             // Import/Export
             commands::import_export::import_bibtex,
             commands::import_export::export_bibtex,

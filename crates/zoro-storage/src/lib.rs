@@ -58,3 +58,5 @@ device_name = ""
 
     Ok(())
 }
+
+pub mod zotero_sync;
