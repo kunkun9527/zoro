@@ -17,3 +17,4 @@ sha2.workspace = true
 
 lopdf.workspace = true
 url = "2"
+zoro-ai = { path = "../zoro-ai" }

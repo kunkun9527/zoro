@@ -3,15 +3,8 @@
 // See LICENSE file in the project root for full license information.
 
 use crate::AppState;
-use std::sync::{Arc, Mutex};
 use tauri::State;
-use zoro_core::{
-    models::AiConfig,
-    research::{
-        merge_terms, ContextCard, QualityMode, Term, TermStrategy, TranslationContext,
-        WorkflowPrefs,
-    },
-};
+use zoro_core::research::{ContextCard, QualityMode, Term, TermStrategy, WorkflowPrefs};
 use zoro_db::queries::research as db;
 
 #[derive(Debug, serde::Serialize)]
@@ -150,99 +143,65 @@ pub async fn research_review_term(
     db::review_term(&lock.conn, &item, scope.as_deref(), strategy).map_err(|e| e.to_string())
 }
 
-/// Snapshot scope and cached card without holding a DB lock across HTTP.
-pub(crate) async fn prepare_context(
-    database: &Arc<Mutex<zoro_db::Database>>,
-    http: &reqwest::Client,
-    config: &AiConfig,
-    paper: Option<&str>,
-    lang: &str,
-    source: &str,
-    is_pdf: bool,
-) -> Result<TranslationContext, String> {
-    let (prefs, terms) = {
-        let lock = database.lock().map_err(|e| e.to_string())?;
-        let c = &lock.conn;
-        (
-            db::prefs(c).map_err(|e| e.to_string())?,
-            db::effective_terms(
-                c,
-                paper,
-                lang,
-                i64::from(config.glossary_threshold),
-                config.glossary_enabled,
-            )
-            .map_err(|e| e.to_string())?,
-        )
-    };
-    let mut context = TranslationContext {
-        prefs,
-        terms,
-        ..Default::default()
-    };
-    if context.prefs.quality == QualityMode::Quick
-        || (is_pdf && !context.prefs.preflight_pdf)
-        || source.trim().is_empty()
-    {
-        return Ok(context);
+pub(crate) use zoro_storage::translation_workflow::prepare_context;
+
+#[tauri::command]
+pub async fn research_refine_selection(
+    state: State<'_, AppState>,
+    paper_id: String,
+    text: String,
+) -> Result<String, String> {
+    if text.trim().is_empty() {
+        return Ok(String::new());
     }
-    let model = config
-        .task_model_defaults
-        .resolve("glossary", &config.model);
-    let preflight = config.resolve_for_model(&model);
-    use sha2::{Digest, Sha256};
-    let fingerprint = format!(
-        "{:x}",
-        Sha256::digest(
-            serde_json::to_vec(&(
-                "context-v1",
-                source,
-                lang,
-                &preflight.model,
-                &preflight.base_url
-            ))
-            .map_err(|e| e.to_string())?
+    let (config, lang) = {
+        let c = state.config.lock().map_err(|e| e.to_string())?;
+        (c.ai.clone(), c.general.native_lang.clone())
+    };
+    let source = {
+        let db = state.db.lock().map_err(|e| e.to_string())?;
+        let p =
+            zoro_db::queries::papers::get_paper(&db.conn, &paper_id).map_err(|e| e.to_string())?;
+        format!(
+            "Title: {}\nAbstract: {}",
+            p.title,
+            p.abstract_text.unwrap_or_default()
         )
-    );
-    let cached = if let Some(paper) = paper {
-        let lock = database.lock().map_err(|e| e.to_string())?;
-        match db::card(&lock.conn, paper, lang, Some(&fingerprint)) {
-            Ok(card) => card,
-            Err(error) => {
-                tracing::warn!(%error,"Paper context cache unreadable; regenerating");
-                None
-            }
-        }
-    } else {
-        None
     };
-    let card = if let Some(card) = cached {
-        card
+    let mut context = prepare_context(
+        &state.db,
+        &state.http_client,
+        &config,
+        Some(&paper_id),
+        &lang,
+        &source,
+        false,
+    )
+    .await?;
+    context.prefs.quality = QualityMode::Refined;
+    context.prefs.refine_core_only = false;
+    let draft =
+        config.resolve_for_model(&config.task_model_defaults.resolve("normal", &config.model));
+    let review = if context.prefs.review_model.is_empty() {
+        draft.clone()
     } else {
-        let client = zoro_ai::workflow::build_client(http.clone(), &preflight);
-        match zoro_ai::workflow::preflight(&client, source, lang).await {
-            Ok(card) => {
-                if let Some(paper) = paper {
-                    if let Ok(lock) = database.lock() {
-                        if let Err(error) =
-                            db::save_card(&lock.conn, paper, lang, &fingerprint, &card).and_then(
-                                |()| db::add_pending(&lock.conn, paper, lang, &card.terms),
-                            )
-                        {
-                            tracing::warn!(%error,"Context cache or candidate pool could not be saved");
-                        }
-                    }
-                }
-                card
-            }
-            Err(error) => {
-                tracing::warn!(%error,"Pre-flight unavailable; using existing scoped terminology");
-                ContextCard::default()
-            }
-        }
+        config.resolve_for_model(&context.prefs.review_model)
     };
-    // Model-derived candidates only fill gaps; explicit user terms win.
-    context.terms = merge_terms([card.terms.clone(), context.terms]);
-    context.card = card;
-    Ok(context)
+    let result = zoro_ai::translate::translate_field_workflow(
+        &state.http_client,
+        &draft,
+        &review,
+        &config.translation_prompts,
+        "abstract_text",
+        &text,
+        &lang,
+        &context,
+        &std::collections::HashSet::new(),
+    )
+    .await
+    .map_err(|e| e.to_string())?;
+    if !result.warnings.is_empty() {
+        tracing::warn!(warnings=?result.warnings,"Selection refinement used a valid fallback draft");
+    }
+    Ok(result.text)
 }

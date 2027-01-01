@@ -167,72 +167,66 @@ pub async fn tool_translate_paper(
         .ai
         .task_model_defaults
         .resolve("normal", &config.ai.model);
-    let mut task_config = config.ai.clone();
-    task_config.model = normal_model;
-
-    let glossary = if config.ai.glossary_enabled {
-        let db = state
-            .db
-            .lock()
-            .map_err(|e| rmcp::ErrorData::internal_error(format!("DB lock error: {}", e), None))?;
-        zoro_db::queries::glossary::list_active_glossary(
-            &db.conn,
-            &target_lang,
-            config.ai.glossary_threshold as i64,
-        )
-        .unwrap_or_default()
-        .into_iter()
-        .map(|r| zoro_ai::translate::GlossaryEntry {
-            source: r.source_term,
-            translated: r.translated_term,
-        })
-        .collect::<Vec<_>>()
+    let task_config = config.ai.resolve_for_model(&normal_model);
+    let source = format!(
+        "Title: {title}\nAbstract: {}",
+        abstract_text.as_deref().unwrap_or("")
+    );
+    let context = zoro_storage::translation_workflow::prepare_context(
+        &state.db,
+        &state.http_client,
+        &config.ai,
+        Some(input.paper_id.as_str()),
+        &target_lang,
+        &source,
+        false,
+    )
+    .await
+    .map_err(|e| rmcp::ErrorData::internal_error(e, None))?;
+    let reviewer = if context.prefs.review_model.is_empty() {
+        task_config.clone()
     } else {
-        Vec::new()
+        config.ai.resolve_for_model(&context.prefs.review_model)
     };
-
-    // Translate title
-    let translated_title = zoro_ai::translate::translate_text(
+    let mut seen = std::collections::HashSet::new();
+    let translated_title = zoro_ai::translate::translate_field_workflow(
         &state.http_client,
         &task_config,
+        &reviewer,
         prompts,
         "title",
         &title,
         &target_lang,
-        &glossary,
+        &context,
+        &seen,
     )
     .await
-    .map_err(|e| {
-        rmcp::ErrorData::internal_error(format!("Title translation failed: {}", e), None)
-    })?;
-
-    // Translate abstract if present
-    let translated_abstract = if let Some(ref abs) = abstract_text {
-        if !abs.trim().is_empty() {
+    .map_err(|e| rmcp::ErrorData::internal_error(e.to_string(), None))?;
+    for term in &context.terms {
+        if zoro_core::research::term_present(&title, &term.source) {
+            seen.insert(term.source.clone());
+        }
+    }
+    let translated_abstract =
+        if let Some(abs) = abstract_text.as_ref().filter(|a| !a.trim().is_empty()) {
             Some(
-                zoro_ai::translate::translate_text(
+                zoro_ai::translate::translate_field_workflow(
                     &state.http_client,
                     &task_config,
+                    &reviewer,
                     prompts,
                     "abstract_text",
                     abs,
                     &target_lang,
-                    &glossary,
+                    &context,
+                    &seen,
                 )
                 .await
-                .map_err(|e| {
-                    rmcp::ErrorData::internal_error(
-                        format!("Abstract translation failed: {}", e),
-                        None,
-                    )
-                })?,
+                .map_err(|e| rmcp::ErrorData::internal_error(e.to_string(), None))?,
             )
         } else {
             None
-        }
-    } else {
-        None
-    };
+        };
 
     // Save translations to DB
     {
@@ -241,39 +235,55 @@ pub async fn tool_translate_paper(
             .lock()
             .map_err(|e| rmcp::ErrorData::internal_error(format!("DB lock error: {}", e), None))?;
 
-        translations::upsert_translation(
+        let row = translations::upsert_translation(
             &db.conn,
             "paper",
             &input.paper_id,
             "title",
             &target_lang,
-            &translated_title,
+            &translated_title.text,
             Some(&task_config.model),
         )
         .map_err(|e| rmcp::ErrorData::internal_error(format!("{}", e), None))?;
 
+        zoro_db::queries::research::save_quality(
+            &db.conn,
+            &row.id,
+            &row.modified_date,
+            &translated_title.warnings,
+        )
+        .map_err(|e| rmcp::ErrorData::internal_error(e.to_string(), None))?;
         translated_fields.push(json!({
             "field": "title",
             "original": title,
-            "translated": translated_title,
+            "translated": translated_title.text,
+            "quality_warnings":translated_title.warnings,
         }));
 
         if let Some(ref trans_abs) = translated_abstract {
-            translations::upsert_translation(
+            let row = translations::upsert_translation(
                 &db.conn,
                 "paper",
                 &input.paper_id,
                 "abstract_text",
                 &target_lang,
-                trans_abs,
+                &trans_abs.text,
                 Some(&task_config.model),
             )
             .map_err(|e| rmcp::ErrorData::internal_error(format!("{}", e), None))?;
 
+            zoro_db::queries::research::save_quality(
+                &db.conn,
+                &row.id,
+                &row.modified_date,
+                &trans_abs.warnings,
+            )
+            .map_err(|e| rmcp::ErrorData::internal_error(e.to_string(), None))?;
             translated_fields.push(json!({
                 "field": "abstract_text",
                 "original": abstract_text,
-                "translated": trans_abs,
+                "translated": trans_abs.text,
+                "quality_warnings":trans_abs.warnings,
             }));
         }
     }
@@ -336,72 +346,66 @@ pub async fn tool_translate_feed_item(
         .ai
         .task_model_defaults
         .resolve("normal", &config.ai.model);
-    let mut task_config = config.ai.clone();
-    task_config.model = normal_model;
-
-    let glossary = if config.ai.glossary_enabled {
-        let db = state
-            .db
-            .lock()
-            .map_err(|e| rmcp::ErrorData::internal_error(format!("DB lock error: {}", e), None))?;
-        zoro_db::queries::glossary::list_active_glossary(
-            &db.conn,
-            &target_lang,
-            config.ai.glossary_threshold as i64,
-        )
-        .unwrap_or_default()
-        .into_iter()
-        .map(|r| zoro_ai::translate::GlossaryEntry {
-            source: r.source_term,
-            translated: r.translated_term,
-        })
-        .collect::<Vec<_>>()
+    let task_config = config.ai.resolve_for_model(&normal_model);
+    let source = format!(
+        "Title: {title}\nAbstract: {}",
+        abstract_text.as_deref().unwrap_or("")
+    );
+    let context = zoro_storage::translation_workflow::prepare_context(
+        &state.db,
+        &state.http_client,
+        &config.ai,
+        None,
+        &target_lang,
+        &source,
+        false,
+    )
+    .await
+    .map_err(|e| rmcp::ErrorData::internal_error(e, None))?;
+    let reviewer = if context.prefs.review_model.is_empty() {
+        task_config.clone()
     } else {
-        Vec::new()
+        config.ai.resolve_for_model(&context.prefs.review_model)
     };
-
-    // Translate title
-    let translated_title = zoro_ai::translate::translate_text(
+    let mut seen = std::collections::HashSet::new();
+    let translated_title = zoro_ai::translate::translate_field_workflow(
         &state.http_client,
         &task_config,
+        &reviewer,
         prompts,
         "title",
         &title,
         &target_lang,
-        &glossary,
+        &context,
+        &seen,
     )
     .await
-    .map_err(|e| {
-        rmcp::ErrorData::internal_error(format!("Title translation failed: {}", e), None)
-    })?;
-
-    // Translate abstract if present
-    let translated_abstract = if let Some(ref abs) = abstract_text {
-        if !abs.trim().is_empty() {
+    .map_err(|e| rmcp::ErrorData::internal_error(e.to_string(), None))?;
+    for term in &context.terms {
+        if zoro_core::research::term_present(&title, &term.source) {
+            seen.insert(term.source.clone());
+        }
+    }
+    let translated_abstract =
+        if let Some(abs) = abstract_text.as_ref().filter(|a| !a.trim().is_empty()) {
             Some(
-                zoro_ai::translate::translate_text(
+                zoro_ai::translate::translate_field_workflow(
                     &state.http_client,
                     &task_config,
+                    &reviewer,
                     prompts,
                     "abstract_text",
                     abs,
                     &target_lang,
-                    &glossary,
+                    &context,
+                    &seen,
                 )
                 .await
-                .map_err(|e| {
-                    rmcp::ErrorData::internal_error(
-                        format!("Abstract translation failed: {}", e),
-                        None,
-                    )
-                })?,
+                .map_err(|e| rmcp::ErrorData::internal_error(e.to_string(), None))?,
             )
         } else {
             None
-        }
-    } else {
-        None
-    };
+        };
 
     // Save translations to DB
     {
@@ -410,39 +414,55 @@ pub async fn tool_translate_feed_item(
             .lock()
             .map_err(|e| rmcp::ErrorData::internal_error(format!("DB lock error: {}", e), None))?;
 
-        translations::upsert_translation(
+        let row = translations::upsert_translation(
             &db.conn,
             "subscription_item",
             &input.item_id,
             "title",
             &target_lang,
-            &translated_title,
+            &translated_title.text,
             Some(&task_config.model),
         )
         .map_err(|e| rmcp::ErrorData::internal_error(format!("{}", e), None))?;
 
+        zoro_db::queries::research::save_quality(
+            &db.conn,
+            &row.id,
+            &row.modified_date,
+            &translated_title.warnings,
+        )
+        .map_err(|e| rmcp::ErrorData::internal_error(e.to_string(), None))?;
         translated_fields.push(json!({
             "field": "title",
             "original": title,
-            "translated": translated_title,
+            "translated": translated_title.text,
+            "quality_warnings":translated_title.warnings,
         }));
 
         if let Some(ref trans_abs) = translated_abstract {
-            translations::upsert_translation(
+            let row = translations::upsert_translation(
                 &db.conn,
                 "subscription_item",
                 &input.item_id,
                 "abstract_text",
                 &target_lang,
-                trans_abs,
+                &trans_abs.text,
                 Some(&task_config.model),
             )
             .map_err(|e| rmcp::ErrorData::internal_error(format!("{}", e), None))?;
 
+            zoro_db::queries::research::save_quality(
+                &db.conn,
+                &row.id,
+                &row.modified_date,
+                &trans_abs.warnings,
+            )
+            .map_err(|e| rmcp::ErrorData::internal_error(e.to_string(), None))?;
             translated_fields.push(json!({
                 "field": "abstract_text",
                 "original": abstract_text,
-                "translated": trans_abs,
+                "translated": trans_abs.text,
+                "quality_warnings":trans_abs.warnings,
             }));
         }
     }

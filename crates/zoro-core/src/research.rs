@@ -133,6 +133,7 @@ pub struct TranslationContext {
     pub prefs: WorkflowPrefs,
     pub card: ContextCard,
     pub terms: Vec<Term>,
+    pub degradation: Vec<String>,
 }
 
 pub fn term_instruction(terms: &[Term], source: &str, seen: &HashSet<String>) -> String {
@@ -272,6 +273,21 @@ pub fn terms_from_format(content: &str, format: &str) -> Result<Vec<Term>, Strin
 
 /// BabelDOC allows language-specific rows in one CSV; blank is universal.
 pub fn babel_terms_from_csv(content: &str, lang: &str) -> Result<Vec<Term>, String> {
+    parse_babel_rows(content, lang, false).map(|(terms, _)| terms)
+}
+/// Engine-generated candidates are optional; preserve valid rows and report
+/// the number of malformed rows, unlike an explicitly imported user glossary.
+pub fn babel_extracted_terms_from_csv(
+    content: &str,
+    lang: &str,
+) -> Result<(Vec<Term>, usize), String> {
+    parse_babel_rows(content, lang, true)
+}
+fn parse_babel_rows(
+    content: &str,
+    lang: &str,
+    lenient: bool,
+) -> Result<(Vec<Term>, usize), String> {
     #[derive(Deserialize)]
     struct Row {
         source: String,
@@ -281,14 +297,26 @@ pub fn babel_terms_from_csv(content: &str, lang: &str) -> Result<Vec<Term>, Stri
         #[serde(default)]
         strategy: TermStrategy,
     }
-    let normalize = |v: &str| v.trim().to_ascii_lowercase().replace('-', '_');
+    let normalize = |v: &str| v.trim().to_ascii_lowercase().replace('-', "_");
     let language = normalize(lang);
     let mut csv = csv::ReaderBuilder::new()
         .flexible(true)
         .from_reader(content.trim_start_matches('\u{feff}').as_bytes());
+    let headers = csv.headers().map_err(|e| e.to_string())?;
+    if !headers.iter().any(|h| h == "source") || !headers.iter().any(|h| h == "target") {
+        return Err("Glossary CSV requires source and target columns".into());
+    }
     let mut terms = Vec::new();
+    let mut skipped = 0;
     for row in csv.deserialize::<Row>() {
-        let row = row.map_err(|e| e.to_string())?;
+        let row = match row {
+            Ok(row) => row,
+            Err(_) if lenient => {
+                skipped += 1;
+                continue;
+            }
+            Err(e) => return Err(e.to_string()),
+        };
         if !row.tgt_lng.trim().is_empty() && normalize(&row.tgt_lng) != language {
             continue;
         }
@@ -299,9 +327,13 @@ pub fn babel_terms_from_csv(content: &str, lang: &str) -> Result<Vec<Term>, Stri
         };
         if t.valid() {
             terms.push(t);
+        } else if lenient {
+            skipped += 1;
+        } else {
+            return Err("A term has an empty source or translation".into());
         }
     }
-    Ok(merge_terms([terms]))
+    Ok((merge_terms([terms]), skipped))
 }
 
 #[cfg(test)]
@@ -356,6 +388,17 @@ mod tests {
         assert!(quality_issues("gate", "栅极", &terms, &HashSet::from(["gate".into()])).is_empty());
         assert!(term_instruction(&terms, "gate", &seen).contains("First occurrence"));
         assert!(!term_instruction(&terms, "aggregate", &seen).contains("First occurrence"));
+    }
+    #[test]
+    fn test_babel_extraction_valid_rows_survive_invalid_rows() {
+        let csv="source,target,tgt_lng,strategy\nVDD,VDD,zh-CN,keep\nBAD,,zh-CN,translate\nMOSFET,MOSFET,,keep\ngate,栅极,zh_CN,translate\ngate,gate,en,translate\ninvalid,row,zh-CN,unknown\n";
+        let (terms, skipped) = babel_extracted_terms_from_csv(csv, "zh-CN").unwrap();
+        assert_eq!(skipped, 2);
+        assert_eq!(terms.len(), 3);
+        assert!(terms
+            .iter()
+            .any(|t| t.source == "gate" && t.target == "栅极"));
+        assert!(babel_terms_from_csv(csv, "zh-CN").is_err());
     }
     #[test]
     fn test_csv_and_yaml_roundtrip() {

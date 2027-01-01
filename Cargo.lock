@@ -7861,10 +7861,10 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
- "serde_json",
  "tempfile",
  "tracing",
  "url",
+ "zoro-ai",
  "zoro-core",
  "zoro-db",
 ]

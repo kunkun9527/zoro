@@ -63,11 +63,11 @@ where
     if context.prefs.quality == QualityMode::Quick && !force_refined {
         return Ok(TranslationOutput {
             text: draft,
-            warnings: Vec::new(),
+            warnings: context.degradation.clone(),
         });
     }
     let issues = quality_issues(source, &draft, &context.terms, seen);
-    let mut warnings = Vec::new();
+    let mut warnings = context.degradation.clone();
     let draft = if issues.is_empty() {
         draft
     } else {

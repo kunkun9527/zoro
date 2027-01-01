@@ -23,6 +23,7 @@ pub(crate) fn migrate(conn: &Connection) -> Result<(), DbError> {
             lang TEXT NOT NULL, source TEXT NOT NULL COLLATE BINARY, target TEXT NOT NULL,
             status TEXT NOT NULL DEFAULT 'pending', PRIMARY KEY(paper_id,lang,source));
         CREATE TABLE IF NOT EXISTS research_meta (key TEXT PRIMARY KEY);
+        CREATE TABLE IF NOT EXISTS research_translation_quality (id TEXT PRIMARY KEY REFERENCES translations(id) ON DELETE CASCADE, modified_date TEXT NOT NULL, warnings TEXT NOT NULL);
     ")?;
     if tx.execute(
         "INSERT OR IGNORE INTO research_meta(key) VALUES('profiles-v1')",
@@ -356,9 +357,105 @@ pub fn review_term(
     Ok(())
 }
 
+pub fn save_quality(
+    conn: &Connection,
+    id: &str,
+    date: &str,
+    warnings: &[String],
+) -> Result<(), DbError> {
+    conn.execute("INSERT INTO research_translation_quality(id,modified_date,warnings) VALUES(?1,?2,?3) ON CONFLICT(id) DO UPDATE SET modified_date=excluded.modified_date,warnings=excluded.warnings",params![id,date,serde_json::to_string(warnings)?])?;
+    Ok(())
+}
+pub fn quality(conn: &Connection, id: &str, date: &str) -> Result<Vec<String>, DbError> {
+    let data: Option<String> = conn
+        .query_row(
+            "SELECT warnings FROM research_translation_quality WHERE id=?1 AND modified_date=?2",
+            params![id, date],
+            |r| r.get(0),
+        )
+        .optional()?;
+    data.map(|v| serde_json::from_str(&v).map_err(DbError::from))
+        .transpose()
+        .map(Option::unwrap_or_default)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn test_old_library_file_upgrade_preserves_existing_rows() {
+        let path =
+            std::env::temp_dir().join(format!("zoro-old-library-{}.db", uuid::Uuid::new_v4()));
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch("PRAGMA foreign_keys=ON;").unwrap();
+            crate::schema::create_legacy_tables(&conn).unwrap();
+            conn.execute("INSERT INTO papers(id,slug,title,dir_path,added_date,modified_date) VALUES('p','p','Legacy','papers/p','now','now')",[]).unwrap();
+            super::super::attachments::insert_attachment(
+                &conn,
+                "p",
+                "paper.zh.pdf",
+                "pdf",
+                Some("application/pdf"),
+                Some(123),
+                "paper.zh.pdf",
+                "legacy",
+            )
+            .unwrap();
+            super::super::notes::insert_note(&conn, "p", "legacy note").unwrap();
+            super::super::translations::upsert_translation(
+                &conn,
+                "paper",
+                "p",
+                "title",
+                "zh",
+                "legacy translated title",
+                None,
+            )
+            .unwrap();
+            super::super::glossary::add_glossary_term(&conn, "VGS", "VGS", "zh", "manual").unwrap();
+            super::super::annotations::insert_annotation(
+                &conn,
+                "p",
+                "highlight",
+                "#ff0000",
+                None,
+                Some("old text"),
+                None,
+                "{}",
+                1,
+                Some("paper.zh.pdf"),
+            )
+            .unwrap();
+        }
+        let db = crate::Database::open(&path).unwrap();
+        assert_eq!(
+            super::super::attachments::get_paper_attachments(&db.conn, "p").unwrap()[0].filename,
+            "paper.zh.pdf"
+        );
+        assert_eq!(
+            super::super::notes::list_notes(&db.conn, "p").unwrap()[0].content,
+            "legacy note"
+        );
+        assert_eq!(
+            super::super::translations::get_translations(&db.conn, "paper", "p", "zh").unwrap()[0]
+                .translated_text,
+            "legacy translated title"
+        );
+        assert_eq!(
+            super::super::annotations::list_all_annotations(&db.conn, "p")
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_eq!(
+            super::super::glossary::list_glossary(&db.conn, "zh").unwrap()[0].source_term,
+            "VGS"
+        );
+        assert_eq!(profiles(&db.conn).unwrap().len(), 2);
+        drop(db);
+        let _ = std::fs::remove_file(path);
+    }
     #[test]
     fn test_legacy_migration_and_three_layers() {
         let conn = Connection::open_in_memory().unwrap();

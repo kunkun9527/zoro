@@ -15,6 +15,7 @@ pub struct TranslationResponse {
     pub translated_text: String,
     pub model: Option<String>,
     pub created_date: String,
+    pub quality_warnings: Vec<String>,
 }
 
 /// Get cached translations for an entity. Returns empty vec if none exist.
@@ -52,12 +53,16 @@ pub async fn get_translations(
         .into_iter()
         .map(|r| {
             let original = originals.get(&r.field).cloned().unwrap_or_default();
+            let quality_warnings =
+                zoro_db::queries::research::quality(&db.conn, &r.id, &r.modified_date)
+                    .unwrap_or_default();
             TranslationResponse {
                 field: r.field,
                 original_text: original,
                 translated_text: r.translated_text,
                 model: r.model,
                 created_date: r.created_date,
+                quality_warnings,
             }
         })
         .collect();
@@ -98,6 +103,12 @@ pub async fn get_translations_batch(
         .map(|r| BatchTranslationResponse {
             entity_id: r.entity_id,
             field: r.field,
+            quality_warnings: zoro_db::queries::research::quality(
+                &db.conn,
+                &r.id,
+                &r.modified_date,
+            )
+            .unwrap_or_default(),
             translated_text: r.translated_text,
         })
         .collect();
@@ -111,6 +122,7 @@ pub struct BatchTranslationResponse {
     pub entity_id: String,
     pub field: String,
     pub translated_text: String,
+    pub quality_warnings: Vec<String>,
 }
 
 /// Translate specified fields for an entity using the configured LLM.
@@ -208,14 +220,16 @@ pub async fn translate_fields(
             }
         }
         let translated = outcome.text;
+        let quality_warnings = outcome.warnings;
 
         let row = {
             let db = state
                 .db
                 .lock()
                 .map_err(|e| format!("DB lock error: {}", e))?;
-            zoro_db::queries::translations::upsert_translation(
-                &db.conn,
+            let tx = db.conn.unchecked_transaction().map_err(|e| e.to_string())?;
+            let row = zoro_db::queries::translations::upsert_translation(
+                &tx,
                 &entity_type,
                 &entity_id,
                 field,
@@ -223,7 +237,16 @@ pub async fn translate_fields(
                 &translated,
                 Some(&task_ai_config.model),
             )
-            .map_err(|e| format!("DB error: {}", e))?
+            .map_err(|e| format!("DB error: {}", e))?;
+            zoro_db::queries::research::save_quality(
+                &tx,
+                &row.id,
+                &row.modified_date,
+                &quality_warnings,
+            )
+            .map_err(|e| e.to_string())?;
+            tx.commit().map_err(|e| e.to_string())?;
+            row
         };
 
         results.push(TranslationResponse {
@@ -232,6 +255,7 @@ pub async fn translate_fields(
             translated_text: row.translated_text,
             model: row.model,
             created_date: row.created_date,
+            quality_warnings,
         });
     }
 
@@ -1273,7 +1297,7 @@ pub async fn translate_pdf(
             let provenance = serde_json::json!({
                 "task_id":task_id,"source_sha256": source_digest,"source_path": pdf_path.strip_prefix(&paper_dir).ok().map(|p|p.to_string_lossy().into_owned()), "engine_path":resolved_cmd.to_string_lossy(),
                 "engine_version":redact_tail(engine_version.as_bytes(),&secrets),"config_fingerprint":config_fingerprint,
-                "artifact_type":"mono","quality":quality,"output":output_filename,
+                "artifact_type":"mono","quality":quality,"workflow_warnings":workflow.degradation,"output":output_filename,
             });
             std::fs::write(temp_out.join("provenance.json"),serde_json::to_vec_pretty(&provenance).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;
             use zoro_metadata::pdf_quality::Verdict;
@@ -1292,8 +1316,8 @@ pub async fn translate_pdf(
                 if let Ok(entries)=std::fs::read_dir(&output_dir) {
                     for entry in entries.flatten() {
                         if entry.file_type().is_ok_and(|kind|kind.is_file()) && entry.file_name().to_string_lossy().ends_with(".glossary.csv"){
-                            match std::fs::read_to_string(entry.path()).map_err(|e|e.to_string()).and_then(|data|zoro_core::research::babel_terms_from_csv(&data,&lang_out)){
-                                Ok(terms)=>candidates.extend(terms),
+                            match std::fs::read_to_string(entry.path()).map_err(|e|e.to_string()).and_then(|data|zoro_core::research::babel_extracted_terms_from_csv(&data,&lang_out)){
+                                Ok((terms,skipped))=>{candidates.extend(terms);if skipped>0{tracing::warn!(skipped,"Skipped malformed extracted glossary rows; other candidates retained");}},
                                 Err(error)=>tracing::warn!(%error,"Could not parse extracted glossary; translated PDF retained"),
                             }
                         }
@@ -1301,9 +1325,10 @@ pub async fn translate_pdf(
                 }
                 if let Err(error)=zoro_db::queries::research::add_pending(&db.conn,&pid,&native_lang,&candidates){tracing::warn!(%error,"Could not register extracted terms; PDF retained");}
             }
-            let quality_message = if quality.verdict == Verdict::Unchecked { "PDF translation saved; some page checks were unavailable".to_string() }
+            let mut quality_message = if quality.verdict == Verdict::Unchecked { "PDF translation saved; some page checks were unavailable".to_string() }
                 else if !quality.reasons.is_empty() { format!("PDF translation completed with warnings: {}",quality.reasons.join("; ")) }
                 else { "PDF translation completed (structural checks passed)".into() };
+            if !workflow.degradation.is_empty(){quality_message.push_str(&format!("; {}",workflow.degradation.join("; ")));}
             let _ = app.emit("pdf-translation-complete",serde_json::json!({"paperId":pid,"outputFilename":output_filename,"status":"completed"}));
             let _ = app.emit("paper-updated", serde_json::json!({"paperId":pid}));
             // Job directory contains only this specific task. Cleanup after confirmed registration.
