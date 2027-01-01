@@ -258,3 +258,12 @@ Step-by-step release process:
 - [Development Guide](development.md) -- Local development setup
 - [Contributing Guide](contributing.md) -- How to contribute
 - [Architecture Overview](architecture.md) -- System design
+
+
+## Academic research workflow
+
+See [academic translation, original evidence, and Zotero interoperability](research-workflow.md) for the additive schema, evidence citation contract, and read-only sync boundaries.
+
+### Windows cloud packaging
+
+After merging the accepted PR, open Actions → CI → Run workflow (main), check `build_windows_installer`. The Windows x64 job builds both actual NSIS and MSI installers, checks them with `scripts/verify-windows-artifacts.mjs`, and uploads `zoro-windows-x64-installers` with SHA-256 manifest. This is an unsigned CI artifact, not an updater release. For a signed public release, use a new version tag; set the private signing-key secret matching your configured Tauri public key first. The inherited updater endpoint and public key still point at the upstream project; change them to your fork’s endpoint and matching public key before enabling fork auto-updates. Never commit private keys. The Release job does not publish a draft missing any expected Windows package.

@@ -327,3 +327,12 @@ Release 工作流自动生成中英双语下载指南，格式如下：
 - Bug 修复
 - 破坏性变更（如有）
 - 已知问题
+
+
+## 学术精读工作流
+
+参见[学术翻译、原文证据与 Zotero 只读互通](research-workflow.md)，包含兼容数据库迁移、证据引用契约及只读增量同步边界。
+
+### Windows 云端安装包
+
+合入通过的 PR 后，在 GitHub Actions → CI → Run workflow（main）勾选 build_windows_installer。Windows x64 任务实际生成 NSIS 与 MSI，利用 scripts/verify-windows-artifacts.mjs 校验并上传 zoro-windows-x64-installers（含 SHA-256 清单）。该路径为未签名 CI 制品，不发布 updater Release。正式签名发布应使用新版本 tag，并设置与 Tauri 公钥相匹配的签名私钥 secret。目前继承的 updater 地址/公钥仍属于上游；如需 fork 自动更新，须先换成 fork 发布地址和匹配公钥。不提交私钥。Release 任务不会公开缺少任何预期 Windows 安装包的草稿。

@@ -319,3 +319,8 @@ sqlite3 ~/.zoro/library.db "SELECT title, added_date FROM papers ORDER BY added_
 - [Data Model & API Reference](data-model.md) -- Full database schema and API
 - [Architecture Overview](architecture.md) -- System design
 - [Browser Extension](browser-extension.md) -- Connector API for programmatic paper saving
+
+
+## Academic research workflow
+
+See [academic translation, original evidence, and Zotero interoperability](research-workflow.md) for the additive schema, evidence citation contract, and read-only sync boundaries.
