@@ -124,8 +124,8 @@ jobs:
             rust_targets: ""
             mcp_targets: x86_64-unknown-linux-gnu
           - platform: windows-latest
-            args: ""
-            rust_targets: ""
+            args: --target x86_64-pc-windows-msvc
+            rust_targets: x86_64-pc-windows-msvc
             mcp_targets: x86_64-pc-windows-msvc
           - platform: windows-latest
             args: --target aarch64-pc-windows-msvc
@@ -184,25 +184,24 @@ jobs:
           "
         shell: bash
 
-      - run: pnpm install
+      - run: pnpm install --frozen-lockfile
 
-      - name: Build MCP sidecar
+      - name: Build MCP and CLI sidecars
         shell: bash
         run: |
           for triple in ${{ matrix.mcp_targets }}; do
             bash scripts/build-mcp-sidecar.sh --release --target "$triple"
+            bash scripts/build-cli-sidecar.sh --release --target "$triple"
           done
 
-      - name: Create universal MCP sidecar (macOS universal only)
+      - name: Create universal MCP and CLI sidecars (macOS universal only)
         if: contains(matrix.args, 'universal-apple-darwin')
         shell: bash
         run: |
           BINARIES_DIR="apps/desktop/src-tauri/binaries"
-          ARM_BIN="$BINARIES_DIR/zoro-mcp-aarch64-apple-darwin"
-          X86_BIN="$BINARIES_DIR/zoro-mcp-x86_64-apple-darwin"
-          UNI_BIN="$BINARIES_DIR/zoro-mcp-universal-apple-darwin"
-          lipo -create "$ARM_BIN" "$X86_BIN" -output "$UNI_BIN"
-          echo "Created universal sidecar at $UNI_BIN"
+          for binary in zoro-mcp zoro; do
+            lipo -create "$BINARIES_DIR/$binary-aarch64-apple-darwin" "$BINARIES_DIR/$binary-x86_64-apple-darwin" -output "$BINARIES_DIR/$binary-universal-apple-darwin"
+          done
 
       - uses: tauri-apps/tauri-action@v0
         env:
@@ -215,12 +214,39 @@ jobs:
           retryAttempts: 3
           args: ${{ matrix.args }}
 
+      - name: Verify Windows installer manifest before publishing
+        if: matrix.platform == 'windows-latest'
+        shell: bash
+        run: |
+          VERSION=$(node -p "require('./apps/desktop/package.json').version")
+          ARCH=x64
+          if [[ "${{ matrix.mcp_targets }}" == aarch64* ]]; then ARCH=aarch64; fi
+          node scripts/verify-windows-artifacts.mjs "target/${{ matrix.mcp_targets }}/release/bundle" "$VERSION" "$ARCH" "windows-${ARCH}-manifest.json"
+      - uses: actions/upload-artifact@v4
+        if: matrix.platform == 'windows-latest'
+        with:
+          name: release-manifest-${{ matrix.mcp_targets }}
+          path: windows-*-manifest.json
+          if-no-files-found: error
+
   publish-release:
     needs: [create-release, build]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
+      - name: Confirm Windows release assets before making draft public
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_ID: ${{ needs.create-release.outputs.release_id }}
+          VERSION: ${{ needs.create-release.outputs.version }}
+        run: |
+          gh api --paginate "repos/${{ github.repository }}/releases/$RELEASE_ID/assets" --jq '.[] | [.name,.size] | @tsv' > assets.tsv
+          for arch in x64 aarch64; do
+            for name in "Zoro_${VERSION}_${arch}-setup.exe" "Zoro_${VERSION}_${arch}_en-US.msi"; do
+              awk -F '\t' -v name="$name" '$1 == name && $2 > 0 {found=1} END {exit !found}' assets.tsv || { echo "Missing installer: $name"; exit 1; }
+            done
+          done
       - name: Publish release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

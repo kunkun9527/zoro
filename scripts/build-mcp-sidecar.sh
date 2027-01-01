@@ -70,7 +70,7 @@ if [ "$TARGET_TRIPLE" = "universal-apple-darwin" ]; then
 fi
 
 echo "Building zoro-mcp for $TARGET_TRIPLE ..."
-cargo build -p zoro-mcp $RELEASE_FLAG --target "$TARGET_TRIPLE"
+cargo build --locked -p zoro-mcp $RELEASE_FLAG --target "$TARGET_TRIPLE"
 
 # Determine profile directory.
 if [ -n "$RELEASE_FLAG" ]; then
