@@ -4,11 +4,19 @@
 
 import { MultiSelectContextMenu } from "@/components/library/MultiSelectContextMenu";
 import { PaperContextMenu } from "@/components/library/PaperContextMenu";
-import { useKeybindings } from "@/hooks/useKeybindings";
-import { ContextMenu, ContextMenuCheckboxItem, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from "@/components/ui/context-menu";
+import {
+	ContextMenu,
+	ContextMenuCheckboxItem,
+	ContextMenuContent,
+	ContextMenuItem,
+	ContextMenuSeparator,
+	ContextMenuTrigger,
+} from "@/components/ui/context-menu";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { VirtualRows } from "@/components/ui/virtual-rows";
+import { useKeybindings } from "@/hooks/useKeybindings";
 import { useVisibleTranslations } from "@/hooks/useVisibleTranslations";
+import { activateClickOnKey } from "@/lib/accessibility";
 import { COLUMN_DEFS, COLUMN_DEF_MAP } from "@/lib/columnConfig";
 import type { PaperResponse } from "@/lib/commands";
 import { startPaperDrag } from "@/lib/dragState";
@@ -16,11 +24,18 @@ import { cn } from "@/lib/utils";
 import { useLibraryStore } from "@/stores/libraryStore";
 import { useTabStore } from "@/stores/tabStore";
 import { useUiStore } from "@/stores/uiStore";
-import { type PointerEvent as ReactPointerEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+	type PointerEvent as ReactPointerEvent,
+	useCallback,
+	useEffect,
+	useMemo,
+	useRef,
+	useState,
+} from "react";
 import { useTranslation } from "react-i18next";
-import { SortIcon } from "./paper-table/SortIcon";
-import { PaperTableRow } from "./paper-table/PaperTableRow";
 import { AttachmentRow } from "./paper-table/AttachmentRow";
+import { PaperTableRow } from "./paper-table/PaperTableRow";
+import { SortIcon } from "./paper-table/SortIcon";
 
 export function PaperTable() {
 	const { t } = useTranslation();
@@ -316,6 +331,9 @@ export function PaperTable() {
 
 									return (
 										<div
+											tabIndex={isSortable ? 0 : undefined}
+											onKeyDown={isSortable ? activateClickOnKey : undefined}
+											role="columnheader"
 											key={col.id}
 											data-column-header={col.id}
 											className={cn(

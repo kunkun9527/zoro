@@ -2,13 +2,23 @@
 // Licensed under the AGPL-3.0 license.
 // See LICENSE file in the project root for full license information.
 
-import { AreaHighlight, Highlight, PdfHighlighter, Popup } from "react-pdf-highlighter";
+import { activateClickOnKey } from "@/lib/accessibility";
+import {
+	AreaHighlight,
+	Highlight,
+	PdfHighlighter,
+	Popup,
+} from "react-pdf-highlighter";
 import "./pdf-annotation.css";
 import "pdfjs-dist/web/pdf_viewer.css";
 import { ResearchSelection } from "@/components/research/ResearchSelection";
 import * as commands from "@/lib/commands";
 import { pdfAssetRoot } from "@/lib/pdfEngine";
-import { normalizedSelection, pdfCoordinateSelection, rotateBbox } from "@/lib/research";
+import {
+	normalizedSelection,
+	pdfCoordinateSelection,
+	rotateBbox,
+} from "@/lib/research";
 import type { RegionKind } from "@/lib/research";
 import { useAnnotationStore } from "@/stores/annotationStore";
 import type { AnnotationType, ZoroHighlight } from "@/stores/annotationStore";
@@ -29,8 +39,8 @@ import { HighlightPopup } from "./HighlightPopup";
 import { InkCanvas } from "./InkCanvas";
 import { LocalPdfLoader } from "./LocalPdfLoader";
 import { StickyNoteIcon } from "./StickyNoteIcon";
-import { createBlobUrl, flashHighlightParts } from "./pdf-viewer/pdfViewerDom";
 import { AnnotationColorStyles } from "./pdf-viewer/AnnotationColorStyles";
+import { createBlobUrl, flashHighlightParts } from "./pdf-viewer/pdfViewerDom";
 
 interface AnnotationOverrides {
 	annotations: ZoroHighlight[];
@@ -1577,6 +1587,8 @@ export function PdfAnnotationViewer({
 
 								return (
 									<div
+										tabIndex={0}
+										onKeyDown={activateClickOnKey}
 										key={index}
 										className={isGhostHighlight ? "ghost-highlight" : undefined}
 										style={{ cursor: "pointer" }}

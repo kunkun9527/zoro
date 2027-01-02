@@ -18,11 +18,28 @@ import { ANNOTATION_COLORS } from "@/stores/annotationStore";
 import { useUiStore } from "@/stores/uiStore";
 import type { HtmlReaderFontFamily } from "@/stores/uiStore";
 import { IconFileTypePdf } from "@tabler/icons-react";
-import { ArrowLeft, ArrowRight, BookOpen, Check, Globe, Highlighter, Link2, MousePointer2, PanelLeft, PanelRight, Pen, RotateCcw, Search, StickyNote, Type, Underline } from "lucide-react";
+import {
+	ArrowLeft,
+	ArrowRight,
+	BookOpen,
+	Check,
+	Globe,
+	Highlighter,
+	Link2,
+	MousePointer2,
+	PanelLeft,
+	PanelRight,
+	Pen,
+	RotateCcw,
+	Search,
+	StickyNote,
+	Type,
+	Underline,
+} from "lucide-react";
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { TranslateToolbar } from "./TranslateToolbar";
 import { QuickPromptsDropdown } from "./QuickPromptsDropdown";
+import { TranslateToolbar } from "./TranslateToolbar";
 
 export function ReaderToolbar({
 	title,
@@ -204,6 +221,7 @@ export function ReaderToolbar({
 									style={{ backgroundColor: activeColor }}
 								/>
 								<svg
+									aria-hidden="true"
 									className="h-2.5 w-2.5 text-muted-foreground"
 									viewBox="0 0 10 6"
 									fill="none"
@@ -221,7 +239,9 @@ export function ReaderToolbar({
 							{showInkOptions && (
 								<>
 									{/* Backdrop to close dropdown */}
-									<div
+									<button
+										type="button"
+										aria-label={t("common.close")}
 										className="fixed inset-0 z-40"
 										onClick={() => setShowInkOptions(false)}
 									/>
@@ -269,6 +289,7 @@ export function ReaderToolbar({
 											onClick={() => setInkEraserActive(!inkEraserActive)}
 										>
 											<svg
+												aria-hidden="true"
 												className="h-3.5 w-3.5 shrink-0"
 												viewBox="0 0 24 24"
 												fill="none"

@@ -34,6 +34,7 @@ import {
 	RotateCcw,
 	Trash2,
 } from "lucide-react";
+import { useId } from "react";
 import { useCallback, useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -172,6 +173,8 @@ export function SortablePromptItem({
 	onUpdate: (patch: Partial<Omit<QuickPrompt, "id">>) => void;
 	onRemove: () => void;
 }) {
+	const labelBase = useId();
+
 	const { t } = useTranslation();
 	const {
 		attributes,
@@ -237,9 +240,9 @@ export function SortablePromptItem({
 				<div className="border-t px-3 py-3 space-y-3">
 					{/* Indicator type */}
 					<div className="space-y-1.5">
-						<label className="text-xs font-medium">
+						<p className="text-xs font-medium">
 							{t("settings.quickPromptIndicatorType")}
-						</label>
+						</p>
 						<div className="flex items-center gap-2">
 							<button
 								type="button"
@@ -355,10 +358,11 @@ export function SortablePromptItem({
 
 					{/* Label */}
 					<div>
-						<label className="text-xs font-medium">
+						<label htmlFor={`${labelBase}-1`} className="text-xs font-medium">
 							{t("settings.quickPromptLabel")}
 						</label>
 						<input
+							id={`${labelBase}-1`}
 							type="text"
 							value={prompt.label}
 							onChange={(e) => onUpdate({ label: e.target.value })}
@@ -368,10 +372,11 @@ export function SortablePromptItem({
 
 					{/* Content */}
 					<div>
-						<label className="text-xs font-medium">
+						<label htmlFor={`${labelBase}-2`} className="text-xs font-medium">
 							{t("settings.quickPromptContent")}
 						</label>
 						<textarea
+							id={`${labelBase}-2`}
 							value={prompt.content}
 							onChange={(e) => onUpdate({ content: e.target.value })}
 							rows={3}

@@ -7,6 +7,7 @@ import { HighlightedText } from "@/components/HighlightedText";
 import { MultiSelectContextMenu } from "@/components/library/MultiSelectContextMenu";
 import { PaperContextMenu } from "@/components/library/PaperContextMenu";
 import { Badge } from "@/components/ui/badge";
+import { activateRowOnKey } from "@/lib/accessibility";
 
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { VirtualGrid } from "@/components/ui/virtual-rows";
@@ -223,6 +224,8 @@ function PaperCard({
 
 	return (
 		<div
+			tabIndex={0}
+			onKeyDown={(e) => activateRowOnKey(e, onDoubleClick)}
 			data-paper-id={paper.id}
 			className={cn(
 				"cursor-pointer rounded-lg border bg-card p-4 transition-colors hover:border-primary/40 select-none zoro-paper-card",

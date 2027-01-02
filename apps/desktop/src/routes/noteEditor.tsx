@@ -4,6 +4,7 @@
 
 import { NoteEditor } from "@/components/reader/NoteEditor";
 import { Badge } from "@/components/ui/badge";
+import { focusMountedField } from "@/lib/accessibility";
 import * as commands from "@/lib/commands";
 import type { NoteResponse, PaperResponse } from "@/lib/commands";
 import type { PaperLinkAttributes } from "@/lib/tiptapPaperLink";
@@ -29,7 +30,6 @@ export function StandaloneNoteEditor({
 	const [loading, setLoading] = useState(true);
 	const [saving, setSaving] = useState(false);
 	const [editingTitle, setEditingTitle] = useState(false);
-	const titleInputRef = useRef<HTMLInputElement>(null);
 
 	const updateTab = useTabStore((s) => s.updateTab);
 	const openTab = useTabStore((s) => s.openTab);
@@ -205,11 +205,10 @@ export function StandaloneNoteEditor({
 
 				{editingTitle ? (
 					<input
-						ref={titleInputRef}
 						type="text"
 						defaultValue={paper.title}
 						className="flex-1 bg-transparent text-sm font-semibold outline-none border-b border-primary py-0.5"
-						autoFocus
+						ref={focusMountedField}
 						onKeyDown={(e) => {
 							if (e.key === "Enter") handleTitleSubmit(e.currentTarget.value);
 							if (e.key === "Escape") setEditingTitle(false);

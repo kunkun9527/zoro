@@ -7,8 +7,20 @@ import { parseEvidenceLink } from "@/lib/research";
 import { cn } from "@/lib/utils";
 import { type ChatMessage, useAgentStore } from "@/stores/agentStore";
 import { openEvidence } from "@/stores/researchStore";
-import { Brain, Check, ChevronLeft, ChevronRight, Loader2, Pencil, RefreshCw, Send, X, XCircle } from "lucide-react";
-import React, { useCallback, useRef, useState } from "react";
+import {
+	Brain,
+	Check,
+	ChevronLeft,
+	ChevronRight,
+	Loader2,
+	Pencil,
+	RefreshCw,
+	Send,
+	X,
+	XCircle,
+} from "lucide-react";
+import type React from "react";
+import { useCallback, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import Markdown, { defaultUrlTransform } from "react-markdown";
 import rehypeKatex from "rehype-katex";

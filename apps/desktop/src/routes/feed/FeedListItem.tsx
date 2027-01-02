@@ -4,9 +4,20 @@
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { activateRowOnKey } from "@/lib/accessibility";
 import type { FeedItemResponse } from "@/lib/commands";
-import { useTranslatedText, useTranslationStore } from "@/stores/translationStore";
-import { Building2, Check, ExternalLink, Github, Plus, Star } from "lucide-react";
+import {
+	useTranslatedText,
+	useTranslationStore,
+} from "@/stores/translationStore";
+import {
+	Building2,
+	Check,
+	ExternalLink,
+	Github,
+	Plus,
+	Star,
+} from "lucide-react";
 import { useCallback, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { FeedMedia, resolveMedia } from "./FeedMedia";
@@ -75,6 +86,8 @@ export function FeedListItem({
 
 	return (
 		<div
+			tabIndex={0}
+			onKeyDown={(e) => activateRowOnKey(e, handleDoubleClick)}
 			className="px-6 py-4 hover:bg-accent/30 transition-colors cursor-pointer select-none"
 			onClick={handleClick}
 			onDoubleClick={handleDoubleClick}

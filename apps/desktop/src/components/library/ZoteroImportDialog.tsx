@@ -24,6 +24,7 @@ import {
 	Loader2,
 	X,
 } from "lucide-react";
+import { useId } from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -35,6 +36,8 @@ interface Props {
 }
 
 export function ZoteroImportDialog({ open, onClose }: Props) {
+	const labelBase = useId();
+
 	const { t } = useTranslation();
 	const fetchPapers = useLibraryStore((s) => s.fetchPapers);
 	const fetchCollections = useLibraryStore((s) => s.fetchCollections);
@@ -215,11 +218,15 @@ export function ZoteroImportDialog({ open, onClose }: Props) {
 							</p>
 
 							<div className="space-y-2">
-								<label className="text-xs font-medium text-muted-foreground">
+								<label
+									htmlFor={`${labelBase}-1`}
+									className="text-xs font-medium text-muted-foreground"
+								>
 									{t("zoteroImport.dataDirectory")}
 								</label>
 								<div className="flex gap-2">
 									<input
+										id={`${labelBase}-1`}
 										type="text"
 										value={zoteroDir}
 										onChange={(e) => {

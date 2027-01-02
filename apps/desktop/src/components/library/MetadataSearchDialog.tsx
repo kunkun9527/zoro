@@ -16,6 +16,7 @@ import {
 	Search,
 	X,
 } from "lucide-react";
+import { useId } from "react";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -67,6 +68,8 @@ const SEARCH_FIELDS: SearchField[] = [
 ];
 
 export function MetadataSearchDialog() {
+	const labelBase = useId();
+
 	const { t } = useTranslation();
 	const paperId = useUiStore((s) => s.metadataSearchPaperId);
 	const closeDialog = useUiStore((s) => s.closeMetadataSearchDialog);
@@ -205,10 +208,14 @@ export function MetadataSearchDialog() {
 					{/* Primary fields: Title + Author */}
 					{primaryFields.map((field) => (
 						<div key={field.key} className="flex items-center gap-2">
-							<label className="text-xs font-medium text-muted-foreground w-16 shrink-0 text-right">
+							<label
+								htmlFor={`${labelBase}-1-${field.key}`}
+								className="text-xs font-medium text-muted-foreground w-16 shrink-0 text-right"
+							>
 								{t(field.i18nKey)}
 							</label>
 							<Input
+								id={`${labelBase}-1-${field.key}`}
 								value={(params[field.key] as string) ?? ""}
 								onChange={(e) => updateField(field.key, e.target.value)}
 								onKeyDown={handleKeyDown}
@@ -237,10 +244,14 @@ export function MetadataSearchDialog() {
 						<div className="grid grid-cols-2 gap-x-4 gap-y-2 ml-[72px]">
 							{advancedFields.map((field) => (
 								<div key={field.key} className="flex items-center gap-2">
-									<label className="text-xs font-medium text-muted-foreground w-12 shrink-0 text-right">
+									<label
+										htmlFor={`${labelBase}-2-${field.key}`}
+										className="text-xs font-medium text-muted-foreground w-12 shrink-0 text-right"
+									>
 										{t(field.i18nKey)}
 									</label>
 									<Input
+										id={`${labelBase}-2-${field.key}`}
 										value={(params[field.key] as string) ?? ""}
 										onChange={(e) => updateField(field.key, e.target.value)}
 										onKeyDown={handleKeyDown}

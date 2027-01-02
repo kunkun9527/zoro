@@ -6,6 +6,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/desktop-controls";
 import { VirtualRows } from "@/components/ui/virtual-rows";
+import { focusMountedField } from "@/lib/accessibility";
 import * as commands from "@/lib/commands";
 import type { AiConfigResponse, GlossaryTermResponse } from "@/lib/commands";
 import { logger } from "@/lib/logger";
@@ -22,6 +23,7 @@ import {
 	Search,
 	Trash2,
 } from "lucide-react";
+import { useId } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -40,6 +42,8 @@ export function GlossarySection({
 	setGlossaryThreshold: (v: number) => void;
 	onSaveGlossaryConfig: () => void;
 }) {
+	const labelBase = useId();
+
 	const { t } = useTranslation();
 	const [terms, setTerms] = useState<GlossaryTermResponse[]>([]);
 	const [loading, setLoading] = useState(false);
@@ -191,7 +195,7 @@ export function GlossarySection({
 							if (e.key === "Escape") setEditingId(null);
 						}}
 						className="flex-1 h-6 rounded border bg-transparent px-1.5 text-xs"
-						autoFocus
+						ref={focusMountedField}
 					/>
 					<Button
 						variant="ghost"
@@ -314,10 +318,14 @@ export function GlossarySection({
 					{t("settings.enableGlossary")}
 				</label>
 				<div className="flex items-center gap-2">
-					<label className="text-xs text-muted-foreground">
+					<label
+						htmlFor={`${labelBase}-1`}
+						className="text-xs text-muted-foreground"
+					>
 						{t("settings.threshold")}:
 					</label>
 					<input
+						id={`${labelBase}-1`}
 						type="number"
 						min={1}
 						max={100}

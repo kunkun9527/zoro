@@ -4,22 +4,54 @@
 
 import { BrowserPanel } from "@/components/browser/BrowserPanel";
 import { Button } from "@/components/ui/button";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import {
+	DropdownMenu,
+	DropdownMenuContent,
+	DropdownMenuItem,
+	DropdownMenuSeparator,
+	DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
+import {
+	Tooltip,
+	TooltipContent,
+	TooltipProvider,
+	TooltipTrigger,
+} from "@/components/ui/tooltip";
 import type { ImageInput } from "@/lib/commands";
 import { cn } from "@/lib/utils";
 import { CHAT_AGENT_NAME, useAgentStore } from "@/stores/agentStore";
 import { useLibraryStore } from "@/stores/libraryStore";
 import { useResearchStore } from "@/stores/researchStore";
 import { useTabStore } from "@/stores/tabStore";
-import { Bot, Check, ChevronDown, EllipsisVertical, History, Image, Loader2, MessageCircle, MessageSquarePlus, PanelLeft, Send, Settings, Square, Trash2, X, XCircle } from "lucide-react";
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import {
+	Bot,
+	Check,
+	ChevronDown,
+	EllipsisVertical,
+	History,
+	Image,
+	Loader2,
+	MessageCircle,
+	MessageSquarePlus,
+	PanelLeft,
+	Send,
+	Settings,
+	Square,
+	Trash2,
+	X,
+	XCircle,
+} from "lucide-react";
+import type React from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import "katex/dist/katex.min.css";
 import { ChatSidebar, HistoryPopover } from "./agent-panel/ChatHistory";
-import { ChatModelSelector, ConfigSelector } from "./agent-panel/ModelSelectors";
 import { MessageBubble } from "./agent-panel/MessageBubbles";
+import {
+	ChatModelSelector,
+	ConfigSelector,
+} from "./agent-panel/ModelSelectors";
 
 interface AgentPanelProps {
 	cwd?: string;

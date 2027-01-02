@@ -5,7 +5,7 @@
 import { BilingualPdfViewer } from "@/components/reader/BilingualPdfViewer";
 import { PdfAnnotationViewer } from "@/components/reader/PdfAnnotationViewer";
 import { useAutoscroll } from "@/hooks/useAutoscroll";
-import { useLocalAnnotations } from "@/hooks/useLocalAnnotations";
+import type { useLocalAnnotations } from "@/hooks/useLocalAnnotations";
 import { emitParagraphHover, emitTextSelected } from "@/plugins/PluginManager";
 import { PluginSlot } from "@/plugins/PluginSlot";
 import type { ZoroHighlight } from "@/stores/annotationStore";
@@ -213,6 +213,7 @@ export function ReaderCenterPanel({
 					}}
 				>
 					<svg
+						aria-hidden="true"
 						width="22"
 						height="22"
 						viewBox="0 0 22 22"

@@ -3,7 +3,12 @@
 // See LICENSE file in the project root for full license information.
 
 import { invoke } from "@tauri-apps/api/core";
-import { type AddPaperInput, type CollectionResponse, type PaperResponse, type TagResponse } from "./types";
+import type {
+	AddPaperInput,
+	CollectionResponse,
+	PaperResponse,
+	TagResponse,
+} from "./types";
 
 export const addPaper = (input: AddPaperInput) =>
 	invoke<PaperResponse>("add_paper", { input });

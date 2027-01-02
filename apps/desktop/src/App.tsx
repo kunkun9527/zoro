@@ -478,6 +478,7 @@ export default function App() {
 							className="text-muted-foreground hover:text-foreground shrink-0"
 						>
 							<svg
+								aria-hidden="true"
 								xmlns="http://www.w3.org/2000/svg"
 								width="14"
 								height="14"

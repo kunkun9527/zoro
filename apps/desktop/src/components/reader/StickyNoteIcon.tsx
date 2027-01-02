@@ -8,7 +8,6 @@ interface StickyNoteIconProps {
 	color: string;
 	size?: number;
 	className?: string;
-	onClick?: () => void;
 }
 
 /**
@@ -18,15 +17,14 @@ export function StickyNoteIcon({
 	color,
 	size = 24,
 	className,
-	onClick,
 }: StickyNoteIconProps) {
 	return (
 		<svg
+			aria-hidden="true"
 			width={size}
 			height={size}
 			viewBox="0 0 24 24"
 			className={cn("cursor-pointer drop-shadow-sm", className)}
-			onClick={onClick}
 		>
 			{/* Note body */}
 			<path

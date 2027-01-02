@@ -3,6 +3,8 @@
 // See LICENSE file in the project root for full license information.
 
 import { ScrollArea } from "@/components/ui/scroll-area";
+import { activateClickOnKey } from "@/lib/accessibility";
+import { focusMountedField } from "@/lib/accessibility";
 import { cn } from "@/lib/utils";
 import { useAnnotationStore } from "@/stores/annotationStore";
 import type { AnnotationType, ZoroHighlight } from "@/stores/annotationStore";
@@ -194,8 +196,8 @@ export function AnnotationSidePanel({
 			const q = searchQuery.toLowerCase();
 			filtered = allAnnotations.filter(
 				(ann) =>
-					(ann.selectedText?.toLowerCase().includes(q)) ||
-					(ann.comment.text?.toLowerCase().includes(q)),
+					ann.selectedText?.toLowerCase().includes(q) ||
+					ann.comment.text?.toLowerCase().includes(q),
 			);
 		}
 		return [...filtered].sort((a, b) => {
@@ -377,6 +379,8 @@ export function AnnotationSidePanel({
 										{/* Comment */}
 										{ann.comment.text && editingCommentId !== ann.id && (
 											<div
+												tabIndex={0}
+												onKeyDown={activateClickOnKey}
 												className="mt-1 flex items-start gap-1 text-[11px] text-foreground/70 group/comment cursor-pointer"
 												onClick={(e) => {
 													e.stopPropagation();
@@ -396,7 +400,7 @@ export function AnnotationSidePanel({
 									{editingCommentId === ann.id && (
 										<div className="px-2 pb-2 border-t">
 											<textarea
-												autoFocus
+												ref={focusMountedField}
 												value={commentDraft}
 												onChange={(e) => setCommentDraft(e.target.value)}
 												onKeyDown={(e) => {
@@ -478,6 +482,7 @@ function AnnotationContextMenu({
 }) {
 	return (
 		<div
+			onKeyDown={(e) => e.stopPropagation()}
 			className="absolute right-0 top-8 z-50 min-w-[180px] rounded-md border bg-popover p-1 shadow-lg"
 			onClick={(e) => e.stopPropagation()}
 		>

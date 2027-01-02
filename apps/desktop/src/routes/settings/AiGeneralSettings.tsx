@@ -20,6 +20,7 @@ import {
 	RefreshCw,
 	Trash2,
 } from "lucide-react";
+import { useId } from "react";
 import type { SettingsModel } from "./useSettingsModel";
 
 export function AiGeneralSettings({
@@ -59,6 +60,8 @@ export function AiGeneralSettings({
 		| "taskQuickModel"
 	>;
 }) {
+	const labelBase = useId();
+
 	const {
 		aiNativeLang,
 		aiProviders,
@@ -288,10 +291,11 @@ export function AiGeneralSettings({
 				{editingProvider && (
 					<div className="rounded-md border p-3 space-y-2 bg-muted/30">
 						<div>
-							<label className="text-xs font-medium">
+							<label htmlFor={`${labelBase}-1`} className="text-xs font-medium">
 								{t("settings.nickname")}
 							</label>
 							<input
+								id={`${labelBase}-1`}
 								type="text"
 								placeholder="e.g. My Anthropic, Work OpenAI..."
 								value={editingProvider.name}
@@ -305,10 +309,11 @@ export function AiGeneralSettings({
 							/>
 						</div>
 						<div>
-							<label className="text-xs font-medium">
+							<label htmlFor={`${labelBase}-2`} className="text-xs font-medium">
 								{t("settings.apiBaseUrl")}
 							</label>
 							<input
+								id={`${labelBase}-2`}
 								type="url"
 								placeholder="https://api.openai.com/v1"
 								value={editingProvider.baseUrl}
@@ -322,10 +327,11 @@ export function AiGeneralSettings({
 							/>
 						</div>
 						<div>
-							<label className="text-xs font-medium">
+							<label htmlFor={`${labelBase}-3`} className="text-xs font-medium">
 								{t("settings.apiFormat")}
 							</label>
 							<DesktopSelect
+								id={`${labelBase}-3`}
 								value={editingProvider.format}
 								onChange={(e) =>
 									setEditingProvider({
@@ -344,10 +350,11 @@ export function AiGeneralSettings({
 							</p>
 						</div>
 						<div>
-							<label className="text-xs font-medium">
+							<label htmlFor={`${labelBase}-4`} className="text-xs font-medium">
 								{t("settings.apiKey")}
 							</label>
 							<input
+								id={`${labelBase}-4`}
 								type="password"
 								placeholder={
 									aiProviders.find((x) => x.id === editingProvider.id)
@@ -366,7 +373,7 @@ export function AiGeneralSettings({
 							/>
 						</div>
 						<div>
-							<label className="text-xs font-medium">
+							<label htmlFor={`${labelBase}-5`} className="text-xs font-medium">
 								{t("settings.models")}
 							</label>
 							<div className="mt-1 flex flex-wrap items-center gap-1.5 rounded-md border bg-transparent p-2 min-h-[2rem]">
@@ -400,6 +407,7 @@ export function AiGeneralSettings({
 										</Badge>
 									))}
 								<input
+									id={`${labelBase}-5`}
 									type="text"
 									placeholder={t("settings.modelNamePlaceholder")}
 									className="flex-1 min-w-[120px] bg-transparent text-sm outline-none border-none h-6 px-1"
@@ -597,7 +605,7 @@ export function AiGeneralSettings({
 						</div>
 						{/* Custom Headers */}
 						<div>
-							<label className="text-xs font-medium">Custom Headers</label>
+							<p className="text-xs font-medium">Custom Headers</p>
 							<p className="text-[11px] text-muted-foreground mb-1">
 								Custom HTTP headers sent with every API request. Can override
 								defaults like Authorization.

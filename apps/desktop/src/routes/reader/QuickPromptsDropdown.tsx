@@ -3,8 +3,17 @@
 // See LICENSE file in the project root for full license information.
 
 import { Button } from "@/components/ui/button";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { type PromptIndicator, useQuickPromptStore } from "@/stores/quickPromptStore";
+import {
+	DropdownMenu,
+	DropdownMenuContent,
+	DropdownMenuItem,
+	DropdownMenuSeparator,
+	DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import {
+	type PromptIndicator,
+	useQuickPromptStore,
+} from "@/stores/quickPromptStore";
 import { useTabStore } from "@/stores/tabStore";
 import { Check, Pencil, Zap } from "lucide-react";
 import { useCallback, useState } from "react";

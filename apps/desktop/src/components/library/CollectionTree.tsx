@@ -180,22 +180,22 @@ export function CollectionTreeItem({
 					>
 						{/* Expand/collapse chevron */}
 						{hasChildren ? (
-							<span
+							<button
+								type="button"
+								aria-label={node.collection.name}
+								aria-expanded={expanded}
 								className="shrink-0 p-0.5 hover:bg-accent rounded-sm"
 								onClick={(e) => {
 									e.stopPropagation();
 									setExpanded(!expanded);
 								}}
-								onKeyDown={() => {}}
-								role="button"
-								tabIndex={-1}
 							>
 								{expanded ? (
 									<ChevronDown className="h-3.5 w-3.5" />
 								) : (
 									<ChevronRight className="h-3.5 w-3.5" />
 								)}
-							</span>
+							</button>
 						) : (
 							<span className="w-[18px] shrink-0" />
 						)}

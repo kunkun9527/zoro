@@ -5,7 +5,11 @@
 import { FeedAnnotationPlaceholder } from "@/components/reader/FeedAnnotationPlaceholder";
 import { SidebarTabPanel } from "@/components/reader/SidebarTabPanel";
 import { ResearchPanel } from "@/components/research/ResearchPanel";
-import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable";
+import {
+	ResizableHandle,
+	ResizablePanel,
+	ResizablePanelGroup,
+} from "@/components/ui/resizable";
 import { useLocalAnnotations } from "@/hooks/useLocalAnnotations";
 import * as commands from "@/lib/commands";
 import type { FeedItemResponse } from "@/lib/commands";
@@ -23,9 +27,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useGroupRef, usePanelRef } from "react-resizable-panels";
 import { useShallow } from "zustand/shallow";
-import { ReaderToolbar } from "./reader/ReaderToolbar";
-import { ReaderCenterPanel } from "./reader/ReaderCenterPanel";
 import { FeedReaderMetadataPanel } from "./reader/FeedReaderMetadataPanel";
+import { ReaderCenterPanel } from "./reader/ReaderCenterPanel";
+import { ReaderToolbar } from "./reader/ReaderToolbar";
 
 interface ReaderProps {
 	tabId: string;

@@ -2,15 +2,22 @@
 // Licensed under the AGPL-3.0 license.
 // See LICENSE file in the project root for full license information.
 
-import { BilingualCardAbstract, ParagraphedCardText } from "@/components/BilingualText";
+import {
+	BilingualCardAbstract,
+	ParagraphedCardText,
+} from "@/components/BilingualText";
 import { CollapsibleAuthors } from "@/components/CollapsibleAuthors";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { activateRowOnKey } from "@/lib/accessibility";
 import type { PapersCoolPaperResponse } from "@/lib/commands";
 import * as commands from "@/lib/commands";
 import { cn } from "@/lib/utils";
 import { useTabStore } from "@/stores/tabStore";
-import { useTranslatedText, useTranslationStore } from "@/stores/translationStore";
+import {
+	useTranslatedText,
+	useTranslationStore,
+} from "@/stores/translationStore";
 import { BookOpen, ExternalLink, Eye, Plus } from "lucide-react";
 import { useCallback, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -131,6 +138,8 @@ export function PaperCard({ paper }: { paper: PapersCoolPaperResponse }) {
 
 	return (
 		<div
+			tabIndex={0}
+			onKeyDown={(e) => activateRowOnKey(e, handleDoubleClick)}
 			className="flex flex-col rounded-lg border bg-card overflow-hidden transition-all hover:shadow-md hover:border-primary/30 cursor-pointer select-none"
 			onClick={handleClick}
 			onDoubleClick={handleDoubleClick}

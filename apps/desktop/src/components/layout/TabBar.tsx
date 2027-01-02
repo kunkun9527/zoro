@@ -11,6 +11,7 @@ import {
 	DropdownMenuShortcut,
 	DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { activateClickOnKey } from "@/lib/accessibility";
 import { nextTheme } from "@/lib/desktopPreferences";
 import { cn } from "@/lib/utils";
 import { useTabStore } from "@/stores/tabStore";
@@ -338,6 +339,9 @@ function TabItem({
 
 	return (
 		<div
+			tabIndex={0}
+			onKeyDown={activateClickOnKey}
+			aria-selected={active}
 			role="tab"
 			className={cn(
 				"tab-item group relative flex items-center gap-1.5 px-3 h-full text-xs shrink-0 max-w-[200px] transition-colors cursor-pointer",

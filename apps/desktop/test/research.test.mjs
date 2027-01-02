@@ -52,8 +52,7 @@ test("evidence links require a complete validated identity", () => {
 		text_anchor: null,
 		source_type: "original_data",
 	};
-	const href =
-		`zoro-evidence://cite?anchor=${encodeURIComponent(JSON.stringify(anchor))}`;
+	const href = `zoro-evidence://cite?anchor=${encodeURIComponent(JSON.stringify(anchor))}`;
 	assert.deepEqual(parseEvidenceLink(href), anchor);
 	assert.equal(
 		parseEvidenceLink(href.replace("zoro-evidence:", "https:")),

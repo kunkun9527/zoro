@@ -6,18 +6,52 @@ import { BilingualText } from "@/components/BilingualText";
 import { EditableField } from "@/components/library/EditableField";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import {
+	DropdownMenu,
+	DropdownMenuContent,
+	DropdownMenuItem,
+	DropdownMenuSeparator,
+	DropdownMenuSub,
+	DropdownMenuSubContent,
+	DropdownMenuSubTrigger,
+	DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Separator } from "@/components/ui/separator";
-import type { CitationResponse, PaperResponse, UpdatePaperInput } from "@/lib/commands";
+import { activateClickOnKey } from "@/lib/accessibility";
+import type {
+	CitationResponse,
+	PaperResponse,
+	UpdatePaperInput,
+} from "@/lib/commands";
 import * as commands from "@/lib/commands";
 import { confirmAction } from "@/lib/utils";
 import { useLibraryStore } from "@/stores/libraryStore";
 import { useTabStore } from "@/stores/tabStore";
-import { useTranslatedText, useTranslationLoading, useTranslationStore } from "@/stores/translationStore";
+import {
+	useTranslatedText,
+	useTranslationLoading,
+	useTranslationStore,
+} from "@/stores/translationStore";
 import { useUiStore } from "@/stores/uiStore";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
-import { BookCheck, BookMarked, BookOpen, Check, Copy, Download, ExternalLink, FileText, Globe, Languages, Loader2, MoreHorizontal, RefreshCw, Trash2, X } from "lucide-react";
+import {
+	BookCheck,
+	BookMarked,
+	BookOpen,
+	Check,
+	Copy,
+	Download,
+	ExternalLink,
+	FileText,
+	Globe,
+	Languages,
+	Loader2,
+	MoreHorizontal,
+	RefreshCw,
+	Trash2,
+	X,
+} from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { HttpDebugPanel } from "./paper-detail/HttpDebugPanel";
@@ -778,6 +812,8 @@ export function PaperDetail({ paper }: { paper: PaperResponse }) {
 									};
 									return (
 										<div
+											tabIndex={isOpenable ? 0 : undefined}
+											onKeyDown={isOpenable ? activateClickOnKey : undefined}
 											key={att.id}
 											className={`flex items-center gap-2 text-xs text-muted-foreground ${isOpenable ? "cursor-pointer hover:text-foreground" : ""}`}
 											onClick={isOpenable ? handleOpen : undefined}

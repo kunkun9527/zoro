@@ -3,7 +3,7 @@
 // See LICENSE file in the project root for full license information.
 
 import { invoke } from "@tauri-apps/api/core";
-import { type ConfigOptionInfo } from "./agent";
+import type { ConfigOptionInfo } from "./agent";
 
 export interface AcpProxyWorkerInfo {
 	index: number;

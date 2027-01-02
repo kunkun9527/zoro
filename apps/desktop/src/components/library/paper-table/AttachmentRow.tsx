@@ -2,7 +2,13 @@
 // Licensed under the AGPL-3.0 license.
 // See LICENSE file in the project root for full license information.
 
-import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from "@/components/ui/context-menu";
+import {
+	ContextMenu,
+	ContextMenuContent,
+	ContextMenuItem,
+	ContextMenuSeparator,
+	ContextMenuTrigger,
+} from "@/components/ui/context-menu";
 import type { AttachmentResponse } from "@/lib/commands";
 import * as commands from "@/lib/commands";
 import { cn, confirmAction } from "@/lib/utils";
@@ -10,7 +16,16 @@ import { useLibraryStore } from "@/stores/libraryStore";
 import { useTabStore } from "@/stores/tabStore";
 import { useUiStore } from "@/stores/uiStore";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
-import { Camera, Copy, Download, File, FileText, FolderOpen, Globe, Trash2 } from "lucide-react";
+import {
+	Camera,
+	Copy,
+	Download,
+	File,
+	FileText,
+	FolderOpen,
+	Globe,
+	Trash2,
+} from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 function AttachmentIcon({

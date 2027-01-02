@@ -719,7 +719,9 @@ export function NoteEditor({
 					</ToolButton>
 					{paperSearchOpen && (
 						<>
-							<div
+							<button
+								type="button"
+								aria-label={t("common.close")}
 								className="fixed inset-0 z-40"
 								onClick={() => {
 									setPaperSearchOpen(false);

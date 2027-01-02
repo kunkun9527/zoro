@@ -2,6 +2,7 @@
 // Licensed under the AGPL-3.0 license.
 // See LICENSE file in the project root for full license information.
 
+import { activateClickOnKey, activateRowOnKey } from "@/lib/accessibility";
 import { COLUMN_DEF_MAP } from "@/lib/columnConfig";
 import type { PaperResponse } from "@/lib/commands";
 import { cn } from "@/lib/utils";
@@ -33,6 +34,8 @@ export function PaperTableRow({
 
 	return (
 		<div
+			tabIndex={0}
+			onKeyDown={(e) => activateRowOnKey(e, onDoubleClick)}
 			data-paper-id={paper.id}
 			className={cn(
 				"flex items-center border-b border-border/50 text-sm cursor-pointer hover:bg-accent/50 transition-colors select-none",
@@ -44,6 +47,8 @@ export function PaperTableRow({
 		>
 			{/* Expand/collapse arrow */}
 			<div
+				tabIndex={hasAttachments ? 0 : undefined}
+				onKeyDown={hasAttachments ? activateClickOnKey : undefined}
 				className="w-6 shrink-0 flex items-center justify-center"
 				onClick={(e) => {
 					if (hasAttachments) {

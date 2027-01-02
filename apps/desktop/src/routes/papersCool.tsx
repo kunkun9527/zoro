@@ -10,11 +10,21 @@ import { useVisibleTranslations } from "@/hooks/useVisibleTranslations";
 import type { PapersCoolPaperResponse } from "@/lib/commands";
 import { cn } from "@/lib/utils";
 import { usePapersCoolStore } from "@/stores/papersCoolStore";
-import { BookOpen, Calendar, ChevronLeft, ChevronRight, FileText, Loader2, RefreshCw, Search, Star } from "lucide-react";
+import {
+	BookOpen,
+	Calendar,
+	ChevronLeft,
+	ChevronRight,
+	FileText,
+	Loader2,
+	RefreshCw,
+	Search,
+	Star,
+} from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { CollapsibleGroup, SidebarItem } from "./papers-cool/SidebarControls";
 import { PaperCard } from "./papers-cool/PaperCard";
+import { CollapsibleGroup, SidebarItem } from "./papers-cool/SidebarControls";
 
 function todayStr(): string {
 	const d = new Date();

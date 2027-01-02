@@ -10,7 +10,11 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { Separator } from "@/components/ui/separator";
 import type { FeedItemResponse } from "@/lib/commands";
 import { useLibraryStore } from "@/stores/libraryStore";
-import { useTranslatedText, useTranslationLoading, useTranslationStore } from "@/stores/translationStore";
+import {
+	useTranslatedText,
+	useTranslationLoading,
+	useTranslationStore,
+} from "@/stores/translationStore";
 import { BookOpen, Check, FileText, Globe, Loader2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";

@@ -13,6 +13,7 @@ export function GeminiIcon({ size = 20, className }: IconProps) {
 	const id = `gemini-${Math.random().toString(36).slice(2, 8)}`;
 	return (
 		<svg
+			aria-hidden="true"
 			height={size}
 			width={size}
 			viewBox="0 0 24 24"
@@ -77,6 +78,7 @@ export function GeminiIcon({ size = 20, className }: IconProps) {
 export function ChatGPTIcon({ size = 20, className }: IconProps) {
 	return (
 		<svg
+			aria-hidden="true"
 			fill="currentColor"
 			fillRule="evenodd"
 			height={size}
@@ -93,6 +95,7 @@ export function ChatGPTIcon({ size = 20, className }: IconProps) {
 export function ClaudeIcon({ size = 20, className }: IconProps) {
 	return (
 		<svg
+			aria-hidden="true"
 			height={size}
 			width={size}
 			viewBox="0 0 24 24"
@@ -111,6 +114,7 @@ export function ClaudeIcon({ size = 20, className }: IconProps) {
 export function KimiIcon({ size = 20, className }: IconProps) {
 	return (
 		<svg
+			aria-hidden="true"
 			height={size}
 			width={size}
 			viewBox="0 0 24 24"
@@ -133,6 +137,7 @@ export function KimiIcon({ size = 20, className }: IconProps) {
 export function DeepSeekIcon({ size = 20, className }: IconProps) {
 	return (
 		<svg
+			aria-hidden="true"
 			height={size}
 			width={size}
 			viewBox="0 0 24 24"
@@ -151,6 +156,7 @@ export function WenxinIcon({ size = 20, className }: IconProps) {
 	const id = `wenxin-${Math.random().toString(36).slice(2, 8)}`;
 	return (
 		<svg
+			aria-hidden="true"
 			height={size}
 			width={size}
 			viewBox="0 0 24 24"
@@ -184,6 +190,7 @@ export function WenxinIcon({ size = 20, className }: IconProps) {
 export function DoubaoIcon({ size = 20, className }: IconProps) {
 	return (
 		<svg
+			aria-hidden="true"
 			height={size}
 			width={size}
 			viewBox="0 0 24 24"

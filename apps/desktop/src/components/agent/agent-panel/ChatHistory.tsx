@@ -4,10 +4,24 @@
 
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
+import {
+	Tooltip,
+	TooltipContent,
+	TooltipProvider,
+	TooltipTrigger,
+} from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { CHAT_AGENT_NAME } from "@/stores/agentStore";
-import { ChevronRight, FileText, FolderClosed, FolderOpen, Globe, MessageSquarePlus, PanelLeftClose, Trash2 } from "lucide-react";
+import {
+	ChevronRight,
+	FileText,
+	FolderClosed,
+	FolderOpen,
+	Globe,
+	MessageSquarePlus,
+	PanelLeftClose,
+	Trash2,
+} from "lucide-react";
 import React, { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import "katex/dist/katex.min.css";
@@ -27,57 +41,58 @@ interface HistoryPopoverProps {
 	onDeleteChat: (id: string) => void;
 }
 
-export const HistoryPopover = React.forwardRef<HTMLDivElement, HistoryPopoverProps>(
-	({ sessions, activeChatId, onNewChat, onSwitchChat, onDeleteChat }, ref) => {
-		const { t } = useTranslation();
-		return (
-			<div
-				ref={ref}
-				className="absolute left-0 top-full z-50 mt-1 w-64 rounded-md border bg-popover shadow-lg"
-			>
-				<div className="flex items-center justify-between px-3 py-2 border-b">
-					<span className="text-xs font-medium text-muted-foreground">
-						{t("agent.history")}
-					</span>
-					<TooltipProvider>
-						<Tooltip>
-							<TooltipTrigger asChild>
-								<Button
-									variant="ghost"
-									size="icon"
-									className="h-6 w-6"
-									onClick={onNewChat}
-								>
-									<MessageSquarePlus className="h-3.5 w-3.5" />
-								</Button>
-							</TooltipTrigger>
-							<TooltipContent>{t("agent.newChat")}</TooltipContent>
-						</Tooltip>
-					</TooltipProvider>
-				</div>
-				<ScrollArea className="max-h-72">
-					<div className="p-1">
-						{sessions.length === 0 ? (
-							<p className="px-2 py-4 text-center text-xs text-muted-foreground">
-								{t("agent.noConversations")}
-							</p>
-						) : (
-							sessions.map((session) => (
-								<SessionItem
-									key={session.id}
-									session={session}
-									active={activeChatId === session.id}
-									onSwitch={() => onSwitchChat(session.id)}
-									onDelete={() => onDeleteChat(session.id)}
-								/>
-							))
-						)}
-					</div>
-				</ScrollArea>
+export const HistoryPopover = React.forwardRef<
+	HTMLDivElement,
+	HistoryPopoverProps
+>(({ sessions, activeChatId, onNewChat, onSwitchChat, onDeleteChat }, ref) => {
+	const { t } = useTranslation();
+	return (
+		<div
+			ref={ref}
+			className="absolute left-0 top-full z-50 mt-1 w-64 rounded-md border bg-popover shadow-lg"
+		>
+			<div className="flex items-center justify-between px-3 py-2 border-b">
+				<span className="text-xs font-medium text-muted-foreground">
+					{t("agent.history")}
+				</span>
+				<TooltipProvider>
+					<Tooltip>
+						<TooltipTrigger asChild>
+							<Button
+								variant="ghost"
+								size="icon"
+								className="h-6 w-6"
+								onClick={onNewChat}
+							>
+								<MessageSquarePlus className="h-3.5 w-3.5" />
+							</Button>
+						</TooltipTrigger>
+						<TooltipContent>{t("agent.newChat")}</TooltipContent>
+					</Tooltip>
+				</TooltipProvider>
 			</div>
-		);
-	},
-);
+			<ScrollArea className="max-h-72">
+				<div className="p-1">
+					{sessions.length === 0 ? (
+						<p className="px-2 py-4 text-center text-xs text-muted-foreground">
+							{t("agent.noConversations")}
+						</p>
+					) : (
+						sessions.map((session) => (
+							<SessionItem
+								key={session.id}
+								session={session}
+								active={activeChatId === session.id}
+								onSwitch={() => onSwitchChat(session.id)}
+								onDelete={() => onDeleteChat(session.id)}
+							/>
+						))
+					)}
+				</div>
+			</ScrollArea>
+		</div>
+	);
+});
 
 HistoryPopover.displayName = "HistoryPopover";
 

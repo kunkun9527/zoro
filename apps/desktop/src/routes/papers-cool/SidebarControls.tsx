@@ -2,6 +2,7 @@
 // Licensed under the AGPL-3.0 license.
 // See LICENSE file in the project root for full license information.
 
+import { activateClickOnKey } from "@/lib/accessibility";
 import { cn } from "@/lib/utils";
 import { ChevronDown, Star } from "lucide-react";
 import { useState } from "react";
@@ -25,6 +26,8 @@ export function SidebarItem({
 	const { t } = useTranslation();
 	return (
 		<div
+			tabIndex={0}
+			onKeyDown={activateClickOnKey}
 			className={cn(
 				"group flex items-center gap-1 rounded px-2 py-1 text-xs hover:bg-accent/50 transition-colors cursor-pointer",
 				active && "bg-accent text-accent-foreground font-medium",

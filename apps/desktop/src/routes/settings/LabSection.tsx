@@ -5,6 +5,7 @@
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
+import { focusMountedField } from "@/lib/accessibility";
 import * as commands from "@/lib/commands";
 import { logger } from "@/lib/logger";
 import { cn } from "@/lib/utils";
@@ -428,7 +429,7 @@ export function LabSection() {
 														if (e.key === "Enter") handleSaveKey(provider.id);
 													}}
 													className="h-7 flex-1 rounded-md border bg-transparent px-2 text-xs"
-													autoFocus
+													ref={focusMountedField}
 												/>
 												<Button
 													variant="default"
@@ -601,7 +602,7 @@ export function LabSection() {
 															if (e.key === "Enter") handleSaveKey(provider.id);
 														}}
 														className="h-7 flex-1 rounded-md border bg-transparent px-2 text-xs"
-														autoFocus
+														ref={focusMountedField}
 													/>
 													<Button
 														variant="default"
@@ -719,7 +720,7 @@ export function LabSection() {
 										onKeyDown={(e) => {
 											if (e.key === "Enter") handleSavePort();
 										}}
-										autoFocus
+										ref={focusMountedField}
 									/>
 									<Button
 										variant="default"
@@ -1180,7 +1181,7 @@ export function LabSection() {
 									onChange={(e) => setAcpWorkersValue(e.target.value)}
 									onKeyDown={(e) => e.key === "Enter" && handleAcpSaveWorkers()}
 									className="w-16 h-7 rounded-md border bg-background px-2 text-xs"
-									autoFocus
+									ref={focusMountedField}
 								/>
 								<Button
 									size="sm"
@@ -1226,7 +1227,7 @@ export function LabSection() {
 									onChange={(e) => setAcpPortValue(e.target.value)}
 									onKeyDown={(e) => e.key === "Enter" && handleAcpSavePort()}
 									className="w-20 h-7 rounded-md border bg-background px-2 text-xs"
-									autoFocus
+									ref={focusMountedField}
 								/>
 								<Button
 									size="sm"
@@ -1300,7 +1301,7 @@ export function LabSection() {
 									onKeyDown={(e) => e.key === "Enter" && handleAcpSaveToken()}
 									placeholder={t("settings.acpTokenPlaceholder")}
 									className="w-40 h-7 rounded-md border bg-background px-2 text-xs"
-									autoFocus
+									ref={focusMountedField}
 								/>
 								<Button
 									size="sm"

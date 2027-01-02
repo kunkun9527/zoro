@@ -15,6 +15,7 @@ import type { SupportedLanguage } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { useUiStore } from "@/stores/uiStore";
 import { GraduationCap, Loader2, RotateCcw } from "lucide-react";
+import { useId } from "react";
 import { SORT_FIELD_OPTIONS, THEME_OPTIONS } from "./generalOptions";
 import type { SettingsModel } from "./useSettingsModel";
 
@@ -85,6 +86,8 @@ export function GeneralSettings({
 		| "uiScale"
 	>;
 }) {
+	const labelBase = useId();
+
 	const {
 		autoFetchArxivHtml,
 		closeToTray,
@@ -375,10 +378,14 @@ export function GeneralSettings({
 				{autoFetchArxivHtml && (
 					<div className="ml-5 space-y-2">
 						<div className="flex items-center gap-2">
-							<label className="text-xs text-muted-foreground">
+							<label
+								htmlFor={`${labelBase}-1`}
+								className="text-xs text-muted-foreground"
+							>
 								{t("settings.htmlFetchConcurrency")}
 							</label>
 							<input
+								id={`${labelBase}-1`}
 								type="number"
 								min={1}
 								max={8}
@@ -393,10 +400,14 @@ export function GeneralSettings({
 							/>
 						</div>
 						<div className="flex items-center gap-2">
-							<label className="text-xs text-muted-foreground">
+							<label
+								htmlFor={`${labelBase}-2`}
+								className="text-xs text-muted-foreground"
+							>
 								{t("settings.htmlFetchDelay")}
 							</label>
 							<input
+								id={`${labelBase}-2`}
 								type="number"
 								min={0}
 								max={30}
@@ -469,10 +480,14 @@ export function GeneralSettings({
 				{proxyEnabled && (
 					<>
 						<div className="ml-5 space-y-1.5">
-							<label className="text-xs text-muted-foreground">
+							<label
+								htmlFor={`${labelBase}-3`}
+								className="text-xs text-muted-foreground"
+							>
 								{t("settings.proxyUrl")}
 							</label>
 							<input
+								id={`${labelBase}-3`}
 								type="text"
 								value={proxyUrl}
 								onChange={(e) => handleProxyUrlChange(e.target.value)}
@@ -484,10 +499,14 @@ export function GeneralSettings({
 							</p>
 						</div>
 						<div className="ml-5 space-y-1.5">
-							<label className="text-xs text-muted-foreground">
+							<label
+								htmlFor={`${labelBase}-4`}
+								className="text-xs text-muted-foreground"
+							>
 								{t("settings.noProxy")}
 							</label>
 							<input
+								id={`${labelBase}-4`}
 								type="text"
 								value={proxyNoProxy}
 								onChange={(e) => handleNoProxyChange(e.target.value)}
@@ -502,11 +521,15 @@ export function GeneralSettings({
 							{t("settings.proxyRestartHint")}
 						</p>
 						<div className="ml-5 space-y-1.5 pt-1">
-							<label className="text-xs text-muted-foreground">
+							<label
+								htmlFor={`${labelBase}-5`}
+								className="text-xs text-muted-foreground"
+							>
 								{t("settings.testConnectionUrl")}
 							</label>
 							<div className="flex items-center gap-2">
 								<input
+									id={`${labelBase}-5`}
 									type="text"
 									value={proxyTestUrl}
 									onChange={(e) => setProxyTestUrl(e.target.value)}
@@ -663,10 +686,14 @@ export function GeneralSettings({
 				</p>
 				{logToFile && (
 					<div className="ml-5 flex items-center gap-2">
-						<label className="text-xs text-muted-foreground">
+						<label
+							htmlFor={`${labelBase}-6`}
+							className="text-xs text-muted-foreground"
+						>
 							{t("settings.logRetentionDays")}
 						</label>
 						<input
+							id={`${labelBase}-6`}
 							type="number"
 							min={1}
 							max={90}

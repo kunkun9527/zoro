@@ -3,7 +3,7 @@
 // See LICENSE file in the project root for full license information.
 
 import { invoke } from "@tauri-apps/api/core";
-import { type FeedItemResponse, type SubscriptionResponse } from "./types";
+import type { FeedItemResponse, SubscriptionResponse } from "./types";
 
 export const listSubscriptions = () =>
 	invoke<SubscriptionResponse[]>("list_subscriptions");

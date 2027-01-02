@@ -6,7 +6,12 @@ import { DisplayModeToggle } from "@/components/DisplayModeToggle";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
+import {
+	Tooltip,
+	TooltipContent,
+	TooltipProvider,
+	TooltipTrigger,
+} from "@/components/ui/tooltip";
 import { VirtualGrid, VirtualRows } from "@/components/ui/virtual-rows";
 import { useVisibleTranslations } from "@/hooks/useVisibleTranslations";
 import type { FeedItemResponse } from "@/lib/commands";
@@ -15,7 +20,14 @@ import { useLibraryStore } from "@/stores/libraryStore";
 import { useTabStore } from "@/stores/tabStore";
 import { useUiStore } from "@/stores/uiStore";
 import { listen } from "@tauri-apps/api/event";
-import { Calendar, ChevronLeft, ChevronRight, LayoutGrid, List, RefreshCw } from "lucide-react";
+import {
+	Calendar,
+	ChevronLeft,
+	ChevronRight,
+	LayoutGrid,
+	List,
+	RefreshCw,
+} from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { FeedCard } from "./feed/FeedCard";

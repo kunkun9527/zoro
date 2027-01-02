@@ -3,7 +3,24 @@
 // See LICENSE file in the project root for full license information.
 
 import { invoke } from "@tauri-apps/api/core";
-import type { AnchorInput, Comparison, EvidenceAnchor, EvidenceSearch, PendingTerm, ResearchData, ResearchProfile, ResolvedAnchor, SavedAnchor, Term, TermStrategy, WorkflowPrefs, ZoteroLibrary, ZoteroLink, ZoteroSyncOptions, ZoteroSyncResult } from ".././research";
+import type {
+	AnchorInput,
+	Comparison,
+	EvidenceAnchor,
+	EvidenceSearch,
+	PendingTerm,
+	ResearchData,
+	ResearchProfile,
+	ResolvedAnchor,
+	SavedAnchor,
+	Term,
+	TermStrategy,
+	WorkflowPrefs,
+	ZoteroLibrary,
+	ZoteroLink,
+	ZoteroSyncOptions,
+	ZoteroSyncResult,
+} from ".././research";
 
 export const researchGet = (paperId: string | null, scope: string) =>
 	invoke<ResearchData>("research_get", { paperId, scope });

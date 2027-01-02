@@ -3,6 +3,7 @@
 // See LICENSE file in the project root for full license information.
 
 import { Button } from "@/components/ui/button";
+import { focusMountedField } from "@/lib/accessibility";
 import * as commands from "@/lib/commands";
 import { useAnnotationStore } from "@/stores/annotationStore";
 import type { AnnotationType } from "@/stores/annotationStore";
@@ -237,7 +238,7 @@ export function AnnotationToolbar({
 						placeholder={t("reader.addCommentPlaceholder")}
 						className="w-full resize-none rounded border bg-transparent px-2 py-1 text-xs outline-none placeholder:text-muted-foreground focus:border-primary"
 						rows={2}
-						autoFocus
+						ref={focusMountedField}
 					/>
 				</div>
 			)}

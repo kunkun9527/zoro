@@ -3,7 +3,7 @@
 // See LICENSE file in the project root for full license information.
 
 import { invoke } from "@tauri-apps/api/core";
-import { type PaperResponse } from "./types";
+import type { PaperResponse } from "./types";
 
 export interface NoteResponse {
 	id: string;

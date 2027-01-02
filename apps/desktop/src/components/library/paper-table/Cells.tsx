@@ -6,7 +6,10 @@ import { HighlightedText } from "@/components/HighlightedText";
 import { Badge } from "@/components/ui/badge";
 import type { PaperResponse } from "@/lib/commands";
 import { cn } from "@/lib/utils";
-import { useTranslatedText, useTranslationStore } from "@/stores/translationStore";
+import {
+	useTranslatedText,
+	useTranslationStore,
+} from "@/stores/translationStore";
 import { FileText, Star, StickyNote } from "lucide-react";
 import { useTranslation } from "react-i18next";
 

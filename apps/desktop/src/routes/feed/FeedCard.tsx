@@ -2,12 +2,29 @@
 // Licensed under the AGPL-3.0 license.
 // See LICENSE file in the project root for full license information.
 
-import { BilingualCardAbstract, ParagraphedCardText } from "@/components/BilingualText";
+import {
+	BilingualCardAbstract,
+	ParagraphedCardText,
+} from "@/components/BilingualText";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { activateRowOnKey } from "@/lib/accessibility";
 import type { FeedItemResponse } from "@/lib/commands";
-import { useTranslatedText, useTranslationStore } from "@/stores/translationStore";
-import { Building2, Check, ExternalLink, Github, Globe, MessageSquare, Plus, Star, ThumbsUp } from "lucide-react";
+import {
+	useTranslatedText,
+	useTranslationStore,
+} from "@/stores/translationStore";
+import {
+	Building2,
+	Check,
+	ExternalLink,
+	Github,
+	Globe,
+	MessageSquare,
+	Plus,
+	Star,
+	ThumbsUp,
+} from "lucide-react";
 import { useCallback, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { FeedMedia, resolveMedia } from "./FeedMedia";
@@ -76,6 +93,8 @@ export function FeedCard({
 
 	return (
 		<div
+			tabIndex={0}
+			onKeyDown={(e) => activateRowOnKey(e, handleDoubleClick)}
 			className="flex flex-col rounded-lg border bg-card overflow-hidden transition-all hover:shadow-md hover:border-primary/30 cursor-pointer select-none"
 			onClick={handleClick}
 			onDoubleClick={handleDoubleClick}
