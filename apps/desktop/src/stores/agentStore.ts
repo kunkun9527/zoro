@@ -24,41 +24,18 @@ import type {
 	ProviderInfo,
 	SystemPromptPreset,
 } from "@/lib/commands";
+import {
+	type AgentUpdate,
+	type ChatUpdate,
+	reduceAgentEvent,
+	reduceChatEvent,
+} from "@/lib/conversationEvents";
 import { logger } from "@/lib/logger";
 import { RevisionFence } from "@/lib/revisionFence";
 import { listen } from "@tauri-apps/api/event";
 import { create } from "zustand";
 
 export const CHAT_AGENT_NAME = "__chat__";
-
-interface AgentUpdate {
-	kind: string;
-	session_id: string;
-	text?: string;
-	tool_call_id?: string;
-	title?: string;
-	status?: string;
-	content_text?: string;
-	raw_input?: string;
-	raw_output?: string;
-	stop_reason?: string;
-	message?: string;
-	entries?: { content: string; status: string }[];
-	config_options?: ConfigOptionInfo[];
-}
-
-interface ChatUpdate {
-	kind: string;
-	text?: string;
-	tool_call_id?: string;
-	name?: string;
-	arguments?: string;
-	needs_confirmation?: boolean;
-	result?: string;
-	is_error?: boolean;
-	stop_reason?: string;
-	message?: string;
-}
 
 interface AgentState {
 	agents: AgentInfoResponse[];
@@ -1075,328 +1052,29 @@ export const useAgentStore = create<AgentState>((set, get) => ({
 	},
 }));
 
-// ── ACP agent event handler ─────────────────────────────────────────────────
-
+// The IPC boundary owns side effects; protocol reducers share pure tree changes.
+type SetAgentState = {
+	(partial: Partial<AgentState>): void;
+	(fn: (state: AgentState) => Partial<AgentState>): void;
+};
+const messageIdentity = () => ({ id: nextMsgId(), timestamp: Date.now() });
 function handleAgentUpdate(
 	update: AgentUpdate,
-	set: {
-		(partial: Partial<AgentState>): void;
-		(fn: (s: AgentState) => Partial<AgentState>): void;
-	},
+	set: SetAgentState,
 	get: () => AgentState,
 ) {
-	// DEBUG: log raw ACP events to inspect tool_call fields
+	if (!update || typeof update.kind !== "string") return;
 	logger.debug("agent", `AgentUpdate: ${update.kind}`, update);
-
-	switch (update.kind) {
-		case "text_chunk": {
-			set((s) => {
-				const branch = getActiveBranchFromRoots(
-					s.messageMap,
-					s.rootMessageIds,
-					s.activeLeafId,
-				);
-				const last = branch[branch.length - 1];
-				if (last && last.role === "agent") {
-					// Append to existing agent message
-					const updatedMsg = { ...last, text: last.text + (update.text ?? "") };
-					return {
-						messageMap: { ...s.messageMap, [last.id]: updatedMsg },
-					};
-				}
-				// Create new agent message as child of activeLeafId
-				const newMsg: ChatMessage = {
-					id: nextMsgId(),
-					role: "agent",
-					text: update.text ?? "",
-					timestamp: Date.now(),
-					parentId: s.activeLeafId,
-					childrenIds: [],
-				};
-				const result = addMessageToTree(s.messageMap, s.rootMessageIds, newMsg);
-				return {
-					messageMap: result.messageMap,
-					rootMessageIds: result.rootMessageIds,
-					activeLeafId: newMsg.id,
-				};
-			});
-			break;
-		}
-		case "thought_chunk": {
-			set((s) => {
-				const branch = getActiveBranchFromRoots(
-					s.messageMap,
-					s.rootMessageIds,
-					s.activeLeafId,
-				);
-				const last = branch[branch.length - 1];
-				if (last && last.role === "thought") {
-					const updatedMsg = { ...last, text: last.text + (update.text ?? "") };
-					return {
-						messageMap: { ...s.messageMap, [last.id]: updatedMsg },
-					};
-				}
-				const newMsg: ChatMessage = {
-					id: nextMsgId(),
-					role: "thought",
-					text: update.text ?? "",
-					timestamp: Date.now(),
-					parentId: s.activeLeafId,
-					childrenIds: [],
-				};
-				const result = addMessageToTree(s.messageMap, s.rootMessageIds, newMsg);
-				return {
-					messageMap: result.messageMap,
-					rootMessageIds: result.rootMessageIds,
-					activeLeafId: newMsg.id,
-				};
-			});
-			break;
-		}
-		case "tool_call": {
-			set((s) => {
-				const newMsg: ChatMessage = {
-					id: nextMsgId(),
-					role: "tool",
-					text: "",
-					toolCallId: update.tool_call_id,
-					toolTitle: update.title ?? "",
-					toolStatus: update.status ?? "pending",
-					toolArguments: update.raw_input ?? undefined,
-					toolResult: update.raw_output ?? undefined,
-					timestamp: Date.now(),
-					parentId: s.activeLeafId,
-					childrenIds: [],
-				};
-				const result = addMessageToTree(s.messageMap, s.rootMessageIds, newMsg);
-				return {
-					messageMap: result.messageMap,
-					rootMessageIds: result.rootMessageIds,
-					activeLeafId: newMsg.id,
-				};
-			});
-			break;
-		}
-		case "tool_call_update": {
-			set((s) => {
-				// Find the tool message by toolCallId in the map
-				const toolMsgId = Object.keys(s.messageMap).find(
-					(id) => s.messageMap[id].toolCallId === update.tool_call_id,
-				);
-				if (!toolMsgId) return {};
-				const toolMsg = s.messageMap[toolMsgId];
-				return {
-					messageMap: {
-						...s.messageMap,
-						[toolMsgId]: {
-							...toolMsg,
-							toolStatus: update.status ?? toolMsg.toolStatus,
-							text: update.content_text ?? toolMsg.text,
-							toolArguments: update.raw_input ?? toolMsg.toolArguments,
-							toolResult: update.raw_output ?? toolMsg.toolResult,
-						},
-					},
-				};
-			});
-			break;
-		}
-		case "plan": {
-			set((s) => {
-				const newMsg: ChatMessage = {
-					id: nextMsgId(),
-					role: "plan",
-					text: "",
-					planEntries: update.entries,
-					timestamp: Date.now(),
-					parentId: s.activeLeafId,
-					childrenIds: [],
-				};
-				const result = addMessageToTree(s.messageMap, s.rootMessageIds, newMsg);
-				return {
-					messageMap: result.messageMap,
-					rootMessageIds: result.rootMessageIds,
-					activeLeafId: newMsg.id,
-				};
-			});
-			break;
-		}
-		case "config_options": {
-			if (update.config_options) {
-				set({ configOptions: update.config_options });
-			}
-			break;
-		}
-		case "prompt_done": {
-			// Finalize any tool messages still in non-terminal state
-			set((s) => {
-				const updatedMap = { ...s.messageMap };
-				for (const id of Object.keys(updatedMap)) {
-					const msg = updatedMap[id];
-					if (
-						msg.role === "tool" &&
-						msg.toolStatus !== "completed" &&
-						msg.toolStatus !== "error"
-					) {
-						updatedMap[id] = { ...msg, toolStatus: "completed" };
-					}
-				}
-				return { streaming: false, messageMap: updatedMap };
-			});
-			scheduleSave(get);
-			break;
-		}
-		case "error": {
-			set((s) => {
-				const newMsg: ChatMessage = {
-					id: nextMsgId(),
-					role: "error",
-					text: update.message ?? "Unknown error",
-					timestamp: Date.now(),
-					parentId: s.activeLeafId,
-					childrenIds: [],
-				};
-				const result = addMessageToTree(s.messageMap, s.rootMessageIds, newMsg);
-				return {
-					streaming: false,
-					messageMap: result.messageMap,
-					rootMessageIds: result.rootMessageIds,
-					activeLeafId: newMsg.id,
-				};
-			});
-			scheduleSave(get);
-			break;
-		}
-	}
+	set((s) => reduceAgentEvent(s, update, messageIdentity));
+	if (update.kind === "prompt_done" || update.kind === "error")
+		scheduleSave(get);
 }
-
-// ── Chat event handler ──────────────────────────────────────────────────────
-
 function handleChatUpdate(
 	update: ChatUpdate,
-	set: {
-		(partial: Partial<AgentState>): void;
-		(fn: (s: AgentState) => Partial<AgentState>): void;
-	},
+	set: SetAgentState,
 	get: () => AgentState,
 ) {
-	switch (update.kind) {
-		case "text_chunk": {
-			set((s) => {
-				const branch = getActiveBranchFromRoots(
-					s.messageMap,
-					s.rootMessageIds,
-					s.activeLeafId,
-				);
-				const last = branch[branch.length - 1];
-				if (last && last.role === "agent") {
-					const updatedMsg = { ...last, text: last.text + (update.text ?? "") };
-					return {
-						messageMap: { ...s.messageMap, [last.id]: updatedMsg },
-					};
-				}
-				const newMsg: ChatMessage = {
-					id: nextMsgId(),
-					role: "agent",
-					text: update.text ?? "",
-					timestamp: Date.now(),
-					parentId: s.activeLeafId,
-					childrenIds: [],
-				};
-				const result = addMessageToTree(s.messageMap, s.rootMessageIds, newMsg);
-				return {
-					messageMap: result.messageMap,
-					rootMessageIds: result.rootMessageIds,
-					activeLeafId: newMsg.id,
-				};
-			});
-			break;
-		}
-		case "tool_call": {
-			set((s) => {
-				const newMsg: ChatMessage = {
-					id: nextMsgId(),
-					role: "tool",
-					text: "",
-					toolCallId: update.tool_call_id,
-					toolTitle: update.name ?? "",
-					toolStatus: update.needs_confirmation
-						? "pending_confirmation"
-						: "running",
-					toolArguments: update.arguments,
-					needsConfirmation: update.needs_confirmation,
-					timestamp: Date.now(),
-					parentId: s.activeLeafId,
-					childrenIds: [],
-				};
-				const result = addMessageToTree(s.messageMap, s.rootMessageIds, newMsg);
-				return {
-					messageMap: result.messageMap,
-					rootMessageIds: result.rootMessageIds,
-					activeLeafId: newMsg.id,
-				};
-			});
-			break;
-		}
-		case "tool_result": {
-			set((s) => {
-				const toolMsgId = Object.keys(s.messageMap).find(
-					(id) => s.messageMap[id].toolCallId === update.tool_call_id,
-				);
-				if (!toolMsgId) return {};
-				const toolMsg = s.messageMap[toolMsgId];
-				return {
-					messageMap: {
-						...s.messageMap,
-						[toolMsgId]: {
-							...toolMsg,
-							toolStatus: update.is_error ? "error" : "completed",
-							toolResult: update.result,
-							needsConfirmation: false,
-						},
-					},
-				};
-			});
-			break;
-		}
-		case "done": {
-			// Finalize any tool messages still in non-terminal state
-			set((s) => {
-				const updatedMap = { ...s.messageMap };
-				for (const id of Object.keys(updatedMap)) {
-					const msg = updatedMap[id];
-					if (
-						msg.role === "tool" &&
-						msg.toolStatus !== "completed" &&
-						msg.toolStatus !== "error"
-					) {
-						updatedMap[id] = { ...msg, toolStatus: "completed" };
-					}
-				}
-				return { streaming: false, messageMap: updatedMap };
-			});
-			scheduleSave(get);
-			break;
-		}
-		case "error": {
-			set((s) => {
-				const newMsg: ChatMessage = {
-					id: nextMsgId(),
-					role: "error",
-					text: update.message ?? "Unknown error",
-					timestamp: Date.now(),
-					parentId: s.activeLeafId,
-					childrenIds: [],
-				};
-				const result = addMessageToTree(s.messageMap, s.rootMessageIds, newMsg);
-				return {
-					streaming: false,
-					messageMap: result.messageMap,
-					rootMessageIds: result.rootMessageIds,
-					activeLeafId: newMsg.id,
-				};
-			});
-			scheduleSave(get);
-			break;
-		}
-	}
+	if (!update || typeof update.kind !== "string") return;
+	set((s) => reduceChatEvent(s, update, messageIdentity));
+	if (update.kind === "done" || update.kind === "error") scheduleSave(get);
 }
