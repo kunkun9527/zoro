@@ -2,6 +2,7 @@
 // Licensed under the AGPL-3.0 license.
 // See LICENSE file in the project root for full license information.
 
+import { VirtualRows } from "@/components/ui/virtual-rows";
 import { RevisionFence } from "@/lib/revisionFence";
 import { ResearchSettings } from "@/components/research/ResearchSettings";
 import { ZoteroSyncSettings } from "@/components/research/ZoteroSyncSettings";
@@ -255,25 +256,18 @@ function GlossarySection({
 		}
 	}, [aiConfig?.nativeLang, loadTerms]);
 
-	const activeTerms = terms.filter(
-		(t) => t.source === "manual" || t.occurrenceCount >= glossaryThreshold,
-	);
-	const candidateTerms = terms.filter(
-		(t) => t.source !== "manual" && t.occurrenceCount < glossaryThreshold,
-	);
-
-	const filterBySearch = (list: GlossaryTermResponse[]) => {
-		if (!searchQuery.trim()) return list;
+	const activeTerms = useMemo(() => terms.filter((term) => term.occurrenceCount >= glossaryThreshold || term.source === "manual"), [terms, glossaryThreshold]);
+	const candidateTerms = useMemo(() => terms.filter((term) => term.occurrenceCount < glossaryThreshold && term.source !== "manual"), [terms, glossaryThreshold]);
+	const filterBySearch = useCallback((list: GlossaryTermResponse[]) => {
 		const q = searchQuery.toLowerCase();
-		return list.filter(
-			(t) =>
-				t.sourceTerm.toLowerCase().includes(q) ||
-				t.translatedTerm.toLowerCase().includes(q),
-		);
-	};
-
-	const filteredActive = filterBySearch(activeTerms);
-	const filteredCandidates = filterBySearch(candidateTerms);
+		return !q.trim() ? list : list.filter((term) => term.sourceTerm.toLowerCase().includes(q) || term.translatedTerm.toLowerCase().includes(q));
+	}, [searchQuery]);
+	const filteredActive = useMemo(() => filterBySearch(activeTerms), [filterBySearch, activeTerms]);
+	const filteredCandidates = useMemo(() => filterBySearch(candidateTerms), [filterBySearch, candidateTerms]);
+	const activeViewport = useRef<HTMLDivElement>(null);
+	const candidateViewport = useRef<HTMLDivElement>(null);
+	const activeKey = useCallback((i:number)=>filteredActive[i].id,[filteredActive]);
+	const candidateKey = useCallback((i:number)=>filteredCandidates[i].id,[filteredCandidates]);
 
 	const handleAdd = async () => {
 		if (!addSource.trim() || !addTranslated.trim()) return;
@@ -332,7 +326,7 @@ function GlossarySection({
 		}
 	};
 
-	const TermRow = ({
+	const renderTermRow = ({
 		term,
 		showPromote,
 	}: { term: GlossaryTermResponse; showPromote?: boolean }) => (
@@ -555,11 +549,9 @@ function GlossarySection({
 								{t("settings.noActiveTerms")}
 							</p>
 						)}
-						<div className="max-h-[280px] overflow-y-auto">
-							{filteredActive.map((t) => (
-								<TermRow key={t.id} term={t} />
-							))}
-						</div>
+						<div className="max-h-[280px] overflow-y-auto" ref={activeViewport}>
+                            <VirtualRows count={filteredActive.length} getKey={activeKey} estimate={37} scrollRef={activeViewport} renderRow={(i)=>renderTermRow({term:filteredActive[i]})}/>
+                        </div>
 					</div>
 
 					{/* Candidates (collapsed by default) */}
@@ -581,11 +573,9 @@ function GlossarySection({
 								</span>
 							</button>
 							{showCandidates && (
-								<div className="max-h-[200px] overflow-y-auto">
-									{filteredCandidates.map((t) => (
-										<TermRow key={t.id} term={t} showPromote />
-									))}
-								</div>
+								<div className="max-h-[200px] overflow-y-auto" ref={candidateViewport}>
+                                    <VirtualRows count={filteredCandidates.length} getKey={candidateKey} estimate={37} scrollRef={candidateViewport} renderRow={(i)=>renderTermRow({term:filteredCandidates[i],showPromote:true})}/>
+                                </div>
 							)}
 						</div>
 					)}

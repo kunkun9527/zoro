@@ -9,7 +9,9 @@ import { PaperContextMenu } from "@/components/library/PaperContextMenu";
 import { Badge } from "@/components/ui/badge";
 
 import { ScrollArea } from "@/components/ui/scroll-area";
+import { VirtualGrid } from "@/components/ui/virtual-rows";
 import { useKeybindings } from "@/hooks/useKeybindings";
+import { useVisibleTranslations } from "@/hooks/useVisibleTranslations";
 import type { PaperResponse } from "@/lib/commands";
 import { startPaperDrag } from "@/lib/dragState";
 import { cn } from "@/lib/utils";
@@ -33,15 +35,18 @@ export function PaperCardGrid() {
 	const clearSelection = useLibraryStore((s) => s.clearSelection);
 	const selectPaperRange = useLibraryStore((s) => s.selectPaperRange);
 	const openTab = useTabStore((s) => s.openTab);
-	const ensureTranslatedBatch = useTranslationStore(
-		(s) => s.ensureTranslatedBatch,
-	);
-	const displayMode = useTranslationStore((s) => s.displayMode);
+	const translateWindow = useVisibleTranslations("paper", ["title"]);
+	const onWindowChange = useCallback((indices:number[]) => translateWindow(indices.flatMap((i) => {
+		const p = papers[i]; return p && p.entry_type !== "note" ? [p.id] : [];
+	})), [papers, translateWindow]);
+	const getPaperKey = useCallback((paper:PaperResponse) => paper.id, []);
+	const selectedIds = useMemo(() => Array.from(selectedPaperIds), [selectedPaperIds]);
 
 	const hasSelection = selectedPaperIds.size > 0;
 
 	// Keyboard shortcut: Ctrl/Cmd+A to select all (via keybinding system)
 	const gridRef = useRef<HTMLDivElement>(null);
+	const viewportRef = useRef<HTMLDivElement>(null);
 	const activeTabId = useTabStore((s) => s.activeTabId);
 	const librarySelectHandlers = useMemo(
 		() => ({
@@ -89,22 +94,10 @@ export function PaperCardGrid() {
 		],
 	);
 
-	// Batch-fetch and auto-translate titles for visible papers
-	useEffect(() => {
-		const nonNotes = papers.filter((p) => p.entry_type !== "note");
-		if (nonNotes.length > 0) {
-			ensureTranslatedBatch(
-				"paper",
-				nonNotes.map((p) => p.id),
-				["title"],
-			);
-		}
-	}, [papers, ensureTranslatedBatch, displayMode]);
 
 	return (
-		<ScrollArea className="h-full" ref={gridRef} tabIndex={-1}>
-			<div className="grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-3 p-4">
-				{papers.map((paper) => {
+		<ScrollArea className="h-full" ref={gridRef} viewportRef={viewportRef} tabIndex={-1}>
+            <VirtualGrid items={papers} getKey={getPaperKey} scrollRef={viewportRef} minimum={280} gap={12} estimate={200} onWindowChange={onWindowChange} renderItem={(paper) => {
 					const isChecked = selectedPaperIds.has(paper.id);
 
 					const cardContent = (
@@ -136,8 +129,8 @@ export function PaperCardGrid() {
 					// should show the multi-select menu and auto-include that card.
 					const multiSelectIds = hasSelection
 						? isChecked
-							? Array.from(selectedPaperIds)
-							: [...Array.from(selectedPaperIds), paper.id]
+							? selectedIds
+							: [...selectedIds, paper.id]
 						: null;
 
 					const wrappedCard = multiSelectIds ? (
@@ -157,8 +150,7 @@ export function PaperCardGrid() {
 							{wrappedCard}
 						</div>
 					);
-				})}
-			</div>
+				}} />
 		</ScrollArea>
 	);
 }

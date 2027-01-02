@@ -11,6 +11,8 @@ import { DisplayModeToggle } from "@/components/DisplayModeToggle";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import { VirtualGrid } from "@/components/ui/virtual-rows";
+import { useVisibleTranslations } from "@/hooks/useVisibleTranslations";
 import type { PapersCoolPaperResponse } from "@/lib/commands";
 import * as commands from "@/lib/commands";
 import { cn } from "@/lib/utils";
@@ -91,20 +93,24 @@ export function PapersCool() {
 	const removeBookmark = usePapersCoolStore((s) => s.removeBookmark);
 
 	const [searchInput, setSearchInput] = useState("");
-	const ensureTranslatedBatch = useTranslationStore(
-		(s) => s.ensureTranslatedBatch,
+	const resultViewport = useRef<HTMLDivElement>(null);
+	const translateWindow = useVisibleTranslations("papers_cool_paper", [
+		"title",
+		"abstract_text",
+	]);
+	const onWindowChange = useCallback(
+		(indices: number[]) =>
+			translateWindow(
+				indices.flatMap((i) =>
+					page?.papers[i] ? [page.papers[i].external_id] : [],
+				),
+			),
+		[page, translateWindow],
 	);
-	const displayMode = useTranslationStore((s) => s.displayMode);
-
-	useEffect(() => {
-		if (page && page.papers.length > 0) {
-			ensureTranslatedBatch(
-				"papers_cool_paper",
-				page.papers.map((p) => p.external_id),
-				["title", "abstract_text"],
-			);
-		}
-	}, [page, ensureTranslatedBatch, displayMode]);
+	const paperKey = useCallback(
+		(paper: PapersCoolPaperResponse) => paper.external_id,
+		[],
+	);
 
 	const sortedArxivGroups = useMemo(() => {
 		if (!index) return [];
@@ -498,12 +504,17 @@ export function PapersCool() {
 						</p>
 					</div>
 				) : (
-					<ScrollArea className="flex-1">
-						<div className="grid grid-cols-[repeat(auto-fill,minmax(300px,1fr))] gap-4 p-4">
-							{page.papers.map((paper) => (
-								<PaperCard key={paper.external_id} paper={paper} />
-							))}
-						</div>
+					<ScrollArea className="flex-1" viewportRef={resultViewport}>
+						<VirtualGrid
+							items={page.papers}
+							getKey={paperKey}
+							scrollRef={resultViewport}
+							minimum={300}
+							gap={16}
+							estimate={300}
+							onWindowChange={onWindowChange}
+							renderItem={(paper) => <PaperCard paper={paper} />}
+						/>
 					</ScrollArea>
 				)}
 			</div>

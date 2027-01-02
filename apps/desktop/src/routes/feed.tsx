@@ -17,6 +17,8 @@ import {
 	TooltipProvider,
 	TooltipTrigger,
 } from "@/components/ui/tooltip";
+import { VirtualGrid, VirtualRows } from "@/components/ui/virtual-rows";
+import { useVisibleTranslations } from "@/hooks/useVisibleTranslations";
 import type { FeedItemResponse } from "@/lib/commands";
 import { logger } from "@/lib/logger";
 import { useLibraryStore } from "@/stores/libraryStore";
@@ -161,10 +163,23 @@ export function Feed() {
 	const setFeedListMode = useUiStore((s) => s.setFeedListMode);
 	const openTab = useTabStore((s) => s.openTab);
 	const [refreshing, setRefreshing] = useState(false);
-	const ensureTranslatedBatch = useTranslationStore(
-		(s) => s.ensureTranslatedBatch,
+	const viewportRef = useRef<HTMLDivElement>(null);
+	const translateWindow = useVisibleTranslations("subscription_item", [
+		"title",
+		"ai_summary",
+	]);
+	const onWindowChange = useCallback(
+		(indices: number[]) =>
+			translateWindow(
+				indices.flatMap((i) => (feedItems[i] ? [feedItems[i].id] : [])),
+			),
+		[feedItems, translateWindow],
 	);
-	const displayMode = useTranslationStore((s) => s.displayMode);
+	const feedKey = useCallback((item: FeedItemResponse) => item.id, []);
+	const rowKey = useCallback(
+		(index: number) => feedItems[index].id,
+		[feedItems],
+	);
 
 	// On first mount, always refresh the latest date in the background.
 	// If we already have a cached value (from localStorage), it will be used
@@ -177,17 +192,6 @@ export function Feed() {
 			fetchLatestFeedDate();
 		}
 	}, [fetchLatestFeedDate]);
-
-	// Batch-fetch and auto-translate titles + summaries for visible feed items
-	useEffect(() => {
-		if (feedItems.length > 0) {
-			ensureTranslatedBatch(
-				"subscription_item",
-				feedItems.map((item) => item.id),
-				["title", "ai_summary"],
-			);
-		}
-	}, [feedItems, ensureTranslatedBatch, displayMode]);
 
 	// Use cached/fetched date; fall back to todayStr() only when nothing is available
 	const effectiveLatest = latestFeedDate ?? todayStr();
@@ -422,32 +426,44 @@ export function Feed() {
 					</Button>
 				</div>
 			) : feedListMode === "card" ? (
-				<ScrollArea className="flex-1">
-					<div className="grid grid-cols-[repeat(auto-fill,minmax(300px,1fr))] gap-4 p-4">
-						{feedItems.map((item) => (
+				<ScrollArea className="flex-1" viewportRef={viewportRef}>
+					<VirtualGrid
+						items={feedItems}
+						getKey={feedKey}
+						scrollRef={viewportRef}
+						minimum={300}
+						gap={16}
+						estimate={390}
+						onWindowChange={onWindowChange}
+						renderItem={(item) => (
 							<FeedCard
-								key={item.id}
 								item={item}
 								onAddToLibrary={handleAddToLibrary}
 								onOpenPdf={handleOpenPdf}
 								onOpenWebview={handleOpenWebview}
 							/>
-						))}
-					</div>
+						)}
+					/>
 				</ScrollArea>
 			) : (
-				<ScrollArea className="flex-1">
-					<div className="divide-y">
-						{feedItems.map((item) => (
-							<FeedListItem
-								key={item.id}
-								item={item}
-								onAddToLibrary={handleAddToLibrary}
-								onOpenPdf={handleOpenPdf}
-								onOpenWebview={handleOpenWebview}
-							/>
-						))}
-					</div>
+				<ScrollArea className="flex-1" viewportRef={viewportRef}>
+					<VirtualRows
+						count={feedItems.length}
+						getKey={rowKey}
+						scrollRef={viewportRef}
+						estimate={160}
+						onWindowChange={onWindowChange}
+						renderRow={(index) => (
+							<div className="border-b">
+								<FeedListItem
+									item={feedItems[index]}
+									onAddToLibrary={handleAddToLibrary}
+									onOpenPdf={handleOpenPdf}
+									onOpenWebview={handleOpenWebview}
+								/>
+							</div>
+						)}
+					/>
 				</ScrollArea>
 			)}
 		</div>
