@@ -85,16 +85,22 @@ fn test_real_cli_with_live_connector_and_sqlite() {
         while !done.load(Ordering::Relaxed) {
             match listener.accept() {
                 Ok((mut stream, _)) => {
+                    // Winsock may inherit the listener's nonblocking mode.
+                    stream.set_nonblocking(false).unwrap();
                     stream
                         .set_read_timeout(Some(Duration::from_secs(2)))
                         .unwrap();
                     let mut req = Vec::new();
                     let mut buf = [0; 4096];
                     while !req.windows(4).any(|w| w == b"\r\n\r\n") {
-                        let n = stream.read(&mut buf).unwrap_or(0);
-                        if n == 0 {
-                            break;
-                        }
+                        let n = match stream.read(&mut buf) {
+                            Ok(0) => {
+                                panic!("Connection closed before complete HTTP request headers")
+                            }
+                            Ok(n) => n,
+                            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                            Err(e) => panic!("Failed to read HTTP request headers: {e}"),
+                        };
                         req.extend_from_slice(&buf[..n]);
                     }
                     let header = String::from_utf8_lossy(&req);
