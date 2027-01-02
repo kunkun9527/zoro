@@ -6,12 +6,13 @@ import {
 	AreaHighlight,
 	Highlight,
 	PdfHighlighter,
-	PdfLoader,
 	Popup,
 } from "react-pdf-highlighter";
-import "react-pdf-highlighter/dist/style.css";
+import "./pdf-annotation.css";
+import "pdfjs-dist/web/pdf_viewer.css";
 import { ResearchSelection } from "@/components/research/ResearchSelection";
 import * as commands from "@/lib/commands";
+import { pdfAssetRoot } from "@/lib/pdfEngine";
 import { normalizedSelection, pdfCoordinateSelection, rotateBbox } from "@/lib/research";
 import type { RegionKind } from "@/lib/research";
 import { useAnnotationStore } from "@/stores/annotationStore";
@@ -23,7 +24,6 @@ import { writeText as tauriWriteText } from "@tauri-apps/plugin-clipboard-manage
 import { readFile } from "@tauri-apps/plugin-fs";
 import { FileText, Loader2 } from "lucide-react";
 import type { PDFDocumentProxy } from "pdfjs-dist";
-import pdfjsWorkerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { ScaledPosition } from "react-pdf-highlighter";
@@ -32,6 +32,7 @@ import { AnnotationToolbar } from "./AnnotationToolbar";
 import { CitationPreview } from "./CitationPreview";
 import { HighlightPopup } from "./HighlightPopup";
 import { InkCanvas } from "./InkCanvas";
+import { LocalPdfLoader } from "./LocalPdfLoader";
 import { StickyNoteIcon } from "./StickyNoteIcon";
 
 // Create a blob URL from Uint8Array for PdfLoader (which requires a URL string)
@@ -800,7 +801,7 @@ export function PdfAnnotationViewer({
 	// Zoom is centred on the pointer position for a natural feel.
 	useEffect(() => {
 		const el = containerRef.current;
-		if (!el) return;
+		if (!el || error) return;
 
 		// New PDF loaded — reset baseScale so it's recaptured from pdf.js "auto"
 		baseScaleRef.current = 0;
@@ -975,19 +976,10 @@ export function PdfAnnotationViewer({
 				cancelDebouncedScaleReset();
 			}, 600) as unknown as number;
 
-			// ── 2. Set pdf.js scale (bypass internal scroll) ──
-			// Instead of `pdfViewer.currentScale = ...` which triggers
-			// scrollPageIntoView, we manipulate the internal state directly.
+			// PDF.js 6 owns scale and canvas state. Restore the original pointer
+			// anchor below rather than writing private viewer fields.
 			const newAbsScale = base * targetZoom;
-			const PDF_TO_CSS = 96 / 72;
-			if (pdfViewer && viewerEl) {
-				viewerEl.style.setProperty('--scale-factor', String(newAbsScale * PDF_TO_CSS));
-				(pdfViewer as Record<string, unknown>)._currentScaleValue = String(newAbsScale);
-				if (typeof pdfViewer.refresh === 'function') {
-					(pdfViewer as any).refresh(true, { scale: newAbsScale });
-				}
-				(pdfViewer as Record<string, unknown>)._currentScale = newAbsScale;
-			}
+			if (pdfViewer && viewerEl) pdfViewer.currentScale = newAbsScale;
 
 			// ── 3. Compensating CSS transform ──
 			if (viewerEl) {
@@ -1130,7 +1122,7 @@ export function PdfAnnotationViewer({
 			el.removeEventListener("gesturechange", handleGestureChange);
 			el.removeEventListener("gestureend", handleGestureEnd);
 		};
-	}, [pdfBlobUrl]);
+	}, [pdfBlobUrl, isolated, error]);
 
 	// Intercept clicks on internal PDF links (Table/Figure/Citation references)
 	// so setCurrentPage can use debounced jump detection for smooth scrolling.
@@ -1182,11 +1174,8 @@ export function PdfAnnotationViewer({
 		};
 	}, [isolated, storeSetPdfDocument, storeSetPdfViewer]);
 
-	// ── Aggressive pre-rendering & buffer boost ──
-	// pdf.js default: buffer=10 pages, pre-render 1 page ahead, idle cleanup at 30s.
-	// This causes: (1) next pages not rendered when flipping, (2) going back re-renders.
-	// Fix: enlarge buffer to 30+, patch rendering queue to pre-render 5 pages ahead,
-	// disable idle cleanup, enable HWA, and actively drive multi-page pre-rendering.
+	// Retain the real viewer for navigation; PDF.js owns bounded page rendering,
+	// lifecycle and idle cleanup. No private queue monkey-patching.
 	const viewerInstanceRef = useRef<Record<string, unknown> | null>(null);
   useEffect(()=>{
     if(!pendingEvidence||!isActive||isolated||pendingEvidence.anchor.paper_id!==paperId||pendingEvidence.filename!==sourceFile||!storePdfDocument||!pdfBlobUrl)return;
@@ -1230,222 +1219,20 @@ export function PdfAnnotationViewer({
     return()=>{cancelled=true;};
   },[pendingEvidence,isActive,isolated,paperId,sourceFile,storePdfDocument,pdfBlobUrl]);
 
+	const publishViewer = useCallback(() => {
+		const viewer = (pdfHighlighterRef.current as unknown as {viewer?:Record<string, unknown>})?.viewer;
+		if (!viewer) return;
+		viewerInstanceRef.current = viewer;
+		if (!isolated && isActive) storeSetPdfViewer(viewer);
+	}, [isolated, isActive, storeSetPdfViewer]);
 	useEffect(() => {
-		if (!pdfBlobUrl) return;
-		let cancelled = false;
-		let timer: ReturnType<typeof setTimeout> | null = null;
-		let preRenderInterval: ReturnType<typeof setInterval> | null = null;
-
-		const tryBoostAndPatch = () => {
-			const hlRef = pdfHighlighterRef.current as unknown as Record<
-				string,
-				unknown
-			> | null;
-			const viewer = hlRef?.viewer as Record<string, unknown> | undefined;
-			if (!viewer) {
-				if (!cancelled) timer = setTimeout(tryBoostAndPatch, 200);
-				return;
-			}
-			viewerInstanceRef.current = viewer;
-
-			// ── 1. Enlarge page buffer (keep more rendered pages in memory) ──
-			try {
-				const buf = (viewer as Record<string, unknown>)._buffer as
-					| { resize?: (n: number, ids?: Set<number> | null) => void }
-					| undefined;
-				if (buf?.resize) {
-					// Bilingual mode: 24 pages per side; single: 30 pages
-					const targetSize = isolated ? 24 : 30;
-					buf.resize(targetSize, null);
-				}
-			} catch {
-				// Buffer internals may differ across pdf.js versions
-			}
-
-			// Cap maxCanvasPixels in bilingual mode to balance memory
-			if (isolated && typeof viewer.maxCanvasPixels === "number") {
-				viewer.maxCanvasPixels = 4_194_304; // ~4MP instead of default ~16MP
-			}
-
-			// ── 2. Patch rendering queue: deeper pre-render (5 pages ahead) ──
-			// Original getHighestPriority only looks 1 page beyond visible range.
-			// We monkey-patch it to scan up to PRE_RENDER_DEPTH pages ahead/behind.
-			const PRE_RENDER_DEPTH = 5;
-			try {
-				const renderingQueue = viewer.renderingQueue as
-					| Record<string, unknown>
-					| undefined;
-				if (
-					renderingQueue &&
-					typeof renderingQueue.getHighestPriority === "function"
-				) {
-					const origGetHP =
-						renderingQueue.getHighestPriority.bind(renderingQueue);
-					renderingQueue.getHighestPriority = (
-						visible: {
-							views: { view: Record<string, unknown> }[];
-							first?: { id: number };
-							last?: { id: number };
-							ids?: Set<number>;
-						},
-						views: Record<string, unknown>[],
-						scrolledDown: boolean,
-						preRenderExtra = false,
-					): Record<string, unknown> | null => {
-						// First try the original logic (render visible + fill holes + 1 ahead)
-						const orig = origGetHP(
-							visible,
-							views,
-							scrolledDown,
-							preRenderExtra,
-						);
-						if (orig) return orig;
-
-						// Extend: scan up to PRE_RENDER_DEPTH pages beyond visible range
-						const firstId = visible.first?.id ?? 1;
-						const lastId = visible.last?.id ?? 1;
-						const isFinished = (v: Record<string, unknown>) =>
-							v && (v.renderingState as number) === 3; // RenderingStates.FINISHED
-
-						if (scrolledDown) {
-							// Pre-render pages after the last visible
-							for (let i = 1; i <= PRE_RENDER_DEPTH; i++) {
-								const idx = lastId - 1 + i;
-								if (idx >= 0 && idx < views.length && !isFinished(views[idx])) {
-									return views[idx];
-								}
-							}
-							// Also pre-render a couple behind (for scroll-back)
-							for (let i = 1; i <= 2; i++) {
-								const idx = firstId - 1 - i;
-								if (idx >= 0 && idx < views.length && !isFinished(views[idx])) {
-									return views[idx];
-								}
-							}
-						} else {
-							// Scrolling up: pre-render pages before the first visible
-							for (let i = 1; i <= PRE_RENDER_DEPTH; i++) {
-								const idx = firstId - 1 - i;
-								if (idx >= 0 && idx < views.length && !isFinished(views[idx])) {
-									return views[idx];
-								}
-							}
-							// Also pre-render a couple ahead (for scroll-down)
-							for (let i = 1; i <= 2; i++) {
-								const idx = lastId - 1 + i;
-								if (idx >= 0 && idx < views.length && !isFinished(views[idx])) {
-									return views[idx];
-								}
-							}
-						}
-						return null;
-					};
-				}
-
-				// ── 3. Disable idle cleanup (prevent destroying rendered pages) ──
-				// PDFRenderingQueue sets an idle timeout that calls cleanup() after 30s.
-				// Override onIdle to no-op so pages are never destroyed while viewing.
-				if (renderingQueue) {
-					renderingQueue.onIdle = null;
-					// Also clear any existing idle timeout
-					if (renderingQueue.idleTimeout) {
-						clearTimeout(
-							renderingQueue.idleTimeout as ReturnType<typeof setTimeout>,
-						);
-						renderingQueue.idleTimeout = null;
-					}
-				}
-			} catch {
-				// Rendering queue patch failed — non-critical
-			}
-
-			// ── 4. Enable Hardware-Accelerated Canvas (HWA) on page views ──
-			// pdf.js PDFPageView can use willReadFrequently:false + HWA canvas
-			// for faster GPU compositing. Set _enableHWA on existing pages.
-			try {
-				const pages = viewer._pages as Record<string, unknown>[] | undefined;
-				if (pages) {
-					for (const page of pages) {
-						if (page && typeof page === "object") {
-							// Enable HWA flag for future renders
-							(page as Record<string, boolean>)._enableHWA = true;
-						}
-					}
-				}
-			} catch {
-				// Non-critical
-			}
-
-			// ── 5. Active pre-render pump ──
-			// After viewer init, periodically call forceRendering() to drive the
-			// rendering queue until all nearby pages are done. This is critical
-			// because pdf.js only renders ONE page per forceRendering() call.
-			// We pump it repeatedly so the full pre-render depth gets processed.
-			let pumpCount = 0;
-			const maxPumps = 50; // Stop after enough pumps to avoid infinite loop
-			const pumpRendering = () => {
-				if (cancelled || pumpCount > maxPumps) {
-					if (preRenderInterval) {
-						clearInterval(preRenderInterval);
-						preRenderInterval = null;
-					}
-					return;
-				}
-				pumpCount++;
-				try {
-					const didRender = (viewer.forceRendering as () => boolean)?.();
-					if (!didRender) {
-						// All nearby pages are rendered — stop pumping
-						if (preRenderInterval) {
-							clearInterval(preRenderInterval);
-							preRenderInterval = null;
-						}
-					}
-				} catch {
-					// Ignore
-				}
-			};
-			// Pump every 100ms to render ~10 pages/sec
-			preRenderInterval = setInterval(pumpRendering, 100);
-
-			// ── 6. Re-pump on scroll to pre-render newly approaching pages ──
-			const container = viewer.container as HTMLElement | undefined;
-			if (container) {
-				let scrollPumpTimer: ReturnType<typeof setTimeout> | null = null;
-				const onScrollPump = () => {
-					if (scrollPumpTimer) return;
-					scrollPumpTimer = setTimeout(() => {
-						scrollPumpTimer = null;
-						// Reset pump and start again
-						pumpCount = 0;
-						if (!preRenderInterval) {
-							preRenderInterval = setInterval(pumpRendering, 100);
-						}
-					}, 150);
-				};
-				container.addEventListener("scroll", onScrollPump, { passive: true });
-				// Store cleanup ref
-				(viewer as Record<string, unknown>).__zcScrollPumpCleanup = () => {
-					container.removeEventListener("scroll", onScrollPump);
-					if (scrollPumpTimer) clearTimeout(scrollPumpTimer);
-				};
-			}
-		};
-
-		timer = setTimeout(tryBoostAndPatch, 300);
+		if (pdfBlobUrl) publishViewer();
 		return () => {
-			cancelled = true;
-			if (timer) clearTimeout(timer);
-			if (preRenderInterval) clearInterval(preRenderInterval);
-			// Cleanup scroll pump listener
 			const viewer = viewerInstanceRef.current;
-			if (viewer) {
-				const cleanup = (viewer as Record<string, unknown>)
-					.__zcScrollPumpCleanup as (() => void) | undefined;
-				cleanup?.();
-			}
+			if (useAnnotationStore.getState().pdfViewer === viewer) storeSetPdfViewer(null);
+			viewerInstanceRef.current = null;
 		};
-	}, [pdfBlobUrl, isolated]);
+	}, [pdfBlobUrl, publishViewer, storeSetPdfViewer]);
 
 	// Track last selected text for Cmd+C copy support.
 	// react-pdf-highlighter shows an annotation toolbar popup on selection, which
@@ -1628,8 +1415,8 @@ export function PdfAnnotationViewer({
 		[paperId, pdfFilename, sourceFile, annotationOverrides, storeAddAnnotation],
 	);
 
-	// Worker URL imported statically via Vite's ?url suffix — guaranteed correct path
-	const workerUrl = pdfjsWorkerUrl;
+	// LocalPdfLoader publishes failures through the existing reader error state.
+	const handlePdfError = useCallback((message: string) => setError(message), []);
 
 	const pdfScaleValue = "auto";
 
@@ -1662,10 +1449,11 @@ export function PdfAnnotationViewer({
 		<div ref={containerRef} className="h-full w-full relative">
 			{/* key forces full unmount/remount so PdfHighlighter.init() is never
 			   called twice on the same viewer (React StrictMode double-mount fix) */}
-			<PdfLoader
+			<LocalPdfLoader
 				key={pdfBlobUrl}
 				url={pdfBlobUrl}
-				workerSrc={workerUrl}
+				onLoaded={handlePdfDocument}
+				onError={handlePdfError}
 				beforeLoad={
 					<div className="flex h-full items-center justify-center">
 						<Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
@@ -1673,8 +1461,7 @@ export function PdfAnnotationViewer({
 				}
 			>
 				{(pdfDocument) => {
-					// Store the pdfDocument reference for thumbnails/outline/search
-					handlePdfDocument(pdfDocument);
+					// LocalPdfLoader publishes the loaded document after commit.
 
 					return (
 						<PdfHighlighter<ZoroHighlight>
@@ -1683,12 +1470,11 @@ export function PdfAnnotationViewer({
 							}
 							pdfDocument={pdfDocument}
 							pdfScaleValue={pdfScaleValue}
+							maxCanvasPixels={isolated ? 4_194_304 : undefined}
+							imageResourcesPath={`${pdfAssetRoot}web/images/`}
 							enableAreaSelection={(event) => event.altKey}
 							onScrollChange={handleScroll}
-							scrollRef={() => {
-								// We bypass the library's scrollRef mechanism (see useEffect above).
-								// This callback is required by PdfHighlighter but we don't use it.
-							}}
+							scrollRef={publishViewer}
 							highlights={highlightsForViewer}
 							onSelectionFinished={handleSelectionFinished}
 							highlightTransform={(
@@ -1832,7 +1618,7 @@ export function PdfAnnotationViewer({
 						/>
 					);
 				}}
-			</PdfLoader>
+			</LocalPdfLoader>
 			{/* Custom styles for annotation colors, underlines, and ghost highlights */}
 			<style>{`
         ${

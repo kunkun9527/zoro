@@ -81,6 +81,7 @@ function ThumbnailItem({
 			if (!ctx) return;
 
 			await page.render({
+				canvas: canvas,
 				canvasContext: ctx,
 				viewport: scaledViewport,
 			}).promise;

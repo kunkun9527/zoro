@@ -13,8 +13,7 @@ import type {
 } from "@/lib/research";
 import { openEvidence, useResearchStore } from "@/stores/researchStore";
 import { readFile } from "@tauri-apps/plugin-fs";
-import { GlobalWorkerOptions, getDocument } from "pdfjs-dist";
-import pdfWorker from "pdfjs-dist/build/pdf.worker.min.mjs?url";
+import { loadPdf, renderPdfRegion } from "@/lib/pdfEngine";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 function PinPreview({ anchor }: { anchor: EvidenceAnchor }) {
@@ -50,33 +49,16 @@ function PinPreview({ anchor }: { anchor: EvidenceAnchor }) {
 					setStatus(t("research.pageOnly"));
 					return;
 				}
-				GlobalWorkerOptions.workerSrc = pdfWorker;
-				const task = getDocument({ data });
+				const task = loadPdf({ data });
 				destroy = () => {
 					void task.destroy();
 				};
 				const doc = await task.promise;
 				const page = await doc.getPage(anchor.page);
 				if (disposed) return;
-				const [l, top, right, bottom] = r.anchor.bbox;
-				const unit = page.getViewport({ scale: 1, rotation: 0 });
-				const scale = Math.min(
-					3,
-					1200 /
-						Math.max(unit.width * (right - l), unit.height * (bottom - top)),
-				);
-				const view = page.getViewport({ scale, rotation: 0 });
 				const canvas = canvasRef.current;
 				if (!canvas) return;
-				canvas.width = Math.max(1, Math.ceil(view.width * (right - l)));
-				canvas.height = Math.max(1, Math.ceil(view.height * (bottom - top)));
-				const context = canvas.getContext("2d");
-				if (!context) return;
-				const render = page.render({
-					canvasContext: context,
-					viewport: view,
-					transform: [1, 0, 0, 1, -view.width * l, -view.height * top],
-				});
+				const render = renderPdfRegion(page, canvas, r.anchor.bbox);
 				cancel = () => render.cancel();
 				await render.promise;
 			} catch (error) {

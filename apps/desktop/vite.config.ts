@@ -5,11 +5,12 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import path from "path";
+import { pdfAssets } from "./build/pdfAssets";
 
 const host = process.env.TAURI_DEV_HOST;
 
 export default defineConfig(async () => ({
-  plugins: [react()],
+  plugins: [react(), pdfAssets()],
   resolve: {
     alias: {
       "@": path.resolve(__dirname, "./src"),

@@ -1,0 +1,241 @@
+diff --git a/dist/src/components/PdfHighlighter.js b/dist/src/components/PdfHighlighter.js
+--- a/dist/src/components/PdfHighlighter.js
++++ b/dist/src/components/PdfHighlighter.js
+@@ -4,7 +4,16 @@
+ import { jsx, jsxs } from "react/jsx-runtime";
+ import React, { PureComponent } from "react";
+ import { createRoot } from "react-dom/client";
+-import { debounce as r } from "../../node_modules/ts-debounce/dist/src/index.esm.js";
++// This component uses debounce only for event callbacks, never promises.
++function r(callback, delay) {
++  let timer;
++  const run = (...args) => {
++    clearTimeout(timer);
++    timer = setTimeout(() => { timer = undefined; callback(...args); }, delay);
++  };
++  run.cancel = () => { clearTimeout(timer); timer = undefined; };
++  return run;
++}
+ import { scaledToViewport, viewportToScaled } from "../lib/coordinates.js";
+ import { getAreaAsPNG } from "../lib/get-area-as-png.js";
+ import { getBoundingRect } from "../lib/get-bounding-rect.js";
+@@ -230,7 +239,7 @@
+     });
+     __publicField(this, "debouncedAfterSelection", r(this.afterSelection, 500));
+     __publicField(this, "handleScaleValue", () => {
+-      if (this.viewer) {
++      if (this.viewer && (typeof this.viewer.currentScaleValue !== "number" && !/^\d+(?:\.\d+)?$/.test(String(this.viewer.currentScaleValue)))) {
+         this.viewer.currentScaleValue = this.props.pdfScaleValue;
+       }
+     });
+@@ -241,6 +250,7 @@
+     this.containerNodeRef = React.createRef();
+   }
+   componentDidMount() {
++    this.disposed = false;
+     this.init();
+   }
+   componentDidUpdate(prevProps) {
+@@ -254,7 +264,9 @@
+   }
+   async init() {
+     const { pdfDocument } = this.props;
+-    const pdfjs = await import("../../node_modules/pdfjs-dist/web/pdf_viewer.js");
++    const generation = this.initGeneration = (this.initGeneration || 0) + 1;
++    const pdfjs = await import("pdfjs-dist/web/pdf_viewer.mjs");
++    if (this.disposed || generation !== this.initGeneration || !this.containerNodeRef.current || pdfDocument !== this.props.pdfDocument) return;
+     const eventBus = new pdfjs.EventBus();
+     const linkService = new pdfjs.PDFLinkService({
+       eventBus,
+@@ -263,21 +275,34 @@
+     if (!this.containerNodeRef.current) {
+       throw new Error("!");
+     }
+-    this.viewer = this.viewer || new pdfjs.PDFViewer({
++    const findController = new pdfjs.PDFFindController({ linkService, eventBus });
++    this.viewer?.setDocument(null);
++    this.viewer = new pdfjs.PDFViewer({
+       container: this.containerNodeRef.current,
+       eventBus,
+-      // enhanceTextSelection: true, // deprecated. https://github.com/mozilla/pdf.js/issues/9943#issuecomment-409369485
+       textLayerMode: 2,
+       removePageBorders: true,
+-      linkService
++      linkService,
++      findController,
++      imageResourcesPath: this.props.imageResourcesPath,
++      maxCanvasPixels: this.props.maxCanvasPixels,
++      enableHWA: true
+     });
+     linkService.setDocument(pdfDocument);
+     linkService.setViewer(this.viewer);
++    this.attachRef(eventBus);
+     this.viewer.setDocument(pdfDocument);
+-    this.attachRef(eventBus);
+   }
+   componentWillUnmount() {
++    this.disposed = true;
+     this.unsubscribe();
++    this.debouncedScaleValue.cancel?.();
++    this.debouncedAfterSelection.cancel?.();
++    const roots = Object.values(this.highlightRoots);
++    this.highlightRoots = {};
++    this.viewer?.setDocument(null);
++    // A nested React root must not unmount synchronously during the parent commit.
++    queueMicrotask(() => roots.forEach(({ reactRoot }) => reactRoot.unmount()));
+   }
+   findOrCreateHighlightLayer(page) {
+     const { textLayer } = this.viewer.getPageView(page - 1) || {};
+@@ -349,7 +374,7 @@
+     return {
+       boundingRect: scaledToViewport(boundingRect, viewport, usePdfCoordinates),
+       rects: (rects || []).map(
+-        (rect) => scaledToViewport(rect, viewport, usePdfCoordinates)
++        (rect) => scaledToViewport(rect, this.viewer.getPageView((rect.pageNumber || pageNumber) - 1)?.viewport || viewport, usePdfCoordinates)
+       ),
+       pageNumber
+     };
+@@ -362,7 +387,7 @@
+     const viewport = this.viewer.getPageView(pageNumber - 1).viewport;
+     return {
+       boundingRect: viewportToScaled(boundingRect, viewport),
+-      rects: (rects || []).map((rect) => viewportToScaled(rect, viewport)),
++      rects: (rects || []).map((rect) => viewportToScaled(rect, this.viewer.getPageView((rect.pageNumber || pageNumber) - 1)?.viewport || viewport)),
+       pageNumber
+     };
+   }
+@@ -452,12 +477,22 @@
+     ) });
+   }
+   renderHighlightLayers() {
+-    const { pdfDocument } = this.props;
+-    for (let pageNumber = 1; pageNumber <= pdfDocument.numPages; pageNumber++) {
++    if (!this.viewer || this.disposed) return;
++    const grouped = this.groupHighlightsByPage(this.props.highlights);
++    const pages = new Set(Object.keys(this.highlightRoots).map(Number));
++    for (const layer of this.viewer.viewer.querySelectorAll(".textLayer")) {
++      const page = getPageFromElement(layer);
++      if (page) pages.add(page.number);
++    }
++    for (const pageNumber of pages) {
+       const highlightRoot = this.highlightRoots[pageNumber];
+       if (highlightRoot == null ? void 0 : highlightRoot.container.isConnected) {
+-        this.renderHighlightLayer(highlightRoot.reactRoot, pageNumber);
++        this.renderHighlightLayer(highlightRoot.reactRoot, pageNumber, grouped);
+       } else {
++        if (highlightRoot) {
++          delete this.highlightRoots[pageNumber];
++          queueMicrotask(() => highlightRoot.reactRoot.unmount());
++        }
+         const highlightLayer = this.findOrCreateHighlightLayer(pageNumber);
+         if (highlightLayer) {
+           const reactRoot = createRoot(highlightLayer);
+@@ -465,19 +500,19 @@
+             reactRoot,
+             container: highlightLayer
+           };
+-          this.renderHighlightLayer(reactRoot, pageNumber);
+-        }
+-      }
+-    }
+-  }
+-  renderHighlightLayer(root, pageNumber) {
+-    const { highlightTransform, highlights } = this.props;
++          this.renderHighlightLayer(reactRoot, pageNumber, grouped);
++        }
++      }
++    }
++  }
++  renderHighlightLayer(root, pageNumber, grouped) {
++    const { highlightTransform } = this.props;
+     const { tip, scrolledToHighlightId } = this.state;
+     root.render(
+       /* @__PURE__ */ jsx(
+         HighlightLayer,
+         {
+-          highlightsByPage: this.groupHighlightsByPage(highlights),
++          highlightsByPage: grouped,
+           pageNumber: pageNumber.toString(),
+           scrolledToHighlightId,
+           highlightTransform,
+diff --git a/dist/components/PdfHighlighter.d.ts b/dist/components/PdfHighlighter.d.ts
+--- a/dist/components/PdfHighlighter.d.ts
++++ b/dist/components/PdfHighlighter.d.ts
+@@ -1,5 +1,5 @@
+ import { PDFDocumentProxy } from 'pdfjs-dist';
+-import { EventBus, PDFViewer } from 'pdfjs-dist/legacy/web/pdf_viewer.mjs';
++import { EventBus, PDFViewer } from 'pdfjs-dist/web/pdf_viewer.mjs';
+ import { PointerEventHandler, PureComponent, RefObject } from 'react';
+ import { Root } from 'react-dom/client';
+ import { IHighlight, LTWH, LTWHP, Position, Scaled, ScaledPosition } from '../types';
+@@ -31,6 +31,8 @@
+     onScrollChange: () => void;
+     scrollRef: (scrollTo: (highlight: T_HT) => void) => void;
+     pdfDocument: PDFDocumentProxy;
++    maxCanvasPixels?: number;
++    imageResourcesPath?: string;
+     pdfScaleValue: string;
+     onSelectionFinished: (position: ScaledPosition, content: {
+         text?: string;
+diff --git a/dist/src/components/PdfLoader.js b/dist/src/components/PdfLoader.js
+--- a/dist/src/components/PdfLoader.js
++++ b/dist/src/components/PdfLoader.js
+@@ -74,7 +74,7 @@
+   }
+ }
+ __publicField(PdfLoader, "defaultProps", {
+-  workerSrc: "https://unpkg.com/pdfjs-dist@4.4.168/build/pdf.worker.min.mjs"
++  workerSrc: void 0
+ });
+ export {
+   PdfLoader
+diff --git a/dist/src/lib/coordinates.js b/dist/src/lib/coordinates.js
+--- a/dist/src/lib/coordinates.js
++++ b/dist/src/lib/coordinates.js
+@@ -1,4 +1,4 @@
+-const viewportToScaled = (rect, { width, height }) => {
++const viewportToScaled = (rect, { width, height, rotation }) => {
+   return {
+     x1: rect.left,
+     y1: rect.top,
+@@ -6,6 +6,7 @@
+     y2: rect.top + rect.height,
+     width,
+     height,
++    rotation,
+     pageNumber: rect.pageNumber
+   };
+ };
+@@ -32,10 +33,17 @@
+   if (scaled.x1 === void 0) {
+     throw new Error("You are using old position format, please update");
+   }
+-  const x1 = width * scaled.x1 / scaled.width;
+-  const y1 = height * scaled.y1 / scaled.height;
+-  const x2 = width * scaled.x2 / scaled.width;
+-  const y2 = height * scaled.y2 / scaled.height;
++  let l = scaled.x1 / scaled.width, t = scaled.y1 / scaled.height;
++  let r = scaled.x2 / scaled.width, b = scaled.y2 / scaled.height;
++  // Stored coordinates are viewport-relative. Only apply an unambiguous
++  // rotation delta to new rectangles with an explicit creation rotation.
++  if (Number.isFinite(scaled.rotation) && Number.isFinite(viewport.rotation)) {
++    const delta = ((viewport.rotation - scaled.rotation) % 360 + 360) % 360;
++    if (delta === 90) [l,t,r,b] = [1-b,l,1-t,r];
++    else if (delta === 180) [l,t,r,b] = [1-r,1-b,1-l,1-t];
++    else if (delta === 270) [l,t,r,b] = [t,1-r,b,1-l];
++  }
++  const x1 = width * l, y1 = height * t, x2 = width * r, y2 = height * b;
+   return {
+     left: x1,
+     top: y1,
+diff --git a/dist/types.d.ts b/dist/types.d.ts
+--- a/dist/types.d.ts
++++ b/dist/types.d.ts
+@@ -14,6 +14,7 @@
+     y2: number;
+     width: number;
+     height: number;
++    rotation?: number;
+     pageNumber?: number;
+ }
+ export interface Position {
