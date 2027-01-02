@@ -52,7 +52,7 @@ CLI 二进制作为 sidecar 内置在 Zoro 桌面应用中。可以在桌面应�
 
 ## 本地 SQLite 与可选桌面通知
 
-无论桌面端是否运行，文献库操作始终直连同一 SQLite 数据库（WAL、5 秒 busy timeout）。写入后通过本机回环接口通知相同数据目录的桌面端；`--local` 跳过通知，显式 `open` 仍要求桌面端运行。
+无论桌面端是否运行，文献库操作始终直连同一 SQLite 数据库（WAL、5 秒 busy timeout）；默认库跟随桌面端数据目录重定向。写入后通过本机回环接口通知相同数据目录的桌面端；`--local` 跳过通知，显式 `open` 仍要求桌面端运行。
 
 ```bash
 zoro --json status

@@ -52,7 +52,7 @@ The CLI binary is bundled as a sidecar with the Zoro desktop app. Use **Settings
 
 ## Local SQLite and optional desktop notifications
 
-All library operations use the same local SQLite database (WAL, five-second busy timeout), whether the desktop is running or not. After writes the CLI sends an optional loopback notification to the desktop for the same data directory. `--local` suppresses notifications; `open` explicitly needs a running desktop.
+All library operations use the same local SQLite database (WAL, five-second busy timeout), whether the desktop is running or not. The default library follows the desktop’s configured data-directory redirection. After writes the CLI sends an optional loopback notification to the desktop for the same data directory. `--local` suppresses notifications; `open` explicitly needs a running desktop.
 
 ```bash
 zoro --json status

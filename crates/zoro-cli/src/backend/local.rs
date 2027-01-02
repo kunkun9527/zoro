@@ -603,14 +603,11 @@ impl LocalBackend {
             added_date: None,
         };
 
-        let db = self
+        let mut db = self
             .db
             .lock()
             .map_err(|e| BackendError(format!("DB lock: {}", e)))?;
-        let tx = db
-            .conn
-            .unchecked_transaction()
-            .map_err(|e| BackendError(e.to_string()))?;
+        let tx = db.begin_immediate()?;
         let mut row = papers::insert_paper(&tx, &input)?;
         let dir_path = format!("papers/{}", row.slug);
         if row.dir_path != dir_path {
