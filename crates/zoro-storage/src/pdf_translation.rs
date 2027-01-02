@@ -165,10 +165,10 @@ mod tests {
         let db = zoro_db::Database::open_in_memory().unwrap();
         let input:papers::CreatePaperInput=serde_json::from_value(serde_json::json!({"slug":"p","title":"Converter","dir_path":"p","abstract_text":"Abstract"})).unwrap();
         let row = papers::insert_paper(&db.conn, &input).unwrap();
-        let paper_dir = dir.path().join("library/p");
+        let paper_dir = dir.path().join("library").join("p");
         std::fs::create_dir_all(paper_dir.join("attachments")).unwrap();
         let default = paper_dir.join("paper.pdf");
-        let alternate = paper_dir.join("attachments/other.pdf");
+        let alternate = paper_dir.join("attachments").join("other.pdf");
         std::fs::write(&default, b"source").unwrap();
         std::fs::write(&alternate, b"attachment").unwrap();
         attachments::insert_attachment(
@@ -186,17 +186,16 @@ mod tests {
             TranslationSource::load(&db.conn, dir.path(), &row.id, file)
                 .and_then(TranslationSource::canonicalize)
         };
-        assert_eq!(
-            primary_document_path(&db.conn, dir.path(), &row.id, DocumentKind::Pdf).unwrap(),
-            default.to_str().unwrap()
-        );
+        let primary =
+            |kind| primary_document_path(&db.conn, dir.path(), &row.id, kind).map(PathBuf::from);
+        // Persisted attachment paths still use portable '/' separators; compare
+        // native Path components rather than the reader API's display spelling.
+        assert_eq!(primary(DocumentKind::Pdf).unwrap(), default);
         std::fs::write(paper_dir.join("abs.html"), b"abstract").unwrap();
-        assert!(
-            primary_document_path(&db.conn, dir.path(), &row.id, DocumentKind::Html)
-                .unwrap_err()
-                .contains("HTML file not found:")
-        );
-        let html = paper_dir.join("attachments/full.html");
+        assert!(primary(DocumentKind::Html)
+            .unwrap_err()
+            .contains("HTML file not found:"));
+        let html = paper_dir.join("attachments").join("full.html");
         std::fs::write(&html, b"full").unwrap();
         attachments::insert_attachment(
             &db.conn,
@@ -209,16 +208,10 @@ mod tests {
             "manual",
         )
         .unwrap();
-        assert_eq!(
-            primary_document_path(&db.conn, dir.path(), &row.id, DocumentKind::Html).unwrap(),
-            html.to_str().unwrap()
-        );
+        assert_eq!(primary(DocumentKind::Html).unwrap(), html);
         let preferred = paper_dir.join("paper.html");
         std::fs::write(&preferred, b"preferred").unwrap();
-        assert_eq!(
-            primary_document_path(&db.conn, dir.path(), &row.id, DocumentKind::Html).unwrap(),
-            preferred.to_str().unwrap()
-        );
+        assert_eq!(primary(DocumentKind::Html).unwrap(), preferred);
         let src = get(None).unwrap();
         assert_eq!(src.pdf_path, default.canonicalize().unwrap());
         assert!(!src.has_translation);
@@ -237,10 +230,7 @@ mod tests {
         assert!(get(None).unwrap().has_translation);
         std::fs::remove_file(paper_dir.join("paper.zh-CN.pdf")).unwrap();
         std::fs::remove_file(default).unwrap();
-        assert_eq!(
-            primary_document_path(&db.conn, dir.path(), &row.id, DocumentKind::Pdf).unwrap(),
-            alternate.to_str().unwrap()
-        );
+        assert_eq!(primary(DocumentKind::Pdf).unwrap(), alternate);
         assert_eq!(
             get(None).unwrap().pdf_path,
             alternate.canonicalize().unwrap()
