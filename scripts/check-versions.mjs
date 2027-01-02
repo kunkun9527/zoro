@@ -5,10 +5,10 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
-const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),"..");
-const read=(file)=>readFileSync(path.join(root,file),"utf8");
+export function checkVersions(root, expectedVersion) {
+const read=(file)=>readFileSync(path.join(root,file),"utf8").replaceAll("\r\n","\n");
 const version=JSON.parse(read("package.json")).version;
-if(process.argv[2]) assert.equal(version,process.argv[2],"release version must be committed");
+if(expectedVersion) assert.equal(version,expectedVersion,"release version must be committed");
 const manifests=["package.json","apps/desktop/package.json","apps/browser-extension/package.json","apps/browser-extension/manifest.json","apps/desktop/src-tauri/tauri.conf.json","packages/core/package.json","packages/plugin-sdk/package.json"];
 for(const file of manifests) assert.equal(JSON.parse(read(file)).version,version,file);
 assert.match(read("Cargo.toml"),new RegExp(`\\[workspace\\.package\\]\\s+version = "${version.replaceAll(".","\\.")}"`));
@@ -18,4 +18,11 @@ for(const file of ["apps/desktop/src-tauri/Cargo.toml",...readdirSync(path.join(
   assert.ok(read("Cargo.lock").includes(`name = "${name}"\nversion = "${version}"`),name);
 }
 assert.deepEqual(JSON.parse(read(manifests[4])).plugins.updater.endpoints,["https://github.com/kunkun9527/zoro/releases/latest/download/latest.json"]);
-console.log(`Version ${version}: all manifests, Rust lock, updater source agree`);
+return version;
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),"..");
+  const version=checkVersions(root,process.argv[2]);
+  console.log(`Version ${version}: all manifests, Rust lock, updater source agree`);
+}

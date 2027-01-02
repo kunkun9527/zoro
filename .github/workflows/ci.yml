@@ -60,7 +60,9 @@ jobs:
       - name: Install npm dependencies
         run: pnpm install --frozen-lockfile
 
-      - run: node scripts/check-versions.mjs
+      - run: |
+          node scripts/check-versions.mjs
+          node --test scripts/check-versions.test.mjs
 
       - name: Build CLI sidecar binary
         run: bash scripts/build-cli-sidecar.sh
@@ -97,7 +99,9 @@ jobs:
         with:
           shared-key: ci-check-windows
       - run: pnpm install --frozen-lockfile
-      - run: node scripts/check-versions.mjs
+      - run: |
+          node scripts/check-versions.mjs
+          node --test scripts/check-versions.test.mjs
       - name: Build actual x64 sidecars
         shell: bash
         run: |
