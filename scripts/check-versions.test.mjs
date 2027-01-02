@@ -26,9 +26,13 @@ test("version gate accepts actual manifests and lock with Windows CRLF", () => {
       mkdirSync(path.dirname(dest), {recursive:true});
       writeFileSync(dest, readFileSync(path.join(source,file),"utf8").replace(/\r?\n/g,"\r\n"));
     }
-    assert.equal(checkVersions(root, "0.2.0"), "0.2.0");
+    const version=JSON.parse(readFileSync(path.join(source,"package.json"),"utf8")).version;
+    assert.equal(checkVersions(root, version), version);
     const lock = path.join(root,"Cargo.lock");
-    writeFileSync(lock, readFileSync(lock,"utf8").replace('name = "zoro-desktop"\r\nversion = "0.2.0"', 'name = "zoro-desktop"\r\nversion = "0.1.3"'));
+    const before=readFileSync(lock,"utf8");
+    const mismatched=before.replace(`name = "zoro-desktop"\r\nversion = "${version}"`, `name = "zoro-desktop"\r\nversion = "${version}-mismatch"`);
+    assert.notEqual(mismatched,before);
+    writeFileSync(lock,mismatched);
     assert.throws(() => checkVersions(root), /zoro-desktop/);
   } finally {
     rmSync(root,{recursive:true,force:true});
