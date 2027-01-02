@@ -18,7 +18,6 @@ export function TranslationSettings({
 		| "aiConfig"
 		| "glossaryEnabled"
 		| "glossaryThreshold"
-		| "handleGlossaryConfigSave"
 		| "handleResetPrompts"
 		| "htmlConcurrency"
 		| "promptAbstractSystem"
@@ -41,7 +40,6 @@ export function TranslationSettings({
 		aiConfig,
 		glossaryEnabled,
 		glossaryThreshold,
-		handleGlossaryConfigSave,
 		handleResetPrompts,
 		htmlConcurrency,
 		promptAbstractSystem,
@@ -196,7 +194,6 @@ export function TranslationSettings({
 							setGlossaryEnabled={setGlossaryEnabled}
 							glossaryThreshold={glossaryThreshold}
 							setGlossaryThreshold={setGlossaryThreshold}
-							onSaveGlossaryConfig={handleGlossaryConfigSave}
 						/>
 					</>
 				}

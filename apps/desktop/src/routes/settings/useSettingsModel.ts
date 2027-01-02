@@ -13,6 +13,7 @@ import type {
 import { emptyModelOverrides } from "@/lib/desktopPreferences";
 import { logger } from "@/lib/logger";
 import { RevisionFence } from "@/lib/revisionFence";
+import { FieldRevisions, providerDisplayName } from "@/lib/settingsDraft";
 import { confirmAction } from "@/lib/utils";
 import { usePluginStore } from "@/plugins/pluginStore";
 import { useLabStore } from "@/stores/labStore";
@@ -30,8 +31,13 @@ import {
 	type SettingsSection,
 	resolveLucideIcon,
 } from "./navigation";
+import { useDraftField } from "./useDraftField";
 
 export function useSettingsModel() {
+	const aiDraft = useRef(new FieldRevisions()).current;
+	const retentionDraft = useRef(new FieldRevisions()).current;
+	const retentionQueue = useRef<Promise<void>>(Promise.resolve());
+
 	const { t } = useTranslation();
 
 	// Map internal model IDs to user-friendly display names
@@ -222,7 +228,11 @@ export function useSettingsModel() {
 	const [storageInfo, setStorageInfo] = useState<StorageInfoResponse | null>(
 		null,
 	);
-	const [retentionDays, setRetentionDays] = useState(7);
+	const [retentionDays, setRetentionDays, hydrateRetentionDays] = useDraftField(
+		7,
+		retentionDraft,
+		"retentionDays",
+	);
 	const [, setRetentionSaving] = useState(false);
 	const [clearingCache, setClearingCache] = useState(false);
 	const [changingDataDir, setChangingDataDir] = useState(false);
@@ -260,8 +270,13 @@ export function useSettingsModel() {
 	// AI / Translation state
 	const fetchAiConfig = useTranslationStore((s) => s.fetchAiConfig);
 	const [aiConfig, setAiConfig] = useState<AiConfigResponse | null>(null);
-	const [aiNativeLang, setAiNativeLang] = useState("");
-	const [aiAutoTranslate, setAiAutoTranslate] = useState(false);
+	const [aiNativeLang, setAiNativeLang, hydrateAiNativeLang] = useDraftField(
+		"",
+		aiDraft,
+		"nativeLanguage",
+	);
+	const [aiAutoTranslate, setAiAutoTranslate, hydrateAiAutoTranslate] =
+		useDraftField(false, aiDraft, "aiAutoTranslate");
 	const [aiTesting, setAiTesting] = useState(false);
 	const [aiTestResult, setAiTestResult] = useState<{
 		ok: boolean;
@@ -269,9 +284,9 @@ export function useSettingsModel() {
 	} | null>(null);
 	const [, setAiSaving] = useState(false);
 	// Unified provider list — includes the "main" config as a virtual provider
-	const [aiProviders, setAiProviders] = useState<
+	const [aiProviders, setAiProviders, hydrateAiProviders] = useDraftField<
 		(AiProviderResponse & { isDefault?: boolean })[]
-	>([]);
+	>([], aiDraft, "aiProviders");
 	// NOTE: defaultProviderId removed — the global default model is the
 	// single source of truth; providers are all treated equally.
 	const [editingProvider, setEditingProvider] = useState<{
@@ -284,29 +299,47 @@ export function useSettingsModel() {
 		headers: Record<string, string>;
 	} | null>(null);
 	// Track pending API keys for providers that haven't been saved yet
-	const [pendingProviderKeys, setPendingProviderKeys] = useState<
-		Record<string, string>
-	>({});
+	const [
+		pendingProviderKeys,
+		setPendingProviderKeys,
+		hydratePendingProviderKeys,
+	] = useDraftField<Record<string, string>>({}, aiDraft, "pendingProviderKeys");
 	const [fetchingProviderModels, setFetchingProviderModels] = useState(false);
-	const [customNativeLang, setCustomNativeLang] = useState("");
-	const [promptTitleSystem, setPromptTitleSystem] = useState("");
-	const [promptTitleUser, setPromptTitleUser] = useState("");
-	const [promptAbstractSystem, setPromptAbstractSystem] = useState("");
-	const [promptAbstractUser, setPromptAbstractUser] = useState("");
-	const [htmlConcurrency, setHtmlConcurrency] = useState(8);
+	const [customNativeLang, setCustomNativeLang, hydrateCustomNativeLang] =
+		useDraftField("", aiDraft, "nativeLanguage");
+	const [promptTitleSystem, setPromptTitleSystem, hydratePromptTitleSystem] =
+		useDraftField("", aiDraft, "promptTitleSystem");
+	const [promptTitleUser, setPromptTitleUser, hydratePromptTitleUser] =
+		useDraftField("", aiDraft, "promptTitleUser");
+	const [
+		promptAbstractSystem,
+		setPromptAbstractSystem,
+		hydratePromptAbstractSystem,
+	] = useDraftField("", aiDraft, "promptAbstractSystem");
+	const [promptAbstractUser, setPromptAbstractUser, hydratePromptAbstractUser] =
+		useDraftField("", aiDraft, "promptAbstractUser");
+	const [htmlConcurrency, setHtmlConcurrency, hydrateHtmlConcurrency] =
+		useDraftField(8, aiDraft, "htmlConcurrency");
 
 	// Glossary state
-	const [glossaryEnabled, setGlossaryEnabled] = useState(true);
-	const [glossaryThreshold, setGlossaryThreshold] = useState(5);
+	const [glossaryEnabled, setGlossaryEnabled, hydrateGlossaryEnabled] =
+		useDraftField(true, aiDraft, "glossaryEnabled");
+	const [glossaryThreshold, setGlossaryThreshold, hydrateGlossaryThreshold] =
+		useDraftField(5, aiDraft, "glossaryThreshold");
 
 	// Global default model state
-	const [globalDefaultModel, setGlobalDefaultModel] = useState("");
+	const [globalDefaultModel, setGlobalDefaultModel, hydrateGlobalDefaultModel] =
+		useDraftField("", aiDraft, "globalDefaultModel");
 
 	// Task Model Defaults state
-	const [taskQuickModel, setTaskQuickModel] = useState("");
-	const [taskNormalModel, setTaskNormalModel] = useState("");
-	const [taskHeavyModel, setTaskHeavyModel] = useState("");
-	const [taskGlossaryModel, setTaskGlossaryModel] = useState("");
+	const [taskQuickModel, setTaskQuickModel, hydrateTaskQuickModel] =
+		useDraftField("", aiDraft, "taskQuickModel");
+	const [taskNormalModel, setTaskNormalModel, hydrateTaskNormalModel] =
+		useDraftField("", aiDraft, "taskNormalModel");
+	const [taskHeavyModel, setTaskHeavyModel, hydrateTaskHeavyModel] =
+		useDraftField("", aiDraft, "taskHeavyModel");
+	const [taskGlossaryModel, setTaskGlossaryModel, hydrateTaskGlossaryModel] =
+		useDraftField("", aiDraft, "taskGlossaryModel");
 
 	// PDF Translation state
 	const [pdfEnabled, setPdfEnabled] = useState(false);
@@ -350,15 +383,17 @@ export function useSettingsModel() {
 	const [clearingTranslations, setClearingTranslations] = useState(false);
 
 	const fetchStorageInfo = useCallback(async () => {
+		const token = retentionDraft.beginRead();
 		try {
 			const info = await commands.getStorageInfo();
-			setStorageInfo(info);
-			setRetentionDays(info.feed_cache_retention_days);
+			if (retentionDraft.latest(token)) setStorageInfo(info);
+			if (retentionDraft.canHydrate(token, "retentionDays"))
+				hydrateRetentionDays(info.feed_cache_retention_days);
 			storageInfoLoadedRef.current = true;
 		} catch (err) {
 			logger.error("settings", "Failed to fetch storage info", err);
 		}
-	}, []);
+	}, [retentionDraft, hydrateRetentionDays]);
 
 	const fetchSyncStatus = useCallback(async () => {
 		try {
@@ -392,18 +427,28 @@ export function useSettingsModel() {
 
 	const loadAiConfig = useCallback(async () => {
 		const pdfToken = pdfFence.current.startRead();
+		const aiToken = aiDraft.beginRead();
 		try {
 			const config = await commands.getAiConfig();
-			setAiConfig(config);
-			setAiNativeLang(config.nativeLang);
-			setAiAutoTranslate(config.autoTranslate);
-			setPromptTitleSystem(config.translationPrompts.titleSystem);
-			setPromptTitleUser(config.translationPrompts.titleUser);
-			setPromptAbstractSystem(config.translationPrompts.abstractSystem);
-			setPromptAbstractUser(config.translationPrompts.abstractUser);
-			setHtmlConcurrency(config.htmlConcurrency || 8);
-			setGlossaryEnabled(config.glossaryEnabled ?? true);
-			setGlossaryThreshold(config.glossaryThreshold ?? 5);
+			if (aiDraft.latest(aiToken)) setAiConfig(config);
+			if (aiDraft.canHydrate(aiToken, "nativeLanguage"))
+				hydrateAiNativeLang(config.nativeLang);
+			if (aiDraft.canHydrate(aiToken, "aiAutoTranslate"))
+				hydrateAiAutoTranslate(config.autoTranslate);
+			if (aiDraft.canHydrate(aiToken, "promptTitleSystem"))
+				hydratePromptTitleSystem(config.translationPrompts.titleSystem);
+			if (aiDraft.canHydrate(aiToken, "promptTitleUser"))
+				hydratePromptTitleUser(config.translationPrompts.titleUser);
+			if (aiDraft.canHydrate(aiToken, "promptAbstractSystem"))
+				hydratePromptAbstractSystem(config.translationPrompts.abstractSystem);
+			if (aiDraft.canHydrate(aiToken, "promptAbstractUser"))
+				hydratePromptAbstractUser(config.translationPrompts.abstractUser);
+			if (aiDraft.canHydrate(aiToken, "htmlConcurrency"))
+				hydrateHtmlConcurrency(config.htmlConcurrency || 8);
+			if (aiDraft.canHydrate(aiToken, "glossaryEnabled"))
+				hydrateGlossaryEnabled(config.glossaryEnabled ?? true);
+			if (aiDraft.canHydrate(aiToken, "glossaryThreshold"))
+				hydrateGlossaryThreshold(config.glossaryThreshold ?? 5);
 			if (pdfFence.current.canApply(pdfToken)) {
 				setPdfEnabled(config.pdfTranslation.enabled);
 				setPdfBabeldocCmd(config.pdfTranslation.babeldocCommand || "babeldoc");
@@ -414,16 +459,26 @@ export function useSettingsModel() {
 				setPdfExtraArgs(config.pdfTranslation.extraArgs ?? "--no-dual");
 			}
 
-			setPendingProviderKeys({});
+			if (aiDraft.canHydrate(aiToken, "pendingProviderKeys"))
+				hydratePendingProviderKeys({});
 
 			// Load global default model
-			setGlobalDefaultModel(config.model || "");
+			if (aiDraft.canHydrate(aiToken, "globalDefaultModel"))
+				hydrateGlobalDefaultModel(config.model || "");
 
 			// Load task model defaults
-			setTaskQuickModel(config.taskModelDefaults?.quickTranslation || "");
-			setTaskNormalModel(config.taskModelDefaults?.normalTranslation || "");
-			setTaskHeavyModel(config.taskModelDefaults?.heavyTranslation || "");
-			setTaskGlossaryModel(config.taskModelDefaults?.glossaryExtraction || "");
+			if (aiDraft.canHydrate(aiToken, "taskQuickModel"))
+				hydrateTaskQuickModel(config.taskModelDefaults?.quickTranslation || "");
+			if (aiDraft.canHydrate(aiToken, "taskNormalModel"))
+				hydrateTaskNormalModel(
+					config.taskModelDefaults?.normalTranslation || "",
+				);
+			if (aiDraft.canHydrate(aiToken, "taskHeavyModel"))
+				hydrateTaskHeavyModel(config.taskModelDefaults?.heavyTranslation || "");
+			if (aiDraft.canHydrate(aiToken, "taskGlossaryModel"))
+				hydrateTaskGlossaryModel(
+					config.taskModelDefaults?.glossaryExtraction || "",
+				);
 
 			// Build the unified providers list:
 			// - The main config becomes a virtual provider with id "__main__"
@@ -441,16 +496,7 @@ export function useSettingsModel() {
 						: [];
 			const mainProvider: AiProviderResponse & { isDefault?: boolean } = {
 				id: "__main__",
-				name:
-					config.provider === "openai"
-						? "OpenAI"
-						: config.provider === "deepseek"
-							? "DeepSeek"
-							: config.provider === "ollama"
-								? "Ollama"
-								: config.baseUrl
-									? new URL(config.baseUrl).hostname
-									: "Default",
+				name: providerDisplayName(config.provider, config.baseUrl),
 				baseUrl: config.baseUrl,
 				apiKeySet: config.apiKeySet,
 				models: mainModels,
@@ -472,7 +518,8 @@ export function useSettingsModel() {
 					...p,
 					isDefault: false,
 				}));
-			setAiProviders([mainProvider, ...additionalProviders]);
+			if (aiDraft.canHydrate(aiToken, "aiProviders"))
+				hydrateAiProviders([mainProvider, ...additionalProviders]);
 
 			// Detect if native lang is a custom (non-preset) value
 			const presetLangs = [
@@ -494,10 +541,13 @@ export function useSettingsModel() {
 				"",
 			];
 			if (config.nativeLang && !presetLangs.includes(config.nativeLang)) {
-				setCustomNativeLang(config.nativeLang);
-				setAiNativeLang("__custom__");
+				if (aiDraft.canHydrate(aiToken, "nativeLanguage"))
+					hydrateCustomNativeLang(config.nativeLang);
+				if (aiDraft.canHydrate(aiToken, "nativeLanguage"))
+					hydrateAiNativeLang("__custom__");
 			} else {
-				setCustomNativeLang("");
+				if (aiDraft.canHydrate(aiToken, "nativeLanguage"))
+					hydrateCustomNativeLang("");
 			}
 			aiConfigLoadedRef.current = true;
 			pdfConfigLoadedRef.current = true;
@@ -505,7 +555,26 @@ export function useSettingsModel() {
 		} catch (err) {
 			logger.error("settings", "Failed to load AI config", err);
 		}
-	}, []);
+	}, [
+		aiDraft,
+		hydrateAiNativeLang,
+		hydrateCustomNativeLang,
+		hydrateAiAutoTranslate,
+		hydrateAiProviders,
+		hydratePendingProviderKeys,
+		hydratePromptTitleSystem,
+		hydratePromptTitleUser,
+		hydratePromptAbstractSystem,
+		hydratePromptAbstractUser,
+		hydrateHtmlConcurrency,
+		hydrateGlossaryEnabled,
+		hydrateGlossaryThreshold,
+		hydrateGlobalDefaultModel,
+		hydrateTaskQuickModel,
+		hydrateTaskNormalModel,
+		hydrateTaskHeavyModel,
+		hydrateTaskGlossaryModel,
+	]);
 
 	const loadChatConfig = useCallback(async () => {
 		try {
@@ -601,6 +670,7 @@ export function useSettingsModel() {
 		fetchSyncStatus,
 		loadAiConfig,
 		loadChatConfig,
+		loadCliStatus,
 		fetchCollections,
 		fetchTags,
 	]);
@@ -874,17 +944,23 @@ export function useSettingsModel() {
 		}
 	};
 
-	const handleRetentionSave = async () => {
-		setRetentionSaving(true);
-		try {
-			await commands.updateSubscriptionsConfig(retentionDays);
-			await fetchStorageInfo();
-		} catch (err) {
-			logger.error("settings", "Failed to update retention", err);
-		} finally {
-			setRetentionSaving(false);
-		}
-	};
+	const retentionRevision = retentionDraft.revision;
+	const handleRetentionSave = useCallback(async () => {
+		const save = async () => {
+			setRetentionSaving(true);
+			try {
+				await commands.updateSubscriptionsConfig(retentionDays);
+				retentionDraft.ack(retentionRevision);
+				await fetchStorageInfo();
+			} catch (err) {
+				logger.error("settings", "Failed to update retention", err);
+			} finally {
+				setRetentionSaving(false);
+			}
+		};
+		retentionQueue.current = retentionQueue.current.then(save, save);
+		await retentionQueue.current;
+	}, [retentionDays, retentionRevision, retentionDraft, fetchStorageInfo]);
 
 	const handleClearCache = async () => {
 		if (
@@ -941,7 +1017,7 @@ export function useSettingsModel() {
 				syncPassword,
 			);
 			setSyncTestResult({ ok: true, msg });
-		} catch (err: any) {
+		} catch (err) {
 			setSyncTestResult({ ok: false, msg: String(err) });
 		} finally {
 			setSyncTesting(false);
@@ -1034,127 +1110,158 @@ export function useSettingsModel() {
 		}
 	};
 
-	const handleAiSave = async (propagateError = false) => {
-		const save = async () => {
-			setAiSaving(true);
-			try {
-				// All user-configured providers (exclude internal lab providers and __main__)
-				const userProviders = aiProviders.filter(
-					(p) =>
-						p.id !== "__main__" &&
-						p.id !== "__acp_proxy__" &&
-						!p.id.startsWith("__lab_"),
-				);
+	const aiRevision = aiDraft.revision;
+	const handleAiSave = useCallback(
+		async (propagateError = false) => {
+			const save = async () => {
+				setAiSaving(true);
+				try {
+					// All user-configured providers (exclude internal lab providers and __main__)
+					const userProviders = aiProviders.filter(
+						(p) =>
+							p.id !== "__main__" &&
+							p.id !== "__acp_proxy__" &&
+							!p.id.startsWith("__lab_"),
+					);
 
-				// __main__ provider holds the primary (fallback) base_url and api_key.
-				// The backend's resolve_for_model() will override these when the global
-				// default model belongs to a different provider.
-				const mainP = aiProviders.find((p) => p.id === "__main__");
+					// __main__ provider holds the primary (fallback) base_url and api_key.
+					// The backend's resolve_for_model() will override these when the global
+					// default model belongs to a different provider.
+					const mainP = aiProviders.find((p) => p.id === "__main__");
 
-				// Fetch lab proxy models from /v1/models endpoint (same as regular providers)
-				let labProxyModels: string[] = [];
-				if (labEnabled && labProxyStatus?.running) {
-					try {
-						const proxyBaseUrl = `http://127.0.0.1:${labProxyStatus.port}/v1`;
-						const resp = await commands.httpProxyGet(
-							`${proxyBaseUrl}/models`,
-							{},
-						);
-						if (resp.status >= 200 && resp.status < 300) {
-							const json = JSON.parse(resp.body);
-							if (Array.isArray(json.data)) {
-								labProxyModels = json.data
-									.map((m: { id?: string }) => m.id ?? "")
-									.filter(Boolean);
+					// Fetch lab proxy models from /v1/models endpoint (same as regular providers)
+					let labProxyModels: string[] = [];
+					if (labEnabled && labProxyStatus?.running) {
+						try {
+							const proxyBaseUrl = `http://127.0.0.1:${labProxyStatus.port}/v1`;
+							const resp = await commands.httpProxyGet(
+								`${proxyBaseUrl}/models`,
+								{},
+							);
+							if (resp.status >= 200 && resp.status < 300) {
+								const json = JSON.parse(resp.body);
+								if (Array.isArray(json.data)) {
+									labProxyModels = json.data
+										.map((m: { id?: string }) => m.id ?? "")
+										.filter(Boolean);
+								}
 							}
+						} catch (fetchErr) {
+							logger.warn(
+								"settings",
+								"Failed to fetch proxy models during save",
+								fetchErr,
+							);
 						}
-					} catch (fetchErr) {
-						logger.warn(
-							"settings",
-							"Failed to fetch proxy models during save",
-							fetchErr,
-						);
 					}
-				}
 
-				await commands.updateAiConfig({
-					provider: "",
-					baseUrl: mainP?.baseUrl || "",
-					apiKey: mainP
-						? pendingProviderKeys[mainP.id] || undefined
-						: undefined,
-					model: globalDefaultModel || "",
-					nativeLang:
-						aiNativeLang === "__custom__" ? customNativeLang : aiNativeLang,
-					autoTranslate: aiAutoTranslate,
-					htmlConcurrency: htmlConcurrency,
-					translationPrompts: {
-						titleSystem: promptTitleSystem,
-						titleUser: promptTitleUser,
-						abstractSystem: promptAbstractSystem,
-						abstractUser: promptAbstractUser,
-					},
-					providers: [
-						// Persist __main__ provider's models list so it survives
-						// global default model changes (the models array is independent
-						// of config.ai.model which only stores the global default).
-						...(mainP
-							? [
-									{
-										id: mainP.id,
-										name: mainP.name,
-										baseUrl: mainP.baseUrl,
-										apiKey: pendingProviderKeys[mainP.id] || undefined,
-										models: mainP.models,
-										format: mainP.format,
-										headers: mainP.headers,
-									},
-								]
-							: []),
-						// All user-configured providers (treated equally)
-						...userProviders.map((p) => ({
-							id: p.id,
-							name: p.name,
-							baseUrl: p.baseUrl,
-							apiKey: pendingProviderKeys[p.id] || undefined,
-							models: p.models,
-							format: p.format,
-							headers: p.headers,
-						})),
-						// Auto-inject lab proxy provider (when lab is enabled and proxy is running)
-						...(labEnabled &&
-						labProxyStatus?.running &&
-						labProxyModels.length > 0
-							? [
-									{
-										id: "__lab_proxy__",
-										name: "Lab LLM Proxy 🧑‍🔬",
-										baseUrl: `http://127.0.0.1:${labProxyStatus.port}/v1`,
-										apiKey: "",
-										models: labProxyModels,
-									},
-								]
-							: []),
-					],
-					taskModelDefaults: {
-						quickTranslation: taskQuickModel,
-						normalTranslation: taskNormalModel,
-						heavyTranslation: taskHeavyModel,
-						glossaryExtraction: taskGlossaryModel,
-					},
-				});
-				await loadAiConfig();
-				await fetchAiConfig(); // Refresh the global store
-			} catch (err) {
-				logger.error("settings", "Failed to save AI config", err);
-				if (propagateError) throw err;
-			} finally {
-				setAiSaving(false);
-			}
-		};
-		aiSaveQueue.current = aiSaveQueue.current.then(save, save);
-		await aiSaveQueue.current;
-	};
+					await commands.updateAiConfig({
+						provider: "",
+						baseUrl: mainP?.baseUrl || "",
+						apiKey: mainP
+							? pendingProviderKeys[mainP.id] || undefined
+							: undefined,
+						model: globalDefaultModel || "",
+						nativeLang:
+							aiNativeLang === "__custom__" ? customNativeLang : aiNativeLang,
+						autoTranslate: aiAutoTranslate,
+						htmlConcurrency: htmlConcurrency,
+						glossaryEnabled,
+						glossaryThreshold,
+						translationPrompts: {
+							titleSystem: promptTitleSystem,
+							titleUser: promptTitleUser,
+							abstractSystem: promptAbstractSystem,
+							abstractUser: promptAbstractUser,
+						},
+						providers: [
+							// Persist __main__ provider's models list so it survives
+							// global default model changes (the models array is independent
+							// of config.ai.model which only stores the global default).
+							...(mainP
+								? [
+										{
+											id: mainP.id,
+											name: mainP.name,
+											baseUrl: mainP.baseUrl,
+											apiKey: pendingProviderKeys[mainP.id] || undefined,
+											models: mainP.models,
+											format: mainP.format,
+											headers: mainP.headers,
+										},
+									]
+								: []),
+							// All user-configured providers (treated equally)
+							...userProviders.map((p) => ({
+								id: p.id,
+								name: p.name,
+								baseUrl: p.baseUrl,
+								apiKey: pendingProviderKeys[p.id] || undefined,
+								models: p.models,
+								format: p.format,
+								headers: p.headers,
+							})),
+							// Auto-inject lab proxy provider (when lab is enabled and proxy is running)
+							...(labEnabled &&
+							labProxyStatus?.running &&
+							labProxyModels.length > 0
+								? [
+										{
+											id: "__lab_proxy__",
+											name: "Lab LLM Proxy 🧑‍🔬",
+											baseUrl: `http://127.0.0.1:${labProxyStatus.port}/v1`,
+											apiKey: "",
+											models: labProxyModels,
+										},
+									]
+								: []),
+						],
+						taskModelDefaults: {
+							quickTranslation: taskQuickModel,
+							normalTranslation: taskNormalModel,
+							heavyTranslation: taskHeavyModel,
+							glossaryExtraction: taskGlossaryModel,
+						},
+					});
+					aiDraft.ack(aiRevision);
+					await loadAiConfig();
+					await fetchAiConfig(); // Refresh the global store
+				} catch (err) {
+					logger.error("settings", "Failed to save AI config", err);
+					if (propagateError) throw err;
+				} finally {
+					setAiSaving(false);
+				}
+			};
+			aiSaveQueue.current = aiSaveQueue.current.then(save, save);
+			await aiSaveQueue.current;
+		},
+		[
+			aiRevision,
+			aiDraft,
+			aiProviders,
+			labEnabled,
+			labProxyStatus,
+			pendingProviderKeys,
+			globalDefaultModel,
+			aiNativeLang,
+			customNativeLang,
+			aiAutoTranslate,
+			htmlConcurrency,
+			glossaryEnabled,
+			glossaryThreshold,
+			promptTitleSystem,
+			promptTitleUser,
+			promptAbstractSystem,
+			promptAbstractUser,
+			taskQuickModel,
+			taskNormalModel,
+			taskHeavyModel,
+			taskGlossaryModel,
+			loadAiConfig,
+			fetchAiConfig,
+		],
+	);
 	const resetModels = async () => {
 		if (resettingModels) return;
 		setResettingModels(true);
@@ -1164,11 +1271,13 @@ export function useSettingsModel() {
 			// Flush debounced non-model edits first; a reset must never discard them.
 			await handleAiSave(true);
 			await commands.clearModelOverrides();
-			const empty = emptyModelOverrides();
-			setTaskQuickModel(empty.quickTranslation);
-			setTaskNormalModel(empty.normalTranslation);
-			setTaskHeavyModel(empty.heavyTranslation);
-			setTaskGlossaryModel(empty.glossaryExtraction);
+			if (aiDraft.revision === aiRevision) {
+				const empty = emptyModelOverrides();
+				hydrateTaskQuickModel(empty.quickTranslation);
+				hydrateTaskNormalModel(empty.normalTranslation);
+				hydrateTaskHeavyModel(empty.heavyTranslation);
+				hydrateTaskGlossaryModel(empty.glossaryExtraction);
+			}
 			await loadAiConfig();
 			await fetchAiConfig();
 			setResetModelStatus(t("research.saved"));
@@ -1176,18 +1285,6 @@ export function useSettingsModel() {
 			setResetModelStatus(String(e));
 		} finally {
 			setResettingModels(false);
-		}
-	};
-
-	const handleGlossaryConfigSave = async () => {
-		try {
-			await commands.updateAiConfig({
-				glossaryEnabled,
-				glossaryThreshold,
-			});
-			await loadAiConfig();
-		} catch (err) {
-			logger.error("settings", "Failed to save glossary config", err);
 		}
 	};
 
@@ -1209,6 +1306,7 @@ export function useSettingsModel() {
 
 	const handleResetPrompts = async () => {
 		try {
+			await handleAiSave(true);
 			await commands.resetTranslationPrompts();
 			await loadAiConfig();
 		} catch (err) {
@@ -1277,35 +1375,17 @@ export function useSettingsModel() {
 		fetchAiConfig,
 	]);
 
-	// Auto-save: AI General + Translation (debounce 1500ms)
+	// Auto-save AI fields only when an actual edit is still unacknowledged.
 	useEffect(() => {
-		if (!aiConfigLoadedRef.current || resettingModels) return;
+		if (!aiConfigLoadedRef.current || resettingModels || !aiDraft.dirty) return;
 		if (aiSaveTimerRef.current) clearTimeout(aiSaveTimerRef.current);
 		aiSaveTimerRef.current = setTimeout(() => {
-			handleAiSave();
+			void handleAiSave();
 		}, 1500);
 		return () => {
 			if (aiSaveTimerRef.current) clearTimeout(aiSaveTimerRef.current);
 		};
-	}, [
-		resettingModels,
-		aiNativeLang,
-		customNativeLang,
-		aiAutoTranslate,
-		globalDefaultModel,
-		taskQuickModel,
-		taskNormalModel,
-		taskHeavyModel,
-		taskGlossaryModel,
-		promptTitleSystem,
-		promptTitleUser,
-		promptAbstractSystem,
-		promptAbstractUser,
-		htmlConcurrency,
-		aiProviders,
-		glossaryEnabled,
-		glossaryThreshold,
-	]);
+	}, [resettingModels, aiDraft, handleAiSave]);
 
 	// Auto-save: PDF Translation (debounce 1500ms)
 	useEffect(() => {
@@ -1339,19 +1419,19 @@ export function useSettingsModel() {
 		};
 	}, [chatActivePreset, chatConfirmToolCalls, chatPresets]);
 
-	// Auto-save: Storage retention (debounce 1500ms)
+	// Auto-save retention only for a real edit; serialized with its own fence.
 	useEffect(() => {
-		if (!storageInfoLoadedRef.current) return;
+		if (!storageInfoLoadedRef.current || !retentionDraft.dirty) return;
 		if (retentionSaveTimerRef.current)
 			clearTimeout(retentionSaveTimerRef.current);
 		retentionSaveTimerRef.current = setTimeout(() => {
-			handleRetentionSave();
+			void handleRetentionSave();
 		}, 1500);
 		return () => {
 			if (retentionSaveTimerRef.current)
 				clearTimeout(retentionSaveTimerRef.current);
 		};
-	}, [retentionDays]);
+	}, [retentionDraft, handleRetentionSave]);
 
 	const handleInstallCli = async () => {
 		setCliLoading(true);
@@ -1495,7 +1575,6 @@ export function useSettingsModel() {
 		handleExportAll,
 		handleExportRis,
 		handleFetchAllMissing,
-		handleGlossaryConfigSave,
 		handleHtmlFetchConcurrencySave,
 		handleHtmlFetchDelaySave,
 		handleInstallCli,

@@ -33,14 +33,12 @@ export function GlossarySection({
 	setGlossaryEnabled,
 	glossaryThreshold,
 	setGlossaryThreshold,
-	onSaveGlossaryConfig,
 }: {
 	aiConfig: AiConfigResponse | null;
 	glossaryEnabled: boolean;
 	setGlossaryEnabled: (v: boolean) => void;
 	glossaryThreshold: number;
 	setGlossaryThreshold: (v: number) => void;
-	onSaveGlossaryConfig: () => void;
 }) {
 	const labelBase = useId();
 
@@ -311,7 +309,6 @@ export function GlossarySection({
 						checked={glossaryEnabled}
 						onChange={(e) => {
 							setGlossaryEnabled(e.target.checked);
-							onSaveGlossaryConfig();
 						}}
 						className="rounded"
 					/>
@@ -337,7 +334,6 @@ export function GlossarySection({
 							);
 							setGlossaryThreshold(v);
 						}}
-						onBlur={onSaveGlossaryConfig}
 						className="h-7 w-14 rounded-md border bg-transparent px-1.5 text-xs text-center"
 					/>
 					<span className="text-[11px] text-muted-foreground">
