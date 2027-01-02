@@ -75,6 +75,19 @@ impl Geometry {
     }
 }
 
+/// Only needed for a mutation spanning library SQLite and the app config.
+/// Existing batch HTML fetching, storage info and sync paths may hold the
+/// database guard while reading config. Never wait for the DB while holding
+/// config. Common config-first read paths release their snapshot guard first.
+pub fn lock_library_config<'a, D, C>(
+    database: &'a std::sync::Mutex<D>,
+    config: &'a std::sync::Mutex<C>,
+) -> Result<(std::sync::MutexGuard<'a, D>, std::sync::MutexGuard<'a, C>), String> {
+    let database = database.lock().map_err(|e| e.to_string())?;
+    let config = config.lock().map_err(|e| e.to_string())?;
+    Ok((database, config))
+}
+
 #[derive(Debug, Default)]
 pub struct PdfJobs {
     active: usize,
@@ -195,6 +208,38 @@ mod tests {
         std::fs::write(&path, b"invalid").unwrap();
         assert!(Geometry::load(&path).is_none());
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn test_dual_resource_reset_gets_db_before_config() {
+        use std::sync::{mpsc, Arc, Mutex};
+        let db = Arc::new(Mutex::new(()));
+        let cfg = Arc::new(Mutex::new(()));
+        // Poison DB deliberately: the first resource must fail immediately
+        // without waiting for the independently held config. Reversed order
+        // would block while this test holds config.
+        let poisoned = db.clone();
+        let _ = std::thread::spawn(move || {
+            let _guard = poisoned.lock().unwrap();
+            panic!("test DB poison");
+        })
+        .join();
+        let guard = cfg.lock().unwrap();
+        let (tx, rx) = mpsc::channel();
+        let other = cfg.clone();
+        let worker = std::thread::spawn(move || {
+            tx.send(lock_library_config(&db, &other).is_err()).unwrap();
+        });
+        assert_eq!(rx.recv_timeout(std::time::Duration::from_secs(1)), Ok(true));
+        drop(guard);
+        worker.join().unwrap();
+        let db = Mutex::new(7);
+        let cfg = Mutex::new(9);
+        let (mut a, mut b) = lock_library_config(&db, &cfg).unwrap();
+        *a = 1;
+        *b = 2;
+        drop((a, b));
+        assert_eq!((*db.lock().unwrap(), *cfg.lock().unwrap()), (1, 2));
     }
 
     #[test]

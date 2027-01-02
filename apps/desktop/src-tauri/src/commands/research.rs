@@ -78,8 +78,9 @@ pub async fn research_save_prefs(
 /// Reset all six model overrides without rewriting unrelated research preferences.
 #[tauri::command]
 pub async fn clear_model_overrides(state: State<'_, AppState>) -> Result<(), String> {
-    let mut config = state.config.lock().map_err(|e| e.to_string())?;
-    let mut database = state.db.lock().map_err(|e| e.to_string())?;
+    // Respect existing DB→config readers (bulk HTML fetch, storage info).
+    let (mut database, mut config) =
+        zoro_core::desktop::lock_library_config(&state.db, &state.config)?;
     let tx = database.conn.transaction().map_err(|e| e.to_string())?;
     let mut prefs = db::prefs(&tx).map_err(|e| e.to_string())?;
     prefs.review_model.clear();
