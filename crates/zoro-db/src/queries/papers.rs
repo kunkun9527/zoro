@@ -141,162 +141,116 @@ fn unique_paper_slug(conn: &Connection, base_slug: &str) -> String {
     }
 }
 
-pub fn get_paper(conn: &Connection, id: &str) -> Result<PaperRow, DbError> {
-    conn.query_row(
-        "SELECT id, slug, title, short_title, abstract_text, doi, arxiv_id, url, pdf_url, html_url,
-                thumbnail_url, published_date, added_date, modified_date, source, read_status,
-                rating, extra_json, dir_path,
-                entry_type, journal, volume, issue, pages, publisher, issn, isbn,
-                COALESCE(pdf_downloaded, 1), COALESCE(html_downloaded, 1)
-         FROM papers WHERE id = ?1",
-        params![id],
-        |row| {
-            Ok(PaperRow {
-                id: row.get(0)?,
-                slug: row.get(1)?,
-                title: row.get(2)?,
-                short_title: row.get(3)?,
-                abstract_text: row.get(4)?,
-                doi: row.get(5)?,
-                arxiv_id: row.get(6)?,
-                url: row.get(7)?,
-                pdf_url: row.get(8)?,
-                html_url: row.get(9)?,
-                thumbnail_url: row.get(10)?,
-                published_date: row.get(11)?,
-                added_date: row.get(12)?,
-                modified_date: row.get(13)?,
-                source: row.get(14)?,
-                read_status: row.get(15)?,
-                rating: row.get(16)?,
-                extra_json: row.get(17)?,
-                dir_path: row.get(18)?,
-                entry_type: row.get(19)?,
-                journal: row.get(20)?,
-                volume: row.get(21)?,
-                issue: row.get(22)?,
-                pages: row.get(23)?,
-                publisher: row.get(24)?,
-                issn: row.get(25)?,
-                isbn: row.get(26)?,
-                pdf_downloaded: row.get::<_, i32>(27)? != 0,
-                html_downloaded: row.get::<_, i32>(28)? != 0,
-            })
-        },
-    )
-    .map_err(|e| match e {
-        rusqlite::Error::QueryReturnedNoRows => {
-            DbError::NotFound(format!("Paper not found: {}", id))
-        }
-        other => DbError::Sqlite(other),
+pub(super) const PAPER_SELECT_COLS: &str =
+    "p.id, p.slug, p.title, p.short_title, p.abstract_text, p.doi, p.arxiv_id, p.url, \
+     p.pdf_url, p.html_url, p.thumbnail_url, p.published_date, p.added_date, p.modified_date, \
+     p.source, p.read_status, p.rating, p.extra_json, p.dir_path, \
+     p.entry_type, p.journal, p.volume, p.issue, p.pages, p.publisher, p.issn, p.isbn, \
+     COALESCE(p.pdf_downloaded, 1), COALESCE(p.html_downloaded, 1)";
+
+pub(super) fn row_to_paper(row: &rusqlite::Row) -> rusqlite::Result<PaperRow> {
+    Ok(PaperRow {
+        id: row.get(0)?,
+        slug: row.get(1)?,
+        title: row.get(2)?,
+        short_title: row.get(3)?,
+        abstract_text: row.get(4)?,
+        doi: row.get(5)?,
+        arxiv_id: row.get(6)?,
+        url: row.get(7)?,
+        pdf_url: row.get(8)?,
+        html_url: row.get(9)?,
+        thumbnail_url: row.get(10)?,
+        published_date: row.get(11)?,
+        added_date: row.get(12)?,
+        modified_date: row.get(13)?,
+        source: row.get(14)?,
+        read_status: row.get(15)?,
+        rating: row.get(16)?,
+        extra_json: row.get(17)?,
+        dir_path: row.get(18)?,
+        entry_type: row.get(19)?,
+        journal: row.get(20)?,
+        volume: row.get(21)?,
+        issue: row.get(22)?,
+        pages: row.get(23)?,
+        publisher: row.get(24)?,
+        issn: row.get(25)?,
+        isbn: row.get(26)?,
+        pdf_downloaded: row.get::<_, i32>(27)? != 0,
+        html_downloaded: row.get::<_, i32>(28)? != 0,
     })
 }
 
+fn lookup_paper(conn: &Connection, column: &str, value: &str) -> Result<PaperRow, DbError> {
+    // column is selected exclusively by the two typed public lookups below.
+    let sql = format!("SELECT {PAPER_SELECT_COLS} FROM papers p WHERE {column} = ?1");
+    conn.query_row(&sql, params![value], row_to_paper)
+        .map_err(|e| match e {
+            rusqlite::Error::QueryReturnedNoRows => {
+                DbError::NotFound(format!("Paper not found: {value}"))
+            }
+            other => DbError::Sqlite(other),
+        })
+}
+
+pub fn get_paper(conn: &Connection, id: &str) -> Result<PaperRow, DbError> {
+    lookup_paper(conn, "p.id", id)
+}
+
+/// Compose the same SQL projection for all list and exact lookup paths.
 pub fn list_papers(conn: &Connection, filter: &PaperFilter) -> Result<Vec<PaperRow>, DbError> {
-    let mut sql = String::from(
-        "SELECT p.id, p.slug, p.title, p.short_title, p.abstract_text, p.doi, p.arxiv_id, p.url, p.pdf_url, p.html_url,
-                p.thumbnail_url, p.published_date, p.added_date, p.modified_date, p.source, p.read_status,
-                p.rating, p.extra_json, p.dir_path,
-                p.entry_type, p.journal, p.volume, p.issue, p.pages, p.publisher, p.issn, p.isbn,
-                COALESCE(p.pdf_downloaded, 1), COALESCE(p.html_downloaded, 1)
-         FROM papers p"
-    );
-    let mut conditions: Vec<String> = Vec::new();
-    let mut param_values: Vec<Box<dyn rusqlite::types::ToSql>> = Vec::new();
-    let mut param_idx = 1;
-
-    if let Some(ref collection_id) = filter.collection_id {
-        sql.push_str(" JOIN paper_collections pc ON p.id = pc.paper_id");
-        conditions.push(format!("pc.collection_id = ?{}", param_idx));
-        param_values.push(Box::new(collection_id.clone()));
-        param_idx += 1;
+    use rusqlite::types::ToSql;
+    let mut sql = format!("SELECT {PAPER_SELECT_COLS} FROM papers p");
+    let mut conditions = Vec::new();
+    let mut values: Vec<&dyn ToSql> = Vec::new();
+    for (value, join, predicate) in [
+        (
+            filter.collection_id.as_ref(),
+            " JOIN paper_collections pc ON p.id = pc.paper_id",
+            "pc.collection_id = ?",
+        ),
+        (
+            filter.tag_name.as_ref(),
+            " JOIN paper_tags pt ON p.id = pt.paper_id JOIN tags t ON pt.tag_id = t.id",
+            "t.name = ?",
+        ),
+        (filter.read_status.as_ref(), "", "p.read_status = ?"),
+    ] {
+        if let Some(value) = value {
+            sql.push_str(join);
+            conditions.push(predicate);
+            values.push(value);
+        }
     }
-
-    if let Some(ref tag_name) = filter.tag_name {
-        sql.push_str(" JOIN paper_tags pt ON p.id = pt.paper_id JOIN tags t ON pt.tag_id = t.id");
-        conditions.push(format!("t.name = ?{}", param_idx));
-        param_values.push(Box::new(tag_name.clone()));
-        param_idx += 1;
-    }
-
-    if let Some(ref read_status) = filter.read_status {
-        conditions.push(format!("p.read_status = ?{}", param_idx));
-        param_values.push(Box::new(read_status.clone()));
-        param_idx += 1;
-    }
-
     if filter.uncategorized == Some(true) {
-        conditions.push(
-            "NOT EXISTS (SELECT 1 FROM paper_collections pc2 WHERE pc2.paper_id = p.id)"
-                .to_string(),
-        );
+        conditions
+            .push("NOT EXISTS (SELECT 1 FROM paper_collections pc2 WHERE pc2.paper_id = p.id)");
     }
-
     if !conditions.is_empty() {
         sql.push_str(" WHERE ");
         sql.push_str(&conditions.join(" AND "));
     }
 
-    let sort_by = filter.sort_by.as_deref().unwrap_or("added_date");
-    let sort_order = filter.sort_order.as_deref().unwrap_or("desc");
-    let sort_col = match sort_by {
-        "title" => "p.title",
-        "published_date" => "p.published_date",
-        "modified_date" => "p.modified_date",
+    let sort_col = match filter.sort_by.as_deref() {
+        Some("title") => "p.title",
+        Some("published_date") => "p.published_date",
+        Some("modified_date") => "p.modified_date",
         _ => "p.added_date",
     };
-    let order = if sort_order == "asc" { "ASC" } else { "DESC" };
-    sql.push_str(&format!(" ORDER BY {} {}", sort_col, order));
-
+    let order = if filter.sort_order.as_deref() == Some("asc") {
+        "ASC"
+    } else {
+        "DESC"
+    };
+    sql.push_str(&format!(" ORDER BY {sort_col} {order} LIMIT ? OFFSET ?"));
     let limit = filter.limit.unwrap_or(50);
     let offset = filter.offset.unwrap_or(0);
-    sql.push_str(&format!(" LIMIT ?{} OFFSET ?{}", param_idx, param_idx + 1));
-    param_values.push(Box::new(limit));
-    param_values.push(Box::new(offset));
-
-    let param_refs: Vec<&dyn rusqlite::types::ToSql> =
-        param_values.iter().map(|b| b.as_ref()).collect();
+    values.extend([&limit as &dyn ToSql, &offset]);
 
     let mut stmt = conn.prepare(&sql)?;
-    let rows = stmt.query_map(param_refs.as_slice(), |row| {
-        Ok(PaperRow {
-            id: row.get(0)?,
-            slug: row.get(1)?,
-            title: row.get(2)?,
-            short_title: row.get(3)?,
-            abstract_text: row.get(4)?,
-            doi: row.get(5)?,
-            arxiv_id: row.get(6)?,
-            url: row.get(7)?,
-            pdf_url: row.get(8)?,
-            html_url: row.get(9)?,
-            thumbnail_url: row.get(10)?,
-            published_date: row.get(11)?,
-            added_date: row.get(12)?,
-            modified_date: row.get(13)?,
-            source: row.get(14)?,
-            read_status: row.get(15)?,
-            rating: row.get(16)?,
-            extra_json: row.get(17)?,
-            dir_path: row.get(18)?,
-            entry_type: row.get(19)?,
-            journal: row.get(20)?,
-            volume: row.get(21)?,
-            issue: row.get(22)?,
-            pages: row.get(23)?,
-            publisher: row.get(24)?,
-            issn: row.get(25)?,
-            isbn: row.get(26)?,
-            pdf_downloaded: row.get::<_, i32>(27)? != 0,
-            html_downloaded: row.get::<_, i32>(28)? != 0,
-        })
-    })?;
-
-    let mut papers = Vec::new();
-    for row in rows {
-        papers.push(row?);
-    }
-    Ok(papers)
+    let rows = stmt.query_map(values.as_slice(), row_to_paper)?;
+    Ok(rows.collect::<Result<Vec<_>, _>>()?)
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -323,132 +277,59 @@ pub struct UpdatePaperInput {
     pub isbn: Option<Option<String>>,
 }
 
+/// A missing field means no change; a present nullable field can explicitly
+/// set NULL. Each column and its binding is declared once.
 pub fn update_paper(conn: &Connection, id: &str, input: &UpdatePaperInput) -> Result<(), DbError> {
-    let mut sets: Vec<String> = Vec::new();
-    let mut param_values: Vec<Box<dyn rusqlite::types::ToSql>> = Vec::new();
-    let mut idx = 1;
-
-    if let Some(ref title) = input.title {
-        sets.push(format!("title = ?{}", idx));
-        param_values.push(Box::new(title.clone()));
-        idx += 1;
+    use rusqlite::types::ToSql;
+    fn bound<T: ToSql>(value: &Option<T>) -> Option<&dyn ToSql> {
+        value.as_ref().map(|value| value as &dyn ToSql)
     }
-    if let Some(ref short_title) = input.short_title {
-        sets.push(format!("short_title = ?{}", idx));
-        param_values.push(Box::new(short_title.clone()));
-        idx += 1;
+    let fields = [
+        ("title", bound(&input.title)),
+        ("short_title", bound(&input.short_title)),
+        ("abstract_text", bound(&input.abstract_text)),
+        ("doi", bound(&input.doi)),
+        ("arxiv_id", bound(&input.arxiv_id)),
+        ("url", bound(&input.url)),
+        ("pdf_url", bound(&input.pdf_url)),
+        ("html_url", bound(&input.html_url)),
+        ("thumbnail_url", bound(&input.thumbnail_url)),
+        ("published_date", bound(&input.published_date)),
+        ("source", bound(&input.source)),
+        ("extra_json", bound(&input.extra_json)),
+        ("entry_type", bound(&input.entry_type)),
+        ("journal", bound(&input.journal)),
+        ("volume", bound(&input.volume)),
+        ("issue", bound(&input.issue)),
+        ("pages", bound(&input.pages)),
+        ("publisher", bound(&input.publisher)),
+        ("issn", bound(&input.issn)),
+        ("isbn", bound(&input.isbn)),
+    ];
+    let mut sets = Vec::new();
+    let mut values: Vec<&dyn ToSql> = Vec::new();
+    for (column, value) in fields {
+        if let Some(value) = value {
+            sets.push(format!("{column} = ?"));
+            values.push(value);
+        }
     }
-    if let Some(ref abstract_text) = input.abstract_text {
-        sets.push(format!("abstract_text = ?{}", idx));
-        param_values.push(Box::new(abstract_text.clone()));
-        idx += 1;
-    }
-    if let Some(ref doi) = input.doi {
-        sets.push(format!("doi = ?{}", idx));
-        param_values.push(Box::new(doi.clone()));
-        idx += 1;
-    }
-    if let Some(ref arxiv_id) = input.arxiv_id {
-        sets.push(format!("arxiv_id = ?{}", idx));
-        param_values.push(Box::new(arxiv_id.clone()));
-        idx += 1;
-    }
-    if let Some(ref url) = input.url {
-        sets.push(format!("url = ?{}", idx));
-        param_values.push(Box::new(url.clone()));
-        idx += 1;
-    }
-    if let Some(ref pdf_url) = input.pdf_url {
-        sets.push(format!("pdf_url = ?{}", idx));
-        param_values.push(Box::new(pdf_url.clone()));
-        idx += 1;
-    }
-    if let Some(ref html_url) = input.html_url {
-        sets.push(format!("html_url = ?{}", idx));
-        param_values.push(Box::new(html_url.clone()));
-        idx += 1;
-    }
-    if let Some(ref thumbnail_url) = input.thumbnail_url {
-        sets.push(format!("thumbnail_url = ?{}", idx));
-        param_values.push(Box::new(thumbnail_url.clone()));
-        idx += 1;
-    }
-    if let Some(ref published_date) = input.published_date {
-        sets.push(format!("published_date = ?{}", idx));
-        param_values.push(Box::new(published_date.clone()));
-        idx += 1;
-    }
-    if let Some(ref source) = input.source {
-        sets.push(format!("source = ?{}", idx));
-        param_values.push(Box::new(source.clone()));
-        idx += 1;
-    }
-    if let Some(ref extra_json) = input.extra_json {
-        sets.push(format!("extra_json = ?{}", idx));
-        param_values.push(Box::new(extra_json.clone()));
-        idx += 1;
-    }
-    if let Some(ref entry_type) = input.entry_type {
-        sets.push(format!("entry_type = ?{}", idx));
-        param_values.push(Box::new(entry_type.clone()));
-        idx += 1;
-    }
-    if let Some(ref journal) = input.journal {
-        sets.push(format!("journal = ?{}", idx));
-        param_values.push(Box::new(journal.clone()));
-        idx += 1;
-    }
-    if let Some(ref volume) = input.volume {
-        sets.push(format!("volume = ?{}", idx));
-        param_values.push(Box::new(volume.clone()));
-        idx += 1;
-    }
-    if let Some(ref issue) = input.issue {
-        sets.push(format!("issue = ?{}", idx));
-        param_values.push(Box::new(issue.clone()));
-        idx += 1;
-    }
-    if let Some(ref pages) = input.pages {
-        sets.push(format!("pages = ?{}", idx));
-        param_values.push(Box::new(pages.clone()));
-        idx += 1;
-    }
-    if let Some(ref publisher) = input.publisher {
-        sets.push(format!("publisher = ?{}", idx));
-        param_values.push(Box::new(publisher.clone()));
-        idx += 1;
-    }
-    if let Some(ref issn) = input.issn {
-        sets.push(format!("issn = ?{}", idx));
-        param_values.push(Box::new(issn.clone()));
-        idx += 1;
-    }
-    if let Some(ref isbn) = input.isbn {
-        sets.push(format!("isbn = ?{}", idx));
-        param_values.push(Box::new(isbn.clone()));
-        idx += 1;
-    }
-
     if sets.is_empty() {
         return Ok(());
     }
-
-    // Always update modified_date
     let now = chrono::Utc::now().to_rfc3339();
-    sets.push(format!("modified_date = ?{}", idx));
-    param_values.push(Box::new(now));
-    idx += 1;
+    sets.push("modified_date = ?".to_string());
+    values.extend([&now as &dyn ToSql, &id]);
+    let sql = format!("UPDATE papers SET {} WHERE id = ?", sets.join(", "));
+    require_changed(conn.execute(&sql, values.as_slice())?, id)
+}
 
-    let sql = format!("UPDATE papers SET {} WHERE id = ?{}", sets.join(", "), idx);
-    param_values.push(Box::new(id.to_string()));
-
-    let param_refs: Vec<&dyn rusqlite::types::ToSql> =
-        param_values.iter().map(|b| b.as_ref()).collect();
-    let updated = conn.execute(&sql, param_refs.as_slice())?;
-    if updated == 0 {
-        return Err(DbError::NotFound(format!("Paper not found: {}", id)));
+fn require_changed(changed: usize, id: &str) -> Result<(), DbError> {
+    if changed == 0 {
+        Err(DbError::NotFound(format!("Paper not found: {id}")))
+    } else {
+        Ok(())
     }
-    Ok(())
 }
 
 pub fn update_paper_status(conn: &Connection, id: &str, read_status: &str) -> Result<(), DbError> {
@@ -457,10 +338,7 @@ pub fn update_paper_status(conn: &Connection, id: &str, read_status: &str) -> Re
         "UPDATE papers SET read_status = ?1, modified_date = ?2 WHERE id = ?3",
         params![read_status, now, id],
     )?;
-    if updated == 0 {
-        return Err(DbError::NotFound(format!("Paper not found: {}", id)));
-    }
-    Ok(())
+    require_changed(updated, id)
 }
 
 pub fn update_paper_rating(
@@ -473,18 +351,12 @@ pub fn update_paper_rating(
         "UPDATE papers SET rating = ?1, modified_date = ?2 WHERE id = ?3",
         params![rating, now, id],
     )?;
-    if updated == 0 {
-        return Err(DbError::NotFound(format!("Paper not found: {}", id)));
-    }
-    Ok(())
+    require_changed(updated, id)
 }
 
 pub fn delete_paper(conn: &Connection, id: &str) -> Result<(), DbError> {
     let deleted = conn.execute("DELETE FROM papers WHERE id = ?1", params![id])?;
-    if deleted == 0 {
-        return Err(DbError::NotFound(format!("Paper not found: {}", id)));
-    }
-    Ok(())
+    require_changed(deleted, id)
 }
 
 pub fn count_papers(conn: &Connection) -> Result<i64, DbError> {
@@ -566,10 +438,7 @@ pub fn set_pdf_downloaded(conn: &Connection, id: &str, downloaded: bool) -> Resu
         "UPDATE papers SET pdf_downloaded = ?1 WHERE id = ?2",
         params![val, id],
     )?;
-    if updated == 0 {
-        return Err(DbError::NotFound(format!("Paper not found: {}", id)));
-    }
-    Ok(())
+    require_changed(updated, id)
 }
 
 /// Update the html_downloaded flag for a paper.
@@ -579,60 +448,158 @@ pub fn set_html_downloaded(conn: &Connection, id: &str, downloaded: bool) -> Res
         "UPDATE papers SET html_downloaded = ?1 WHERE id = ?2",
         params![val, id],
     )?;
-    if updated == 0 {
-        return Err(DbError::NotFound(format!("Paper not found: {}", id)));
-    }
-    Ok(())
+    require_changed(updated, id)
 }
 
 /// Get a paper by its slug.
 pub fn get_paper_by_slug(conn: &Connection, slug: &str) -> Result<PaperRow, DbError> {
-    conn.query_row(
-        "SELECT id, slug, title, short_title, abstract_text, doi, arxiv_id, url, pdf_url, html_url,
-                thumbnail_url, published_date, added_date, modified_date, source, read_status,
-                rating, extra_json, dir_path,
-                entry_type, journal, volume, issue, pages, publisher, issn, isbn,
-                COALESCE(pdf_downloaded, 1), COALESCE(html_downloaded, 1)
-         FROM papers WHERE slug = ?1",
-        params![slug],
-        |row| {
-            Ok(PaperRow {
-                id: row.get(0)?,
-                slug: row.get(1)?,
-                title: row.get(2)?,
-                short_title: row.get(3)?,
-                abstract_text: row.get(4)?,
-                doi: row.get(5)?,
-                arxiv_id: row.get(6)?,
-                url: row.get(7)?,
-                pdf_url: row.get(8)?,
-                html_url: row.get(9)?,
-                thumbnail_url: row.get(10)?,
-                published_date: row.get(11)?,
-                added_date: row.get(12)?,
-                modified_date: row.get(13)?,
-                source: row.get(14)?,
-                read_status: row.get(15)?,
-                rating: row.get(16)?,
-                extra_json: row.get(17)?,
-                dir_path: row.get(18)?,
-                entry_type: row.get(19)?,
-                journal: row.get(20)?,
-                volume: row.get(21)?,
-                issue: row.get(22)?,
-                pages: row.get(23)?,
-                publisher: row.get(24)?,
-                issn: row.get(25)?,
-                isbn: row.get(26)?,
-                pdf_downloaded: row.get::<_, i32>(27)? != 0,
-                html_downloaded: row.get::<_, i32>(28)? != 0,
-            })
-        },
-    )
-    .map_err(|e| match e {
-        rusqlite::Error::QueryReturnedNoRows => {
-            DbError::NotFound(format!("Paper not found: {}", slug))
+    lookup_paper(conn, "p.slug", slug)
+}
+
+#[cfg(test)]
+mod projection_tests {
+    use super::*;
+    use crate::queries::{annotations, collections, search, tags};
+
+    fn fixture() -> (crate::Database, PaperRow) {
+        let db = crate::Database::open_in_memory().unwrap();
+        let input: CreatePaperInput = serde_json::from_value(serde_json::json!({
+            "slug": "projection", "title": "Projection converter", "short_title": "Short",
+            "abstract_text": "Distinct abstract", "doi": "10.1/projection", "arxiv_id": "2401.12345",
+            "url": "https://example.invalid/source", "pdf_url": "https://example.invalid/pdf",
+            "html_url": "https://example.invalid/html", "thumbnail_url": "https://example.invalid/thumb",
+            "published_date": "2024-05-06", "added_date": "2024-06-07", "source": "test",
+            "dir_path": "projection", "extra_json": "{}", "entry_type": "article", "journal": "Journal",
+            "volume": "12", "issue": "3", "pages": "77-82", "publisher": "Publisher",
+            "issn": "1234-5678", "isbn": "978-1-2345"
+        })).unwrap();
+        let paper = insert_paper(&db.conn, &input).unwrap();
+        (db, paper)
+    }
+
+    fn filter() -> PaperFilter {
+        serde_json::from_str("{}").unwrap()
+    }
+
+    #[test]
+    fn test_all_paper_projections_and_partial_updates_agree() {
+        let (db, inserted) = fixture();
+        let c = &db.conn;
+        update_paper_status(c, &inserted.id, "reading").unwrap();
+        update_paper_rating(c, &inserted.id, Some(4)).unwrap();
+        set_pdf_downloaded(c, &inserted.id, false).unwrap();
+        set_html_downloaded(c, &inserted.id, true).unwrap();
+        let mut patch: UpdatePaperInput = serde_json::from_str("{}").unwrap();
+        patch.short_title = Some(None);
+        patch.volume = Some(Some("42".into()));
+        patch.publisher = Some(Some("Other Publisher".into()));
+        update_paper(c, &inserted.id, &patch).unwrap();
+        let expected = get_paper(c, &inserted.id).unwrap();
+        assert_eq!(expected.short_title, None);
+        assert_eq!(expected.volume.as_deref(), Some("42"));
+        assert_eq!(expected.publisher.as_deref(), Some("Other Publisher"));
+        assert_eq!(expected.title, "Projection converter");
+        assert_eq!(expected.doi.as_deref(), Some("10.1/projection"));
+        assert_eq!(expected.read_status, "reading");
+        assert_eq!(expected.rating, Some(4));
+        assert!(!expected.pdf_downloaded);
+        assert!(expected.html_downloaded);
+        let expected = serde_json::to_value(expected).unwrap();
+        for actual in [
+            get_paper_by_slug(c, "projection").unwrap(),
+            list_papers(c, &filter()).unwrap().remove(0),
+            search::search_papers(c, "Projection", 50)
+                .unwrap()
+                .remove(0),
+        ] {
+            assert_eq!(serde_json::to_value(actual).unwrap(), expected);
         }
-        other => DbError::Sqlite(other),
-    })
+        let empty: UpdatePaperInput = serde_json::from_str("{}").unwrap();
+        update_paper(c, &inserted.id, &empty).unwrap();
+        assert_eq!(
+            serde_json::to_value(get_paper(c, &inserted.id).unwrap()).unwrap(),
+            expected
+        );
+        assert!(matches!(get_paper(c, "missing"), Err(DbError::NotFound(_))));
+        assert!(matches!(
+            get_paper_by_slug(c, "missing"),
+            Err(DbError::NotFound(_))
+        ));
+        assert!(matches!(
+            update_paper(c, "missing", &patch),
+            Err(DbError::NotFound(_))
+        ));
+    }
+
+    #[test]
+    fn test_filter_combinations_and_annotation_source_contract() {
+        let (db, p) = fixture();
+        let c = &db.conn;
+        let col = collections::create_collection(c, "Selected", None, None).unwrap();
+        collections::add_paper_to_collection(c, &p.id, &col.id).unwrap();
+        tags::add_tag_to_paper(c, &p.id, "Circuit", "manual").unwrap();
+        let mut f = filter();
+        f.collection_id = Some(col.id);
+        f.tag_name = Some("Circuit".into());
+        f.read_status = Some("unread".into());
+        assert_eq!(list_papers(c, &f).unwrap()[0].id, p.id);
+        f.uncategorized = Some(true);
+        assert!(list_papers(c, &f).unwrap().is_empty());
+        f.uncategorized = None;
+        f.offset = Some(1);
+        assert!(list_papers(c, &f).unwrap().is_empty());
+        f.offset = None;
+        f.tag_name = Some("not found".into());
+        assert!(list_papers(c, &f).unwrap().is_empty());
+        let a = annotations::insert_annotation(
+            c,
+            &p.id,
+            "highlight",
+            "yellow",
+            Some("note"),
+            Some("text"),
+            None,
+            "{}",
+            2,
+            None,
+        )
+        .unwrap();
+        let b = annotations::insert_annotation(
+            c,
+            &p.id,
+            "text",
+            "red",
+            None,
+            None,
+            Some("image"),
+            "{}",
+            1,
+            Some("attachments/a.pdf"),
+        )
+        .unwrap();
+        assert_eq!(
+            annotations::list_annotations(c, &p.id, None).unwrap()[0].id,
+            a.id
+        );
+        assert_eq!(
+            annotations::list_annotations(c, &p.id, Some("attachments/a.pdf")).unwrap()[0].id,
+            b.id
+        );
+        let all = annotations::list_all_annotations(c, &p.id).unwrap();
+        assert_eq!(
+            all.iter().map(|x| x.id.as_str()).collect::<Vec<_>>(),
+            [b.id.as_str(), a.id.as_str()]
+        );
+        let updated = annotations::update_annotation(c, &a.id, Some("blue"), Some(None)).unwrap();
+        assert_eq!(updated.comment, None);
+        assert_eq!(updated.color, "blue");
+        assert_eq!(
+            serde_json::to_value(updated).unwrap(),
+            serde_json::to_value(annotations::get_annotation(c, &a.id).unwrap()).unwrap()
+        );
+        assert!(matches!(
+            annotations::get_annotation(c, "missing"),
+            Err(DbError::NotFound(_))
+        ));
+    }
 }
