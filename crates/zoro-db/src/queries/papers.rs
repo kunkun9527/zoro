@@ -93,11 +93,16 @@ pub fn insert_paper(conn: &Connection, input: &CreatePaperInput) -> Result<Paper
     // Generate a unique slug — if the base slug already exists, append -2, -3, etc.
     let slug = unique_paper_slug(conn, &input.slug);
     // Update dir_path to use the actual (possibly suffixed) slug
-    let dir_path = if slug != input.slug {
-        input.dir_path.replace(&input.slug, &slug)
-    } else {
-        input.dir_path.clone()
-    };
+    // Slug is a final path component, never a substring of a parent.
+    // Preserve the caller's slash spelling and any unrelated custom path.
+    let dir_path = input
+        .dir_path
+        .strip_suffix(&input.slug)
+        .filter(|prefix| prefix.is_empty() || prefix.ends_with(['/', '\\']))
+        .map_or_else(
+            || input.dir_path.clone(),
+            |prefix| format!("{prefix}{slug}"),
+        );
 
     conn.execute(
         "INSERT INTO papers (id, slug, title, short_title, abstract_text, doi, arxiv_id, url, pdf_url, html_url, thumbnail_url, published_date, added_date, modified_date, source, read_status, extra_json, dir_path, entry_type, journal, volume, issue, pages, publisher, issn, isbn)
@@ -601,5 +606,23 @@ mod projection_tests {
             annotations::get_annotation(c, "missing"),
             Err(DbError::NotFound(_))
         ));
+    }
+}
+
+#[cfg(test)]
+mod slug_path_tests {
+    use super::*;
+    #[test]
+    fn test_duplicate_slug_does_not_rename_ancestor_directories() {
+        let db = crate::Database::open_in_memory().unwrap();
+        let input: CreatePaperInput = serde_json::from_value(
+            serde_json::json!({"slug":"paper","title":"Paper","dir_path":"papers/paper"}),
+        )
+        .unwrap();
+        let first = insert_paper(&db.conn, &input).unwrap();
+        let second = insert_paper(&db.conn, &input).unwrap();
+        assert_eq!(first.dir_path, "papers/paper");
+        assert_eq!(second.slug, "paper-2");
+        assert_eq!(second.dir_path, "papers/paper-2");
     }
 }
