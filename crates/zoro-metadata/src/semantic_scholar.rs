@@ -131,29 +131,10 @@ pub async fn search_by_title(
     // Only accept the top hit if the title is a close match
     let best = &papers[0];
     if let Some(ref found_title) = best.title {
-        if titles_match(title, found_title) {
+        if crate::titles_match(title, found_title) {
             return Ok(Some(best.clone()));
         }
     }
 
     Ok(None)
-}
-
-/// Fuzzy title comparison: normalize and check containment / high overlap.
-fn titles_match(query: &str, candidate: &str) -> bool {
-    let norm = |s: &str| {
-        s.to_lowercase()
-            .chars()
-            .filter(|c| c.is_alphanumeric() || c.is_whitespace())
-            .collect::<String>()
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" ")
-    };
-    let q = norm(query);
-    let c = norm(candidate);
-    if q.is_empty() || c.is_empty() {
-        return false;
-    }
-    q == c || c.contains(&q) || q.contains(&c)
 }
