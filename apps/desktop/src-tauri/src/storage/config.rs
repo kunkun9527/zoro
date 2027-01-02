@@ -53,13 +53,16 @@ pub fn load_config(data_dir: &Path) -> AppConfig {
         config.general.native_lang = detect_system_native_lang();
     }
 
+    config.ai.trim_identifiers();
     config
 }
 
 /// Save config to config.toml.
 pub fn save_config(data_dir: &Path, config: &AppConfig) -> Result<(), std::io::Error> {
     let config_path = data_dir.join("config.toml");
-    let content = toml::to_string_pretty(config)
+    let mut config = config.clone();
+    config.ai.trim_identifiers();
+    let content = toml::to_string_pretty(&config)
         .map_err(|e| std::io::Error::other(format!("TOML serialize error: {}", e)))?;
     fs::write(&config_path, content)
 }

@@ -29,6 +29,7 @@ pub async fn run_server(
     let router = Router::new()
         .route("/connector/ping", get(handlers::ping))
         .route("/connector/cli", post(cli_event))
+        .route("/connector/focus", post(focus_event))
         .route("/connector/saveItem", post(handlers::save_item))
         .route("/connector/saveHtml", post(handlers::save_html))
         .route("/connector/status", get(handlers::status))
@@ -98,4 +99,36 @@ async fn cli_event(
         return StatusCode::INTERNAL_SERVER_ERROR;
     }
     StatusCode::NO_CONTENT
+}
+
+/// Native-only wake-up protocol. Require the same canonical library identity,
+/// a UUID challenge, and successful scheduling of the actual window focus.
+async fn focus_event(
+    axum::extract::State(state): axum::extract::State<Arc<ConnectorState>>,
+    headers: axum::http::HeaderMap,
+    axum::Json(event): axum::Json<zoro_core::desktop::FocusRequest>,
+) -> axum::response::Response {
+    use axum::{http::StatusCode, response::IntoResponse};
+    use tauri::Manager;
+    let app = &state.app;
+    if headers.contains_key("origin")
+        || !event.matches(&app.state::<crate::AppState>().data_dir)
+        || crate::desktop::allow_exit(app)
+    {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let handle = app.clone();
+    if app
+        .run_on_main_thread(move || {
+            let _ = tx.send(crate::desktop::focus(&handle).is_ok());
+        })
+        .is_err()
+    {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    }
+    if !matches!(rx.await, Ok(true)) {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    }
+    (StatusCode::NO_CONTENT, [("x-zoro-focus-ack", event.nonce)]).into_response()
 }

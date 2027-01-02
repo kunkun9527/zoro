@@ -4,6 +4,7 @@
 
 mod commands;
 mod connector;
+mod desktop;
 pub mod log_buffer;
 mod menu;
 pub mod sidecar;
@@ -107,6 +108,11 @@ pub fn run() {
         None
     };
 
+    let _instance = match desktop::claim_instance(&data_dir_early, early_config.connector.port) {
+        desktop::Instance::First(lock) => lock,
+        desktop::Instance::Focused | desktop::Instance::Busy => return,
+    };
+
     tauri::Builder::default()
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_dialog::init())
@@ -190,6 +196,9 @@ pub fn run() {
                 )),
                 http_client,
             });
+
+            app.manage(desktop::DesktopState::new(&data_dir));
+            desktop::setup(app.handle());
 
             // Initialize sync state
             app.manage(commands::sync::SyncState::new());
@@ -363,8 +372,9 @@ pub fn run() {
         // Re-position macOS traffic lights whenever the window regains focus,
         // because macOS hides them when an overlay-titlebar window is unfocused.
         .on_window_event(|window, event| {
-            #[cfg(not(target_os = "macos"))]
-            let _ = (&window, &event);
+            if window.label() == "main" && window.app_handle().try_state::<desktop::DesktopState>().is_some() {
+                desktop::window_event(window.app_handle(), event);
+            }
 
             #[cfg(target_os = "macos")]
             if let tauri::WindowEvent::Focused(true) = event {
@@ -645,6 +655,8 @@ commands::debug::push_frontend_log,
             commands::updater::update_updater_config,
             // Menu
             menu::set_menu_language,
+            desktop::get_close_to_tray,
+            desktop::set_close_to_tray,
         ];
             move |invoke: tauri::ipc::Invoke<tauri::Wry>| {
                 if invoke.message.webview().label() != "main" {
@@ -654,8 +666,18 @@ commands::debug::push_frontend_log,
                 handler(invoke)
             }
         })
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|app, event| {
+            if let tauri::RunEvent::ExitRequested { api, .. } = event {
+                if !desktop::allow_exit(app) {
+                    api.prevent_exit();
+                    // Defer explicit quit until this ExitRequested callback returns.
+                    let handle = app.clone();
+                    let _ = app.run_on_main_thread(move || desktop::request_exit(&handle));
+                }
+            }
+        });
 }
 
 fn dirs_data_dir() -> PathBuf {

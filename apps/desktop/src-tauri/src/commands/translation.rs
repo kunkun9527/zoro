@@ -571,6 +571,7 @@ pub async fn update_ai_config(
             .collect();
     }
 
+    config.ai.trim_identifiers();
     crate::storage::config::save_config(&state.data_dir, &config)
         .map_err(|e| format!("Failed to save config: {}", e))?;
 
@@ -1232,7 +1233,9 @@ pub async fn translate_pdf(
     let cmd = pdf_cfg.babeldoc_command.clone();
     let qps = pdf_cfg.qps;
     let db_handle = state.db.clone();
+    let activity = crate::desktop::PdfActivity::begin(&app)?;
     tokio::spawn(async move {
+        let _activity = activity;
         let notify = |status: &str, message: &str| {
             let _ = app.emit(
                 "background-task",
@@ -1375,7 +1378,7 @@ pub async fn translate_pdf(
                 quality_message.push_str(&format!("; adaptive provider fallback: {} reasoning retries, {} model capability adjustments / 自适应兼容降级",bridge_stats.reasoning_fallbacks,bridge_stats.capability_downgrades));
             }
             if !workflow.degradation.is_empty(){quality_message.push_str(&format!("; {}",workflow.degradation.join("; ")));}
-            let _ = app.emit("pdf-translation-complete",serde_json::json!({"paperId":pid,"outputFilename":output_filename,"status":"completed"}));
+            let _ = app.emit("pdf-translation-complete",serde_json::json!({"paperId":pid,"paperTitle":paper_title,"outputFilename":output_filename,"status":"completed"}));
             let _ = app.emit("paper-updated", serde_json::json!({"paperId":pid}));
             // Job directory contains only this specific task. Cleanup after confirmed registration.
             if let Err(error)=std::fs::remove_dir_all(&temp_out) { tracing::warn!(%error,"Could not remove completed PDF job directory"); }

@@ -93,6 +93,13 @@ pub struct WorkflowPrefs {
     pub save_auto_extracted_glossary: bool,
 }
 
+impl WorkflowPrefs {
+    pub fn trim_identifiers(&mut self) {
+        self.review_model = self.review_model.trim().to_owned();
+        self.term_extraction_model = self.term_extraction_model.trim().to_owned();
+    }
+}
+
 impl Default for WorkflowPrefs {
     fn default() -> Self {
         Self {
