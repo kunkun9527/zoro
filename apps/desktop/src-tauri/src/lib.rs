@@ -181,10 +181,6 @@ pub fn run() {
                 zotero_compat_error: Mutex::new(None),
                 log_buffer: log_buffer.clone(),
                 filter_handle: filter_handle.clone(),
-
-
-
-
                 zotero_sync_gate: Arc::new(tokio::sync::Mutex::new(())),
                 terminals: Mutex::new(commands::terminal::new_terminal_map()),
                 active_html_translations: Arc::new(Mutex::new(std::collections::HashSet::new())),

@@ -1,0 +1,36 @@
+// Copyright (c) 2026 Ruihang Li and the Zoro Team
+// Licensed under the AGPL-3.0 license.
+// See LICENSE file in the project root for full license information.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync,readdirSync } from "node:fs";
+import { originalPdfFor,translationsForPdf } from "../src/lib/translationFiles.ts";
+test("quality warnings stay attached to reviewable translations and retranslate original identity",()=>{
+  const base={is_local:true,file_type:"pdf"};
+  const files=[
+    {...base,filename:"paper.pdf",relative_path:"paper.pdf"},
+    {...base,filename:"paper.pdf",relative_path:"attachments/paper.pdf"},
+    {...base,filename:"paper.zh.pdf",relative_path:"paper.zh.pdf"},
+    {...base,filename:"paper.zh_unchecked_"+"a".repeat(32)+".pdf", translation_source:"attachments\\paper.pdf",quality_warnings:["text loss"]},
+    {...base,filename:"10.1109.TX.pdf"},
+  ];
+  assert.equal(translationsForPdf(files,"paper.pdf").length,1);
+  assert.equal(translationsForPdf(files,"attachments/paper.pdf")[0].quality_warnings[0],"text loss");
+  assert.equal(originalPdfFor(files,files[3].filename),"attachments/paper.pdf");
+  assert.equal(originalPdfFor(files,"10.1109.TX.pdf"),undefined);
+});
+test("all nine locales contain quality and collapsed advanced-mode labels",()=>{
+  const dir=new URL("../src/locales/",import.meta.url);
+  const files=readdirSync(dir).filter(f=>f.endsWith(".json"));
+  assert.equal(files.length,9);
+  for(const file of files){
+    const v=JSON.parse(readFileSync(new URL(file,dir),"utf8"));
+    assert.ok(v.settings.translationAdvanced);
+    assert.ok(v.reader.translationNeedsReview);
+    for(const key of ["quick","standard","refined"])assert.ok(v.research[key]&&v.research[key+"Description"]);
+    assert.equal(v.settings.navMcpServer,undefined);
+  }
+  const src=readFileSync(new URL("../src/components/research/ResearchSettings.tsx",import.meta.url),"utf8");
+  assert.match(src,/<details className=/);
+  assert.doesNotMatch(src,/<details[^>]*\bopen[=\s>]/);
+});
