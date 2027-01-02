@@ -119,6 +119,11 @@
 
 /* ─── PDF text selection ──────────────────────────────────────────── */
 
+/* Preserve PDF.js text geometry when UI-level tabular digits are enabled. */
+.textLayer {
+	font-variant-numeric: normal;
+}
+
 /* Override react-pdf-highlighter's yellow ::selection so text selection
    stays a neutral gray, clearly distinct from annotation highlights. */
 .textLayer ::selection {

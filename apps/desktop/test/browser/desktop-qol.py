@@ -168,6 +168,8 @@ def main():
             # This item is deliberately absent from list_papers (active library filter).
             page.wait_for_function("document.querySelector('.zoro-reader-toolbar')?.textContent.includes('Power Management Integrated Circuit')")
             page.wait_for_selector(".page canvas",state="visible")
+            assert page.locator(".textLayer").first.evaluate("el=>getComputedStyle(el).fontVariantNumeric")== "normal"
+            result["pdfTextLayerNumericVariant"]="normal"
             page.keyboard.press("Control+k")
             page.locator("#zoro-command-input").fill("translate current")
             page.keyboard.press("Enter")
