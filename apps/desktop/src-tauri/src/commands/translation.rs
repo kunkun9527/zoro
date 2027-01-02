@@ -1329,9 +1329,9 @@ pub async fn translate_pdf(
             let a = snapshot.clone(); let b = candidate.clone();
             let lang = lang_out.clone();
             let mut quality = tokio::task::spawn_blocking(move || zoro_metadata::pdf_quality::inspect_translation(&a,&b,&lang)).await.map_err(|e| e.to_string())?;
-            if bridge_stats.failed_requests > 0 && quality.verdict != zoro_metadata::pdf_quality::Verdict::Invalid {
+            if bridge_stats.incomplete_requests > 0 && quality.verdict != zoro_metadata::pdf_quality::Verdict::Invalid {
                 quality.verdict = zoro_metadata::pdf_quality::Verdict::Suspect;
-                quality.reasons.push(format!("{} provider requests exhausted retries; some text may be untranslated / 部分段落可能未译，请重译",bridge_stats.failed_requests));
+                quality.reasons.push(format!("{} provider requests exhausted retries; some text may be untranslated / 部分段落可能未译，请重译",bridge_stats.incomplete_requests));
             }
             let config_fingerprint = format!("{:x}", Sha256::digest(serde_json::to_vec(&(&model,&lang_out,qps,debug_mode,redacted_args(&extra),&workflow.terms,&term_model,save_extracted,workflow.prefs.quality,has_translation)).map_err(|e| e.to_string())?));
             let output_filename = if matches!(quality.verdict, zoro_metadata::pdf_quality::Verdict::Unchecked | zoro_metadata::pdf_quality::Verdict::Suspect) {
@@ -1371,6 +1371,9 @@ pub async fn translate_pdf(
             }
             let mut quality_message = if !quality.reasons.is_empty() { format!("PDF translation completed with warnings: {}",quality.reasons.join("; ")) }
                 else { "PDF translation completed (structural and available text checks passed)".into() };
+            if bridge_stats.reasoning_fallbacks > 0 || bridge_stats.capability_downgrades > 0 {
+                quality_message.push_str(&format!("; adaptive provider fallback: {} reasoning retries, {} model capability adjustments / 自适应兼容降级",bridge_stats.reasoning_fallbacks,bridge_stats.capability_downgrades));
+            }
             if !workflow.degradation.is_empty(){quality_message.push_str(&format!("; {}",workflow.degradation.join("; ")));}
             let _ = app.emit("pdf-translation-complete",serde_json::json!({"paperId":pid,"outputFilename":output_filename,"status":"completed"}));
             let _ = app.emit("paper-updated", serde_json::json!({"paperId":pid}));

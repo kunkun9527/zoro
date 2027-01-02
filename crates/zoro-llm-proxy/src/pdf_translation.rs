@@ -43,6 +43,7 @@ struct Bridge {
     requests: AtomicU64,
     retries: AtomicU64,
     failures: AtomicU64,
+    incomplete: AtomicU64,
     reasoning_fallbacks: AtomicU64,
     shutdown: tokio::sync::watch::Receiver<bool>,
 }
@@ -52,6 +53,8 @@ pub struct BridgeStats {
     pub requests: u64,
     pub retries: u64,
     pub failed_requests: u64,
+    pub incomplete_requests: u64,
+    pub capability_downgrades: usize,
     pub reasoning_fallbacks: u64,
 }
 
@@ -94,6 +97,7 @@ impl PdfTranslationBridge {
             requests: AtomicU64::new(0),
             retries: AtomicU64::new(0),
             failures: AtomicU64::new(0),
+            incomplete: AtomicU64::new(0),
             reasoning_fallbacks: AtomicU64::new(0),
             shutdown: shutdown_rx.clone(),
         });
@@ -130,6 +134,15 @@ impl PdfTranslationBridge {
             requests: self.state.requests.load(Ordering::Relaxed),
             retries: self.state.retries.load(Ordering::Relaxed),
             failed_requests: self.state.failures.load(Ordering::Relaxed),
+            incomplete_requests: self.state.incomplete.load(Ordering::Relaxed),
+            capability_downgrades: self
+                .state
+                .capabilities
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .values()
+                .filter(|c| c.no_thinking || c.cap.is_some())
+                .count(),
             reasoning_fallbacks: self.state.reasoning_fallbacks.load(Ordering::Relaxed),
         }
     }
@@ -341,6 +354,13 @@ async fn chat(
             // count for the final quality warning; never expose provider error
             // bodies or credentials, never give the engine a cacheable partial.
             state.failures.fetch_add(1, Ordering::Relaxed);
+            // 422 is only our own exhausted content check below. Ordinary
+            // transport/provider errors may still be recovered by BabelDOC.
+            if message
+                == "PDF provider returned incomplete or empty translation after adaptive retries"
+            {
+                state.incomplete.fetch_add(1, Ordering::Relaxed);
+            }
             error(status, message)
         }
     }
@@ -636,6 +656,8 @@ mod tests {
             assert_eq!(s[4]["max_tokens"], 8192);
         }
         assert_eq!(bridge.stats().failed_requests, 1);
+        assert_eq!(bridge.stats().incomplete_requests, 1);
+        assert_eq!(bridge.stats().capability_downgrades, 1);
         server.abort();
     }
     #[tokio::test]
@@ -715,6 +737,37 @@ mod tests {
             .map(|v| v["max_tokens"].as_u64().unwrap())
             .collect();
         assert_eq!(actual, [16384, 8192, 4096, 2048, 2048]);
+        server.abort();
+    }
+    #[tokio::test]
+    async fn test_transient_provider_failure_is_not_an_exhausted_translation() {
+        let (url, _, server) = mock(vec![
+            (
+                StatusCode::TOO_MANY_REQUESTS,
+                json!({"error":"temporary rate limit"}),
+            ),
+            good(),
+        ])
+        .await;
+        let bridge = PdfTranslationBridge::start(
+            reqwest::Client::new(),
+            &url,
+            "upstream-test".into(),
+            "job-test".into(),
+            QualityMode::Standard,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            request(&bridge, "job-test", "Text").await.status(),
+            StatusCode::TOO_MANY_REQUESTS
+        );
+        assert!(request(&bridge, "job-test", "Text")
+            .await
+            .status()
+            .is_success());
+        assert_eq!(bridge.stats().failed_requests, 1);
+        assert_eq!(bridge.stats().incomplete_requests, 0);
         server.abort();
     }
     #[test]
