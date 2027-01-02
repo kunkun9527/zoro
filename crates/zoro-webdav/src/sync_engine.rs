@@ -390,217 +390,67 @@ impl SyncEngine {
         db: &Database,
         entry: &ChangelogEntry,
     ) -> Result<(), WebDavError> {
-        use zoro_db::queries::{annotations, collections, papers, reader_state, tags};
+        match &entry.entity_type {
+            EntityType::Paper => self.apply_paper_change(db, entry)?,
+            EntityType::Collection => apply_collection_change(db, entry),
+            EntityType::Tag => apply_tag_change(db, entry),
+            EntityType::Annotation => self.apply_annotation_change(db, entry)?,
+            EntityType::PaperCollection | EntityType::PaperTag
+                if entry.operation != Operation::Update =>
+            {
+                apply_association(db, entry)
+            }
+            EntityType::ReaderState if entry.operation != Operation::Delete => {
+                apply_reader_change(db, entry)
+            }
+            _ => {
+                debug!(entity_type=?entry.entity_type,operation=?entry.operation,"Unhandled changelog entry type, skipping")
+            }
+        }
+        Ok(())
+    }
 
-        match (&entry.entity_type, &entry.operation) {
-            // -- Paper operations --
-            (EntityType::Paper, Operation::Create) => {
-                if papers::get_paper(&db.conn, &entry.entity_id).is_ok() {
-                    if let Some(ref changes) = entry.field_changes {
+    fn apply_paper_change(&self, db: &Database, entry: &ChangelogEntry) -> Result<(), WebDavError> {
+        use zoro_db::queries::papers;
+        match entry.operation {
+            Operation::Create => {
+                if let Some(changes) = &entry.field_changes {
+                    if papers::get_paper(&db.conn, &entry.entity_id).is_ok() {
                         self.merge_paper_fields(db, &entry.entity_id, changes)?;
+                    } else {
+                        self.create_paper_from_changes(db, &entry.entity_id, changes)?;
                     }
-                } else if let Some(ref changes) = entry.field_changes {
-                    self.create_paper_from_changes(db, &entry.entity_id, changes)?;
                 }
             }
-            (EntityType::Paper, Operation::Update) => {
-                if let Some(ref changes) = entry.field_changes {
+            Operation::Update => {
+                if let Some(changes) = &entry.field_changes {
                     self.merge_paper_fields(db, &entry.entity_id, changes)?;
                 }
             }
-            (EntityType::Paper, Operation::Delete) => {
+            Operation::Delete => {
                 let _ = papers::delete_paper(&db.conn, &entry.entity_id);
             }
+        }
+        Ok(())
+    }
 
-            // -- Collection operations --
-            (EntityType::Collection, Operation::Create) => {
-                if let Some(ref changes) = entry.field_changes {
-                    let name = changes
-                        .get("name")
-                        .and_then(|fc| fc.new_value.as_str())
-                        .unwrap_or("Untitled");
-                    let parent_id = changes
-                        .get("parent_id")
-                        .and_then(|fc| fc.new_value.as_str());
-                    let desc = changes
-                        .get("description")
-                        .and_then(|fc| fc.new_value.as_str());
-                    let _ = collections::create_collection(&db.conn, name, parent_id, desc);
-                }
-            }
-            (EntityType::Collection, Operation::Update) => {
-                if let Some(ref changes) = entry.field_changes {
-                    let name = changes.get("name").and_then(|fc| fc.new_value.as_str());
-                    let parent_id = changes.get("parent_id").map(|fc| fc.new_value.as_str());
-                    let desc = changes.get("description").map(|fc| fc.new_value.as_str());
-                    let position = changes
-                        .get("position")
-                        .and_then(|fc| fc.new_value.as_i64())
-                        .map(|v| v as i32);
-                    let _ = collections::update_collection(
-                        &db.conn,
-                        &entry.entity_id,
-                        name,
-                        parent_id,
-                        desc,
-                        position,
-                    );
-                }
-            }
-            (EntityType::Collection, Operation::Delete) => {
-                let _ = collections::delete_collection(&db.conn, &entry.entity_id);
-            }
-
-            // -- Tag operations --
-            (EntityType::Tag, Operation::Create) => {
-                if let Some(ref changes) = entry.field_changes {
-                    let name = changes
-                        .get("name")
-                        .and_then(|fc| fc.new_value.as_str())
-                        .unwrap_or("unnamed");
-                    let color = changes.get("color").and_then(|fc| fc.new_value.as_str());
-                    let _ = tags::create_tag(&db.conn, name, color);
-                }
-            }
-            (EntityType::Tag, Operation::Update) => {
-                if let Some(ref changes) = entry.field_changes {
-                    let name = changes.get("name").and_then(|fc| fc.new_value.as_str());
-                    let color = changes.get("color").map(|fc| fc.new_value.as_str());
-                    let _ = tags::update_tag(&db.conn, &entry.entity_id, name, color);
-                }
-            }
-            (EntityType::Tag, Operation::Delete) => {
-                let _ = tags::delete_tag(&db.conn, &entry.entity_id);
-            }
-
-            // -- Annotation operations (merge by ID) --
-            (EntityType::Annotation, Operation::Create) => {
-                if let Some(ref changes) = entry.field_changes {
-                    // Check if annotation already exists (created on both devices)
-                    if annotations::get_annotation(&db.conn, &entry.entity_id).is_ok() {
-                        // Already exists — apply field-level merge
-                        self.merge_annotation_fields(
-                            db,
-                            &entry.entity_id,
-                            changes,
-                            &entry.timestamp,
-                        )?;
-                    } else {
-                        // Create new annotation from sync
-                        self.create_annotation_from_changes(db, &entry.entity_id, changes)?;
-                    }
-                }
-            }
-            (EntityType::Annotation, Operation::Update) => {
-                if let Some(ref changes) = entry.field_changes {
-                    if annotations::get_annotation(&db.conn, &entry.entity_id).is_ok() {
-                        self.merge_annotation_fields(
-                            db,
-                            &entry.entity_id,
-                            changes,
-                            &entry.timestamp,
-                        )?;
-                    } else {
-                        debug!(id = %entry.entity_id, "Annotation not found for update, skipping");
-                    }
-                }
-            }
-            (EntityType::Annotation, Operation::Delete) => {
-                let _ = annotations::delete_annotation(&db.conn, &entry.entity_id);
-            }
-
-            // -- PaperCollection association operations --
-            (EntityType::PaperCollection, Operation::Create) => {
-                if let Some(ref changes) = entry.field_changes {
-                    let paper_id = changes.get("paper_id").and_then(|fc| fc.new_value.as_str());
-                    let collection_id = changes
-                        .get("collection_id")
-                        .and_then(|fc| fc.new_value.as_str());
-                    if let (Some(pid), Some(cid)) = (paper_id, collection_id) {
-                        let _ = collections::add_paper_to_collection(&db.conn, pid, cid);
-                    }
-                }
-            }
-            (EntityType::PaperCollection, Operation::Delete) => {
-                if let Some(ref changes) = entry.field_changes {
-                    let paper_id = changes.get("paper_id").and_then(|fc| fc.new_value.as_str());
-                    let collection_id = changes
-                        .get("collection_id")
-                        .and_then(|fc| fc.new_value.as_str());
-                    if let (Some(pid), Some(cid)) = (paper_id, collection_id) {
-                        let _ = collections::remove_paper_from_collection(&db.conn, pid, cid);
-                    }
-                }
-            }
-
-            // -- PaperTag association operations --
-            (EntityType::PaperTag, Operation::Create) => {
-                if let Some(ref changes) = entry.field_changes {
-                    let paper_id = changes.get("paper_id").and_then(|fc| fc.new_value.as_str());
-                    let tag_name = changes.get("tag_name").and_then(|fc| fc.new_value.as_str());
-                    if let (Some(pid), Some(tn)) = (paper_id, tag_name) {
-                        let _ = tags::add_tag_to_paper(&db.conn, pid, tn, "sync");
-                    }
-                }
-            }
-            (EntityType::PaperTag, Operation::Delete) => {
-                if let Some(ref changes) = entry.field_changes {
-                    let paper_id = changes.get("paper_id").and_then(|fc| fc.new_value.as_str());
-                    let tag_name = changes.get("tag_name").and_then(|fc| fc.new_value.as_str());
-                    if let (Some(pid), Some(tn)) = (paper_id, tag_name) {
-                        let _ = tags::remove_tag_from_paper(&db.conn, pid, tn);
-                    }
-                }
-            }
-
-            // -- ReaderState operations (last-write-wins by modified_date) --
-            (EntityType::ReaderState, Operation::Update)
-            | (EntityType::ReaderState, Operation::Create) => {
-                if let Some(ref changes) = entry.field_changes {
-                    let remote_modified = changes
-                        .get("modified_date")
-                        .and_then(|fc| fc.new_value.as_str())
-                        .unwrap_or(&entry.timestamp);
-
-                    // Check local state and compare timestamps
-                    let should_apply =
-                        match reader_state::get_reader_state(&db.conn, &entry.entity_id) {
-                            Ok(Some(local_state)) => {
-                                // Last-write-wins: apply only if remote is newer
-                                remote_modified > local_state.modified_date.as_str()
-                            }
-                            _ => true, // No local state, always apply
-                        };
-
-                    if should_apply {
-                        let scroll = changes
-                            .get("scroll_position")
-                            .and_then(|fc| fc.new_value.as_f64());
-                        let scale = changes.get("scale").and_then(|fc| fc.new_value.as_f64());
-                        let _ = reader_state::save_reader_state(
-                            &db.conn,
-                            &entry.entity_id,
-                            scroll,
-                            scale,
-                        );
-                    } else {
-                        debug!(
-                            paper_id = %entry.entity_id,
-                            "Skipping reader state update: local is newer"
-                        );
-                    }
-                }
-            }
-
-            _ => {
-                debug!(
-                    entity_type = ?entry.entity_type,
-                    operation = ?entry.operation,
-                    "Unhandled changelog entry type, skipping"
-                );
+    fn apply_annotation_change(
+        &self,
+        db: &Database,
+        entry: &ChangelogEntry,
+    ) -> Result<(), WebDavError> {
+        use zoro_db::queries::annotations;
+        if entry.operation == Operation::Delete {
+            let _ = annotations::delete_annotation(&db.conn, &entry.entity_id);
+        } else if let Some(changes) = &entry.field_changes {
+            if annotations::get_annotation(&db.conn, &entry.entity_id).is_ok() {
+                self.merge_annotation_fields(db, &entry.entity_id, changes, &entry.timestamp)?;
+            } else if entry.operation == Operation::Create {
+                self.create_annotation_from_changes(db, &entry.entity_id, changes)?;
+            } else {
+                debug!(id=%entry.entity_id,"Annotation not found for update, skipping");
             }
         }
-
         Ok(())
     }
 
@@ -824,10 +674,10 @@ impl SyncEngine {
     fn create_paper_from_changes(
         &self,
         db: &Database,
-        _paper_id: &str,
+        paper_id: &str,
         changes: &HashMap<String, FieldChange>,
     ) -> Result<(), WebDavError> {
-        use zoro_db::queries::papers::{insert_paper, CreatePaperInput};
+        use zoro_db::queries::papers::{insert_paper_with_id, CreatePaperInput};
 
         let get_str = |key: &str| -> Option<String> {
             changes
@@ -852,7 +702,7 @@ impl SyncEngine {
             thumbnail_url: get_str("thumbnail_url"),
             published_date: get_str("published_date"),
             source: get_str("source"),
-            dir_path: format!("library/papers/{}", slug),
+            dir_path: format!("papers/{}", slug),
             extra_json: get_str("extra_json"),
             entry_type: get_str("entry_type"),
             journal: get_str("journal"),
@@ -865,8 +715,8 @@ impl SyncEngine {
             added_date: get_str("added_date"),
         };
 
-        insert_paper(&db.conn, &input)
-            .map_err(|e| WebDavError::Other(format!("Failed to create paper from sync: {}", e)))?;
+        insert_paper_with_id(&db.conn, &input, paper_id)
+            .map_err(|e| WebDavError::Other(format!("Failed to create paper from sync: {e}")))?;
 
         Ok(())
     }
@@ -1064,7 +914,7 @@ impl SyncEngine {
                     thumbnail_url: metadata.thumbnail_url,
                     published_date: metadata.published_date,
                     source: metadata.source,
-                    dir_path: format!("library/papers/{}", metadata.slug),
+                    dir_path: format!("papers/{}", metadata.slug),
                     extra_json: Some(serde_json::to_string(&metadata.extra).unwrap_or_default()),
                     entry_type: metadata.entry_type,
                     journal: metadata.journal,
@@ -1079,7 +929,7 @@ impl SyncEngine {
 
                 let insert_result = {
                     let db_guard = db.lock().map_err(|e| WebDavError::Other(e.to_string()))?;
-                    papers::insert_paper(&db_guard.conn, &input)
+                    papers::insert_paper_with_id(&db_guard.conn, &input, &metadata.id)
                 };
                 match insert_result {
                     Ok(row) => {
@@ -1094,7 +944,7 @@ impl SyncEngine {
                         }
 
                         // Create local paper directory and write metadata.json
-                        let paper_dir = data_dir.join("library/papers").join(&metadata.slug);
+                        let paper_dir = data_dir.join("library/papers").join(&row.slug);
                         let _ = std::fs::create_dir_all(&paper_dir);
                         let meta_file = paper_dir.join("metadata.json");
                         if let Ok(meta_json) = self.client.get(&metadata_path).await {
@@ -1268,6 +1118,157 @@ impl SyncEngine {
     }
 }
 
+struct Fields<'a>(&'a HashMap<String, FieldChange>);
+impl<'a> Fields<'a> {
+    fn string(&self, key: &str) -> Option<&'a str> {
+        self.0.get(key).and_then(|value| value.new_value.as_str())
+    }
+    fn nullable_string(&self, key: &str) -> Option<Option<&'a str>> {
+        self.0.get(key).map(|value| value.new_value.as_str())
+    }
+    fn integer(&self, key: &str) -> Option<i64> {
+        self.0.get(key).and_then(|value| value.new_value.as_i64())
+    }
+    fn float(&self, key: &str) -> Option<f64> {
+        self.0.get(key).and_then(|value| value.new_value.as_f64())
+    }
+}
+
+fn apply_collection_change(db: &Database, entry: &ChangelogEntry) {
+    use zoro_db::queries::collections;
+    if entry.operation == Operation::Delete {
+        let _ = collections::delete_collection(&db.conn, &entry.entity_id);
+        return;
+    }
+    let Some(changes) = entry.field_changes.as_ref().map(Fields) else {
+        return;
+    };
+    let id = &entry.entity_id;
+    if entry.operation == Operation::Create {
+        let existing = db.conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM collections WHERE id=?1)",
+            [id],
+            |row| row.get::<_, bool>(0),
+        );
+        match existing {
+            Ok(true) => {}
+            Ok(false) => {
+                if let Err(error) = collections::create_collection_with_id(
+                    &db.conn,
+                    id,
+                    changes.string("name").unwrap_or("Untitled"),
+                    changes.string("parent_id"),
+                    changes.string("description"),
+                ) {
+                    warn!(%error,id,"Could not apply remote collection create");
+                }
+            }
+            Err(error) => warn!(%error,id,"Could not look up remote collection"),
+        }
+    } else {
+        let _ = collections::update_collection(
+            &db.conn,
+            id,
+            changes.string("name"),
+            changes.nullable_string("parent_id"),
+            changes.nullable_string("description"),
+            changes.integer("position").map(|v| v as i32),
+        );
+    }
+}
+
+fn apply_tag_change(db: &Database, entry: &ChangelogEntry) {
+    use zoro_db::queries::tags;
+    if entry.operation == Operation::Delete {
+        let _ = tags::delete_tag(&db.conn, &entry.entity_id);
+        return;
+    }
+    let Some(changes) = entry.field_changes.as_ref().map(Fields) else {
+        return;
+    };
+    let id = &entry.entity_id;
+    if entry.operation == Operation::Create {
+        let existing = db.conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM tags WHERE id=?1)",
+            [id],
+            |row| row.get::<_, bool>(0),
+        );
+        match existing {
+            Ok(true) => {}
+            Ok(false) => {
+                if let Err(error) = tags::create_tag_with_id(
+                    &db.conn,
+                    id,
+                    changes.string("name").unwrap_or("unnamed"),
+                    changes.string("color"),
+                ) {
+                    warn!(%error,id,"Could not apply remote tag create");
+                }
+            }
+            Err(error) => warn!(%error,id,"Could not look up remote tag"),
+        }
+    } else {
+        let _ = tags::update_tag(
+            &db.conn,
+            id,
+            changes.string("name"),
+            changes.nullable_string("color"),
+        );
+    }
+}
+
+fn apply_association(db: &Database, entry: &ChangelogEntry) {
+    use zoro_db::queries::{collections, tags};
+    let Some(changes) = entry.field_changes.as_ref().map(Fields) else {
+        return;
+    };
+    let Some(id) = changes.string("paper_id") else {
+        return;
+    };
+    match (&entry.entity_type, &entry.operation) {
+        (EntityType::PaperCollection, Operation::Create) => {
+            if let Some(cid) = changes.string("collection_id") {
+                let _ = collections::add_paper_to_collection(&db.conn, id, cid);
+            }
+        }
+        (EntityType::PaperCollection, Operation::Delete) => {
+            if let Some(cid) = changes.string("collection_id") {
+                let _ = collections::remove_paper_from_collection(&db.conn, id, cid);
+            }
+        }
+        (EntityType::PaperTag, Operation::Create) => {
+            if let Some(name) = changes.string("tag_name") {
+                let _ = tags::add_tag_to_paper(&db.conn, id, name, "sync");
+            }
+        }
+        (EntityType::PaperTag, Operation::Delete) => {
+            if let Some(name) = changes.string("tag_name") {
+                let _ = tags::remove_tag_from_paper(&db.conn, id, name);
+            }
+        }
+        _ => {}
+    }
+}
+fn apply_reader_change(db: &Database, entry: &ChangelogEntry) {
+    let Some(changes) = entry.field_changes.as_ref().map(Fields) else {
+        return;
+    };
+    let modified = changes.string("modified_date").unwrap_or(&entry.timestamp);
+    match zoro_db::queries::reader_state::apply_remote_reader_state(
+        &db.conn,
+        &entry.entity_id,
+        changes.float("scroll_position"),
+        changes.float("scale"),
+        modified,
+    ) {
+        Ok(true) => {}
+        Ok(false) => {
+            debug!(paper_id=%entry.entity_id,"Skipping reader state update: local is newer")
+        }
+        Err(error) => warn!(%error,paper_id=%entry.entity_id,"Could not apply remote reader state"),
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Utility functions
 // ---------------------------------------------------------------------------
@@ -1302,5 +1303,166 @@ fn parse_operation(s: &str) -> Operation {
         "update" => Operation::Update,
         "delete" => Operation::Delete,
         _ => Operation::Update,
+    }
+}
+
+#[cfg(test)]
+mod replay_tests {
+    use super::*;
+    use zoro_db::queries::{collections, papers, reader_state, tags};
+
+    fn engine() -> SyncEngine {
+        SyncEngine::new(
+            WebDavClient::new("http://127.0.0.1:9/", "", "", None).unwrap(),
+            "/",
+            "test",
+            "Test",
+        )
+    }
+
+    fn change(
+        kind: EntityType,
+        id: &str,
+        operation: Operation,
+        fields: serde_json::Value,
+        timestamp: &str,
+    ) -> ChangelogEntry {
+        ChangelogEntry {
+            id: format!("event-{id}"),
+            sequence: 1,
+            device_id: "remote".into(),
+            entity_type: kind,
+            entity_id: id.into(),
+            operation,
+            field_changes: Some(
+                fields
+                    .as_object()
+                    .unwrap()
+                    .iter()
+                    .map(|(k, v)| {
+                        (
+                            k.clone(),
+                            FieldChange {
+                                old_value: None,
+                                new_value: v.clone(),
+                                modified_date: None,
+                            },
+                        )
+                    })
+                    .collect(),
+            ),
+            file_info: None,
+            timestamp: timestamp.into(),
+        }
+    }
+
+    #[test]
+    fn test_remote_paper_create_replay_update_and_delete_uses_remote_id() {
+        let db = Database::open_in_memory().unwrap();
+        let engine = engine();
+        let created = change(
+            EntityType::Paper,
+            "remote-paper",
+            Operation::Create,
+            serde_json::json!({"slug":"paper","title":"Remote"}),
+            "2026-01-01T00:00:00Z",
+        );
+        engine.apply_changelog_entry(&db, &created).unwrap();
+        engine.apply_changelog_entry(&db, &created).unwrap();
+        assert_eq!(papers::count_papers(&db.conn).unwrap(), 1);
+        let paper = papers::get_paper(&db.conn, "remote-paper").unwrap();
+        assert_eq!(paper.dir_path, "papers/paper");
+        let update = change(
+            EntityType::Paper,
+            "remote-paper",
+            Operation::Update,
+            serde_json::json!({"title":"Updated"}),
+            "2026-01-02T00:00:00Z",
+        );
+        engine.apply_changelog_entry(&db, &update).unwrap();
+        assert_eq!(
+            papers::get_paper(&db.conn, "remote-paper").unwrap().title,
+            "Updated"
+        );
+        let delete = change(
+            EntityType::Paper,
+            "remote-paper",
+            Operation::Delete,
+            serde_json::json!({}),
+            "2026-01-03T00:00:00Z",
+        );
+        engine.apply_changelog_entry(&db, &delete).unwrap();
+        assert_eq!(papers::count_papers(&db.conn).unwrap(), 0);
+    }
+
+    #[test]
+    fn test_remote_collection_tag_replay_and_association_use_stable_ids() {
+        let db = Database::open_in_memory().unwrap();
+        let engine = engine();
+        let paper: papers::CreatePaperInput = serde_json::from_value(
+            serde_json::json!({"slug":"p","title":"Paper","dir_path":"papers/p"}),
+        )
+        .unwrap();
+        let paper = papers::insert_paper(&db.conn, &paper).unwrap();
+        let col = change(
+            EntityType::Collection,
+            "remote-collection",
+            Operation::Create,
+            serde_json::json!({"name":"Circuits"}),
+            "2026-01-01T00:00:00Z",
+        );
+        let tag = change(
+            EntityType::Tag,
+            "remote-tag",
+            Operation::Create,
+            serde_json::json!({"name":"Analog"}),
+            "2026-01-01T00:00:00Z",
+        );
+        for item in [&col, &tag, &col, &tag] {
+            engine.apply_changelog_entry(&db, item).unwrap();
+        }
+        let assoc = change(
+            EntityType::PaperCollection,
+            "remote-assoc",
+            Operation::Create,
+            serde_json::json!({"paper_id":paper.id,"collection_id":"remote-collection"}),
+            "2026-01-01T00:00:00Z",
+        );
+        engine.apply_changelog_entry(&db, &assoc).unwrap();
+        let rows = collections::get_collections_for_paper(&db.conn, &paper.id).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].id, "remote-collection");
+        assert_eq!(tags::list_tags(&db.conn).unwrap()[0].id, "remote-tag");
+        assert_eq!(collections::list_collections(&db.conn).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn test_reader_state_remote_timestamp_and_monotonic_replay() {
+        let db = Database::open_in_memory().unwrap();
+        let engine = engine();
+        let paper: papers::CreatePaperInput = serde_json::from_value(
+            serde_json::json!({"slug":"state","title":"State","dir_path":"papers/state"}),
+        )
+        .unwrap();
+        let paper = papers::insert_paper(&db.conn, &paper).unwrap();
+        for (scroll, date) in [
+            (1.0, "2026-01-01T00:00:00Z"),
+            (3.0, "2026-01-03T00:00:00Z"),
+            (2.0, "2026-01-02T00:00:00Z"),
+        ] {
+            let entry = change(
+                EntityType::ReaderState,
+                &paper.id,
+                Operation::Update,
+                serde_json::json!({"scroll_position":scroll,"scale":1.5,"modified_date":date}),
+                date,
+            );
+            engine.apply_changelog_entry(&db, &entry).unwrap();
+        }
+        let state = reader_state::get_reader_state(&db.conn, &paper.id)
+            .unwrap()
+            .unwrap();
+        assert_eq!(state.scroll_position, Some(3.0));
+        assert_eq!(state.modified_date, "2026-01-03T00:00:00Z");
     }
 }

@@ -86,7 +86,16 @@ pub struct PaperFilter {
 }
 
 pub fn insert_paper(conn: &Connection, input: &CreatePaperInput) -> Result<PaperRow, DbError> {
-    let id = Uuid::new_v4().to_string();
+    insert_paper_with_id(conn, input, &Uuid::new_v4().to_string())
+}
+
+/// Remote sync must keep the originating stable ID so subsequent changes
+/// and associations address exactly the same paper.
+pub fn insert_paper_with_id(
+    conn: &Connection,
+    input: &CreatePaperInput,
+    id: &str,
+) -> Result<PaperRow, DbError> {
     let now = chrono::Utc::now().to_rfc3339();
     let added = input.added_date.as_deref().unwrap_or(&now);
 
@@ -116,7 +125,7 @@ pub fn insert_paper(conn: &Connection, input: &CreatePaperInput) -> Result<Paper
         ],
     )?;
 
-    get_paper(conn, &id)
+    get_paper(conn, id)
 }
 
 /// Generate a unique slug for a paper. If `base_slug` already exists, try
