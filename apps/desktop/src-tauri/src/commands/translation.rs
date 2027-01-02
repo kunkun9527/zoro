@@ -4,9 +4,8 @@
 
 use crate::AppState;
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, State};
 use zoro_core::ai_config_patch::UpdateAiConfigInput;
-use zoro_db::queries::attachments;
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -612,155 +611,101 @@ pub async fn reset_translation_prompts(state: State<'_, AppState>) -> Result<(),
 /// If the command is already an absolute path we just check it exists.
 fn resolve_command_path(cmd: &str) -> Option<std::path::PathBuf> {
     let path = std::path::Path::new(cmd);
-
-    // Already absolute – just verify it exists
     if path.is_absolute() {
-        if path.exists() {
-            return Some(path.to_path_buf());
-        }
-        return None;
+        return path.exists().then(|| path.to_path_buf());
     }
+    resolve_relative_command(cmd)
+}
 
-    #[cfg(windows)]
-    {
-        // On Windows, use `where` to locate the command on PATH
-        if let Ok(output) = std::process::Command::new("where").arg(cmd).output() {
-            if output.status.success() {
-                // `where` may return multiple lines; take the first one
-                let out = String::from_utf8_lossy(&output.stdout);
-                if let Some(first_line) = out.lines().next() {
-                    let p = first_line.trim().to_string();
-                    if !p.is_empty() {
-                        return Some(std::path::PathBuf::from(p));
-                    }
-                }
-            }
-        }
+/// Successful locator output is parsed once. Windows where reports multiple
+/// candidates and the existing contract chooses the first; Unix which uses
+/// the complete trimmed stdout.
+fn locator_path(
+    output: std::io::Result<std::process::Output>,
+    first_line: bool,
+) -> Option<std::path::PathBuf> {
+    let output = output.ok().filter(|output| output.status.success())?;
+    let text = String::from_utf8_lossy(&output.stdout);
+    let value = if first_line {
+        text.lines().next()?.trim()
+    } else {
+        text.trim()
+    };
+    (!value.is_empty()).then(|| std::path::PathBuf::from(value))
+}
 
-        // Also try with common extensions appended (.exe, .cmd, .bat)
-        for ext in &[".exe", ".cmd", ".bat"] {
-            let cmd_with_ext = format!("{}{}", cmd, ext);
-            if let Ok(output) = std::process::Command::new("where")
-                .arg(&cmd_with_ext)
-                .output()
-            {
-                if output.status.success() {
-                    let out = String::from_utf8_lossy(&output.stdout);
-                    if let Some(first_line) = out.lines().next() {
-                        let p = first_line.trim().to_string();
-                        if !p.is_empty() {
-                            return Some(std::path::PathBuf::from(p));
-                        }
-                    }
-                }
-            }
-        }
+fn first_existing(candidates: impl IntoIterator<Item = String>) -> Option<std::path::PathBuf> {
+    candidates
+        .into_iter()
+        .map(std::path::PathBuf::from)
+        .find(|path| path.exists())
+}
 
-        // Probe well-known Windows locations where pip / pipx / uv install tools
-        let userprofile = std::env::var("USERPROFILE").unwrap_or_default();
-        let localappdata = std::env::var("LOCALAPPDATA").unwrap_or_default();
-        let candidates = [
-            format!(
-                "{}\\AppData\\Local\\Programs\\Python\\Scripts\\{}.exe",
-                userprofile, cmd
-            ),
-            format!("{}\\Programs\\Python\\Scripts\\{}.exe", localappdata, cmd),
-            format!(
-                "{}\\AppData\\Roaming\\Python\\Scripts\\{}.exe",
-                userprofile, cmd
-            ),
-            format!("{}\\.local\\bin\\{}.exe", userprofile, cmd),
-            format!("{}\\.cargo\\bin\\{}.exe", userprofile, cmd),
-            // pipx default install location
-            format!(
-                "{}\\pipx\\venvs\\{}\\Scripts\\{}.exe",
-                localappdata, cmd, cmd
-            ),
-            // uv tool install location
-            format!("{}\\uv\\tools\\{}\\Scripts\\{}.exe", localappdata, cmd, cmd),
-        ];
-        for c in &candidates {
-            let p = std::path::PathBuf::from(c);
-            if p.exists() {
-                return Some(p);
-            }
-        }
+#[cfg(windows)]
+fn resolve_relative_command(cmd: &str) -> Option<std::path::PathBuf> {
+    let located = std::iter::once(cmd.to_string())
+        .chain([".exe", ".cmd", ".bat"].map(|ext| format!("{cmd}{ext}")))
+        .find_map(|candidate| {
+            locator_path(
+                std::process::Command::new("where").arg(candidate).output(),
+                true,
+            )
+        });
+    if located.is_some() {
+        return located;
     }
+    let userprofile = std::env::var("USERPROFILE").unwrap_or_default();
+    let localappdata = std::env::var("LOCALAPPDATA").unwrap_or_default();
+    first_existing([
+        format!(r"{userprofile}\AppData\Local\Programs\Python\Scripts\{cmd}.exe"),
+        format!(r"{localappdata}\Programs\Python\Scripts\{cmd}.exe"),
+        format!(r"{userprofile}\AppData\Roaming\Python\Scripts\{cmd}.exe"),
+        format!(r"{userprofile}\.local\bin\{cmd}.exe"),
+        format!(r"{userprofile}\.cargo\bin\{cmd}.exe"),
+        format!(r"{localappdata}\pipx\venvs\{cmd}\Scripts\{cmd}.exe"),
+        format!(r"{localappdata}\uv\tools\{cmd}\Scripts\{cmd}.exe"),
+    ])
+}
 
-    #[cfg(not(windows))]
-    {
-        // First, try the current (restricted) process PATH
-        if let Ok(output) = std::process::Command::new("which").arg(cmd).output() {
-            if output.status.success() {
-                let p = String::from_utf8_lossy(&output.stdout).trim().to_string();
-                if !p.is_empty() {
-                    return Some(std::path::PathBuf::from(p));
-                }
-            }
-        }
-
-        // Ask the user's login shell for PATH and re-try `which`
-        let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".to_string());
-        if let Ok(output) = std::process::Command::new(&shell)
-            .arg("-lc")
-            .arg("which \"$1\"")
-            .arg("zoro-which")
-            .arg(cmd)
-            .output()
-        {
-            if output.status.success() {
-                let p = String::from_utf8_lossy(&output.stdout).trim().to_string();
-                if !p.is_empty() {
-                    return Some(std::path::PathBuf::from(p));
-                }
-            }
-        }
-
-        // Probe well-known locations where uv / pipx typically install tools
-        let home = std::env::var("HOME").unwrap_or_default();
-        let candidates = [
-            format!("{}/.local/bin/{}", home, cmd),
-            format!("{}/.cargo/bin/{}", home, cmd),
-            format!("/usr/local/bin/{}", cmd),
-            format!("/opt/homebrew/bin/{}", cmd),
-        ];
-        for c in &candidates {
-            let p = std::path::PathBuf::from(c);
-            if p.exists() {
-                return Some(p);
-            }
-        }
+#[cfg(not(windows))]
+fn resolve_relative_command(cmd: &str) -> Option<std::path::PathBuf> {
+    if let Some(path) = locator_path(std::process::Command::new("which").arg(cmd).output(), false) {
+        return Some(path);
     }
-
-    None
+    let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".to_string());
+    if let Some(path) = locator_path(
+        std::process::Command::new(&shell)
+            .args(["-lc", "which \"$1\"", "zoro-which", cmd])
+            .output(),
+        false,
+    ) {
+        return Some(path);
+    }
+    let home = std::env::var("HOME").unwrap_or_default();
+    first_existing([
+        format!("{home}/.local/bin/{cmd}"),
+        format!("{home}/.cargo/bin/{cmd}"),
+        format!("/usr/local/bin/{cmd}"),
+        format!("/opt/homebrew/bin/{cmd}"),
+    ])
 }
 
 /// Get the full shell PATH from the user's login shell.
-/// This is needed because GUI apps on macOS don't inherit the user's PATH.
-/// On Windows, GUI apps already inherit the user's PATH, so we just return it.
 fn get_shell_path() -> Option<String> {
     #[cfg(windows)]
     {
-        // On Windows, the PATH is inherited from the user's environment
         std::env::var("PATH").ok()
     }
-
     #[cfg(not(windows))]
     {
         let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".to_string());
-        if let Ok(output) = std::process::Command::new(&shell)
-            .arg("-lc")
-            .arg("echo $PATH")
+        let output = std::process::Command::new(&shell)
+            .args(["-lc", "echo $PATH"])
             .output()
-        {
-            if output.status.success() {
-                let p = String::from_utf8_lossy(&output.stdout).trim().to_string();
-                if !p.is_empty() {
-                    return Some(p);
-                }
-            }
-        }
-        None
+            .ok()
+            .filter(|output| output.status.success())?;
+        let value = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        (!value.is_empty()).then_some(value)
     }
 }
 
@@ -817,31 +762,11 @@ pub async fn test_babeldoc(state: State<'_, AppState>) -> Result<String, String>
     }
 }
 
-/// Map the app's native_lang code to PDF translation server's --lang-out value.
-fn babeldoc_lang_out(native_lang: &str) -> &str {
-    match native_lang {
-        "zh" => "zh-CN",
-        "en" => "en",
-        "ja" => "ja",
-        "ko" => "ko",
-        "es" => "es",
-        "fr" => "fr",
-        "de" => "de",
-        "pt" => "pt",
-        "ru" => "ru",
-        "ar" => "ar",
-        "it" => "it",
-        "vi" => "vi",
-        "th" => "th",
-        "id" => "id",
-        "hi" => "hi",
-        other => other,
-    }
-}
+mod pdf_job;
 
 /// Translate a paper's PDF using the external PDF translation server.
-/// Spawns babeldoc as a separate subprocess (AGPL isolation) and emits
-/// background-task events for progress tracking.
+/// The command snapshots settings and dispatches a task-local job; storage,
+/// launch, validation and registration are owned by their respective stages.
 #[tauri::command]
 pub async fn translate_pdf(
     state: State<'_, AppState>,
@@ -849,373 +774,13 @@ pub async fn translate_pdf(
     paper_id: String,
     pdf_filename: Option<String>,
 ) -> Result<(), String> {
-    let (
-        pdf_path,
-        paper_dir,
-        paper_title,
-        native_lang,
-        pdf_cfg,
-        ai_base_url,
-        ai_api_key,
-        ai_model,
-        full_ai,
-        context_source,
-        has_translation,
-    ) = {
-        let config = state
-            .config
-            .lock()
-            .map_err(|e| format!("Config lock error: {}", e))?
-            .clone();
-
-        if !config.ai.pdf_translation.enabled {
-            return Err(
-                "PDF translation is not enabled. Enable it in Settings > AI / Translation.".into(),
-            );
-        }
-
-        let native_lang = config.general.native_lang.clone();
-        if native_lang.is_empty() {
-            return Err(
-                "Native language not configured. Set it in Settings > AI / Translation.".into(),
-            );
-        }
-
-        let db = state
-            .db
-            .lock()
-            .map_err(|e| format!("DB lock error: {}", e))?;
-        let row = zoro_db::queries::papers::get_paper(&db.conn, &paper_id)
-            .map_err(|e| format!("{}", e))?;
-        let paper_dir = state.data_dir.join("library").join(&row.dir_path);
-        let paper_title = row.title.clone();
-        let context_source = format!(
-            "Title: {}\nAbstract: {}",
-            row.title,
-            row.abstract_text.as_deref().unwrap_or("")
-        );
-
-        // Find the PDF to translate.
-        // If a specific filename is given, resolve it; otherwise fall back to
-        // paper.pdf, then the first available PDF attachment.
-        let pdf_path = if let Some(ref fname) = pdf_filename {
-            // Try root-level first (e.g. paper.pdf), then attachments/ subdir
-            let root = paper_dir.join(fname);
-            if root.exists() {
-                root
-            } else {
-                let att = paper_dir.join("attachments").join(fname);
-                if att.exists() {
-                    att
-                } else {
-                    return Err(format!("PDF file not found: {}", fname));
-                }
-            }
-        } else {
-            let default_path = paper_dir.join("paper.pdf");
-            if default_path.exists() {
-                default_path
-            } else {
-                let mut found: Option<std::path::PathBuf> = None;
-                if let Ok(atts) = attachments::get_paper_attachments(&db.conn, &paper_id) {
-                    for att in &atts {
-                        if att.file_type == "pdf" {
-                            let att_path = paper_dir.join(&att.relative_path);
-                            if att_path.exists() {
-                                found = Some(att_path);
-                                break;
-                            }
-                        }
-                    }
-                }
-                found.ok_or_else(|| "No PDF file found for this paper.".to_string())?
-            }
-        };
-
-        let legacy_translation = std::fs::read_dir(&paper_dir).ok().is_some_and(|entries| {
-            entries.flatten().any(|e| {
-                let name = e.file_name();
-                let name = name.to_string_lossy();
-                if e.file_type().is_ok_and(|kind| kind.is_dir())
-                    && name.starts_with("_babeldoc_job_")
-                {
-                    return true;
-                }
-                let stem = pdf_path
-                    .file_stem()
-                    .and_then(|s| s.to_str())
-                    .unwrap_or("paper");
-                let prefix = format!("{stem}.");
-                name.strip_prefix(&prefix)
-                    .and_then(|x| x.strip_suffix(".pdf"))
-                    .is_some_and(|x| !x.is_empty())
-            })
-        });
-        let has_translation = legacy_translation
-            || attachments::get_paper_attachments(&db.conn, &paper_id)
-                .map_err(|e| e.to_string())?
-                .iter()
-                .any(|a| a.source == "pdf-translation");
-        let pdf_cfg = config.ai.pdf_translation.clone();
-        // Resolve the correct provider base_url/api_key for the current model
-        let resolved_ai = config.ai.resolve_for_model(&config.ai.model);
-        let ai_base_url = resolved_ai.base_url.clone();
-        let ai_api_key = resolved_ai.api_key.clone();
-        let ai_model = resolved_ai.model.clone();
-
-        (
-            pdf_path,
-            paper_dir,
-            paper_title,
-            native_lang,
-            pdf_cfg,
-            ai_base_url,
-            ai_api_key,
-            ai_model,
-            config.ai.clone(),
-            context_source,
-            has_translation,
-        )
-    };
-
-    let pdf_path = pdf_path.canonicalize().map_err(|e| e.to_string())?;
-    let paper_dir = paper_dir.canonicalize().map_err(|e| e.to_string())?;
-    if !pdf_path.starts_with(&paper_dir) || !pdf_path.is_file() {
-        return Err("Source PDF must be an existing file inside the paper directory".into());
-    }
-    let lang_out = babeldoc_lang_out(&native_lang).to_string();
-    let source_stem = pdf_path
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or("paper");
-    let task_uuid = uuid::Uuid::new_v4().simple().to_string();
-    let safe_language = native_lang
-        .chars()
-        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
-        .collect::<String>();
-    let output_filename = format!("{source_stem}.{safe_language}_{task_uuid}.pdf");
-
-    let (api_key, base_url, model) = if pdf_cfg.use_ai_config {
-        (ai_api_key, ai_base_url, ai_model)
-    } else {
-        (
-            pdf_cfg.custom_api_key.clone(),
-            pdf_cfg.custom_base_url.clone(),
-            pdf_cfg.custom_model.clone(),
-        )
-    };
-
-    if api_key.is_empty() || base_url.is_empty() || model.is_empty() {
-        return Err(
-            "AI API not configured for PDF translation. Set API key, base URL, and model.".into(),
-        );
-    }
-
-    use zoro_metadata::translation_job::{
-        bounded_tail, collect_secret_values, find_translated_pdf, parse_extra_argv,
-        pdf_glossary_options, redact_tail, redacted_args, with_pdf_cache_policy,
-    };
-    let extra = pdf_cfg
-        .extra_argv
-        .clone()
-        .map(Ok)
-        .unwrap_or_else(|| parse_extra_argv(&pdf_cfg.extra_args))?;
-    let glossary_options = pdf_glossary_options(extra)?;
-    let mut external_terms = Vec::new();
-    for filename in &glossary_options.files {
-        let content = std::fs::read_to_string(filename)
-            .map_err(|e| format!("Could not read user glossary {filename}: {e}"))?;
-        external_terms.extend(zoro_core::research::babel_terms_from_csv(
-            &content, &lang_out,
-        )?);
-    }
-    let debug_mode = state.debug_mode.load(std::sync::atomic::Ordering::Relaxed);
-    let extra = with_pdf_cache_policy(
-        glossary_options.extra.clone(),
-        has_translation || debug_mode,
-    );
-    let http_client = state.http_client.clone();
-    let pid = paper_id.clone();
-    let task_id = format!("pdf-translate-{task_uuid}");
-    let cmd = pdf_cfg.babeldoc_command.clone();
-    let qps = pdf_cfg.qps;
-    let db_handle = state.db.clone();
+    let job = pdf_job::PdfJob::prepare(&state, paper_id, pdf_filename.as_deref())?;
     let activity = crate::desktop::PdfActivity::begin(&app)?;
     tokio::spawn(async move {
         let _activity = activity;
-        let notify = |status: &str, message: &str| {
-            let _ = app.emit(
-                "background-task",
-                serde_json::json!({
-                    "task_id": task_id, "paper_id": pid, "paper_title": paper_title,
-                    "task_type": "pdf-translation", "status": status, "message": message,
-                }),
-            );
-        };
-        notify("running", "Starting PDF translation…");
-        let temp_out = paper_dir.join(format!("_babeldoc_job_{task_uuid}"));
-        let result: Result<String, String> = async {
-            use sha2::{Digest, Sha256};
-            use std::process::Stdio;
-            std::fs::create_dir(&temp_out).map_err(|e| e.to_string())?;
-            // Snapshot the actual source so a concurrent agent edit cannot change the job input.
-            let snapshot = temp_out.join(pdf_path.file_name().ok_or("Missing source name")?);
-            std::fs::copy(&pdf_path,&snapshot).map_err(|e| e.to_string())?;
-            let source_digest = file_sha256(&snapshot)?;
-            let resolved_cmd = resolve_command_path(&cmd).ok_or("PDF translation executable not found")?;
-            let shell_path = get_shell_path();
-            let mut version_command = tokio::process::Command::new(&resolved_cmd);
-            if let Some(path) = &shell_path { version_command.env("PATH",path); }
-            version_command.arg("--version").kill_on_drop(true);
-            let engine_version = match tokio::time::timeout(std::time::Duration::from_secs(10),version_command.output()).await {
-                Ok(Ok(out)) if out.status.success() => String::from_utf8_lossy(&out.stdout).trim().chars().take(160).collect::<String>(),
-                _ => "unknown".into(),
-            };
-            let preview_prefs={let db=db_handle.lock().map_err(|e|e.to_string())?;zoro_db::queries::research::prefs(&db.conn).map_err(|e|e.to_string())?};
-            let preflight_source=if preview_prefs.preflight_pdf {
-                let sample=snapshot.clone();
-                let text=tokio::task::spawn_blocking(move||{
-                    let doc=lopdf::Document::load(sample).ok()?;
-                    let pages:Vec<u32>=doc.get_pages().keys().copied().take(3).collect();
-                    doc.extract_text(&pages).ok()
-                }).await.ok().flatten().unwrap_or_default();
-                format!("{context_source}\nSource SHA-256: {source_digest}\n{}",text.chars().take(12000).collect::<String>())
-            }else{context_source.clone()};
-            let mut workflow=super::research::prepare_context(&db_handle,&http_client,&full_ai,Some(&pid),&native_lang,&preflight_source,true).await?;
-            workflow.terms=zoro_core::research::merge_terms([external_terms,workflow.terms]);
-            let glossary_path=temp_out.join("glossary.csv");
-            let has_glossary=!workflow.terms.is_empty();
-            if has_glossary {std::fs::write(&glossary_path,zoro_core::research::glossary_csv(&workflow.terms)?).map_err(|e|e.to_string())?;}
-            let term_model=if workflow.prefs.term_extraction_model.is_empty(){glossary_options.term_model.clone()}else{Some(workflow.prefs.term_extraction_model.clone())};
-            let save_extracted=workflow.prefs.save_auto_extracted_glossary||glossary_options.save_extracted;
-            let output_dir = temp_out.join("output");
-            std::fs::create_dir(&output_dir).map_err(|e| e.to_string())?;
-            let bridge_token = uuid::Uuid::new_v4().to_string();
-            let bridge = zoro_llm_proxy::pdf_translation::PdfTranslationBridge::start(
-                http_client.clone(), &base_url, api_key.clone(), bridge_token.clone(), workflow.prefs.quality
-            ).await?;
-            let mut command = tokio::process::Command::new(&resolved_cmd);
-            // Ensure a user's HTTP proxy cannot intercept task-local requests.
-            let no_proxy = std::env::var("NO_PROXY").or_else(|_|std::env::var("no_proxy")).unwrap_or_default();
-            let no_proxy = format!("{no_proxy},127.0.0.1,localhost");
-            command.env("NO_PROXY",&no_proxy).env("no_proxy",&no_proxy).env_remove("OPENAI_API_KEY");
-            if let Some(path) = shell_path { command.env("PATH",path); }
-            command.env("COLUMNS","9999").arg("--openai")
-                .arg("--openai-model").arg(&model)
-                .args(bridge.child_args())
-                .arg("--files").arg(&snapshot)
-                .arg("--output").arg(&output_dir)
-                .arg("--lang-out").arg(&lang_out)
-                .arg("--qps").arg(qps.to_string())
-                .arg("--watermark-output-mode").arg("no_watermark")
-                .arg("--no-dual")
-                .args(&extra);
-            if has_glossary {
-                // The CLI splits glossary-files by comma. Use a relative,
-                // task-local file name so even Windows paths with commas work.
-                if glossary_path.to_string_lossy().contains(',') {command.current_dir(&temp_out).arg("--glossary-files").arg("glossary.csv");}else{command.arg("--glossary-files").arg(&glossary_path);}
-            }
-            if let Some(model)=&term_model {if !model.trim().is_empty(){command.arg("--openai-term-extraction-model").arg(model);}}
-            if save_extracted{command.arg("--save-auto-extracted-glossary");}
-            if debug_mode { command.arg("--debug"); }
-            // Never log the argv, stdout or stderr before scrubbing. Unknown engine
-            // flags may carry secrets, so only an exit code and sanitized tail escape.
-            let mut secrets = collect_secret_values(&extra);
-            secrets.push(api_key.clone());
-            secrets.push(base_url.clone());
-            secrets.push(bridge_token);
-            let mut child = command.stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true)
-                .spawn().map_err(|e| format!("Failed to run PDF translation server: {e}"))?;
-            let out = child.stdout.take().ok_or("Missing stdout")?;
-            let err = child.stderr.take().ok_or("Missing stderr")?;
-            let (status, _, tail) = tokio::join!(child.wait(), bounded_tail(out), bounded_tail(err));
-            let bridge_stats = bridge.stats();
-            drop(bridge);
-            let status = status.map_err(|e| e.to_string())?;
-            if !status.success() {
-                return Err(format!("PDF translator exited: {status}; {}", redact_tail(&tail, &secrets)));
-            }
-            let candidate = find_translated_pdf(&output_dir).ok_or("No unique monolingual translated PDF in job output")?;
-            let a = snapshot.clone(); let b = candidate.clone();
-            let lang = lang_out.clone();
-            let mut quality = tokio::task::spawn_blocking(move || zoro_metadata::pdf_quality::inspect_translation(&a,&b,&lang)).await.map_err(|e| e.to_string())?;
-            if bridge_stats.incomplete_requests > 0 && quality.verdict != zoro_metadata::pdf_quality::Verdict::Invalid {
-                quality.verdict = zoro_metadata::pdf_quality::Verdict::Suspect;
-                quality.reasons.push(format!("{} provider requests exhausted retries; some text may be untranslated / 部分段落可能未译，请重译",bridge_stats.incomplete_requests));
-            }
-            let config_fingerprint = format!("{:x}", Sha256::digest(serde_json::to_vec(&(&model,&lang_out,qps,debug_mode,redacted_args(&extra),&workflow.terms,&term_model,save_extracted,workflow.prefs.quality,has_translation)).map_err(|e| e.to_string())?));
-            let output_filename = if matches!(quality.verdict, zoro_metadata::pdf_quality::Verdict::Unchecked | zoro_metadata::pdf_quality::Verdict::Suspect) {
-                output_filename.replace(&task_uuid,&format!("unchecked_{task_uuid}"))
-            } else { output_filename.clone() };
-            let output_path = paper_dir.join(&output_filename);
-            let provenance = serde_json::json!({
-                "task_id":task_id,"source_sha256": source_digest,"source_path": pdf_path.strip_prefix(&paper_dir).ok().map(|p|p.to_string_lossy().into_owned()), "engine_path":resolved_cmd.to_string_lossy(),
-                "engine_version":redact_tail(engine_version.as_bytes(),&secrets),"config_fingerprint":config_fingerprint,
-                "artifact_type":"mono","quality":quality,"translation_proxy":bridge_stats,"ignore_cache":extra.iter().any(|a|a=="--ignore-cache"),"workflow_warnings":workflow.degradation,"output":output_filename,
-            });
-            std::fs::write(temp_out.join("provenance.json"),serde_json::to_vec_pretty(&provenance).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;
-            use zoro_metadata::pdf_quality::Verdict;
-            if quality.verdict == Verdict::Invalid || quality.severe_structure_damage {
-                return Err(format!("Candidate rejected: {}. Original and previous translations are retained.", quality.reasons.join("; ")));
-            }
-            if file_sha256(&pdf_path)? != source_digest {
-                return Err("Original changed during translation; candidate retained".into());
-            }
-            // Versioned final names never replace an open or previously verified file.
-            // Register only after the exact candidate exists; preserve output on any failure.
-            let db = db_handle.lock().map_err(|e| format!("DB lock error: {e}"))?;
-            zoro_storage::paper_dir::publish_translation(&db,&pid,&candidate,&output_path,&provenance.to_string()).map_err(|e| e.to_string())?;
-            if save_extracted {
-                let mut candidates=Vec::new();
-                if let Ok(entries)=std::fs::read_dir(&output_dir) {
-                    for entry in entries.flatten() {
-                        if entry.file_type().is_ok_and(|kind|kind.is_file()) && entry.file_name().to_string_lossy().ends_with(".glossary.csv"){
-                            match std::fs::read_to_string(entry.path()).map_err(|e|e.to_string()).and_then(|data|zoro_core::research::babel_extracted_terms_from_csv(&data,&lang_out)){
-                                Ok((terms,skipped))=>{candidates.extend(terms);if skipped>0{tracing::warn!(skipped,"Skipped malformed extracted glossary rows; other candidates retained");}},
-                                Err(error)=>tracing::warn!(%error,"Could not parse extracted glossary; translated PDF retained"),
-                            }
-                        }
-                    }
-                }
-                if let Err(error)=zoro_db::queries::research::add_pending(&db.conn,&pid,&native_lang,&candidates){tracing::warn!(%error,"Could not register extracted terms; PDF retained");}
-            }
-            let mut quality_message = if !quality.reasons.is_empty() { format!("PDF translation completed with warnings: {}",quality.reasons.join("; ")) }
-                else { "PDF translation completed (structural and available text checks passed)".into() };
-            if bridge_stats.reasoning_fallbacks > 0 || bridge_stats.capability_downgrades > 0 {
-                quality_message.push_str(&format!("; adaptive provider fallback: {} reasoning retries, {} model capability adjustments / 自适应兼容降级",bridge_stats.reasoning_fallbacks,bridge_stats.capability_downgrades));
-            }
-            if !workflow.degradation.is_empty(){quality_message.push_str(&format!("; {}",workflow.degradation.join("; ")));}
-            let _ = app.emit("pdf-translation-complete",serde_json::json!({"paperId":pid,"paperTitle":paper_title,"outputFilename":output_filename,"status":"completed"}));
-            let _ = app.emit("paper-updated", serde_json::json!({"paperId":pid}));
-            // Job directory contains only this specific task. Cleanup after confirmed registration.
-            if let Err(error)=std::fs::remove_dir_all(&temp_out) { tracing::warn!(%error,"Could not remove completed PDF job directory"); }
-            Ok(quality_message)
-        }.await;
-        match result {
-            Ok(message) => notify("completed", &message),
-            Err(error) => notify(
-                "failed",
-                &format!("{error}. Job retained at {}", temp_out.display()),
-            ),
-        }
+        job.run(app).await;
     });
     Ok(())
-}
-
-fn file_sha256(path: &std::path::Path) -> Result<String, String> {
-    use sha2::{Digest, Sha256};
-    use std::io::Read;
-    let mut file = std::fs::File::open(path).map_err(|e| e.to_string())?;
-    let mut hash = Sha256::new();
-    let mut buf = [0; 65536];
-    loop {
-        let n = file.read(&mut buf).map_err(|e| e.to_string())?;
-        if n == 0 {
-            break;
-        }
-        hash.update(&buf[..n]);
-    }
-    Ok(format!("{:x}", hash.finalize()))
 }
 
 // --- Helpers ---
