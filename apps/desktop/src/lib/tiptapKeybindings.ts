@@ -21,10 +21,8 @@ export const ZoroKeymap = Extension.create({
 			(b) => b.scope === "editor" && b.key !== null,
 		);
 
-		const shortcuts: Record<
-			string,
-			(props: { editor: unknown }) => boolean
-		> = {};
+		const shortcuts: Record<string, (props: { editor: unknown }) => boolean> =
+			{};
 
 		for (const binding of editorBindings) {
 			const pmKey = toProseMirrorKey(binding.key!);

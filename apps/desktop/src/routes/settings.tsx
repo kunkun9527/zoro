@@ -10,20 +10,20 @@ import { createPluginSDK } from "@/plugins/PluginManager";
 import { useUiStore } from "@/stores/uiStore";
 import { SlidersHorizontal } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { LabSection } from "./settings/LabSection";
-import { PluginsGeneralSection } from "./settings/PluginsGeneralSection";
 import { AboutSection } from "./settings/AboutSection";
-import { useSettingsModel } from "./settings/useSettingsModel";
-import { GeneralSettings } from "./settings/GeneralSettings";
 import { AiGeneralSettings } from "./settings/AiGeneralSettings";
-import { TranslationSettings } from "./settings/TranslationSettings";
-import { PdfTranslationSettings } from "./settings/PdfTranslationSettings";
 import { ChatSettings } from "./settings/ChatSettings";
-import { ConnectorExportSettings } from "./settings/ConnectorExportSettings";
 import { CliSettings } from "./settings/CliSettings";
-import { SubscriptionSettings } from "./settings/SubscriptionSettings";
-import { StorageSyncSettings } from "./settings/StorageSyncSettings";
+import { ConnectorExportSettings } from "./settings/ConnectorExportSettings";
+import { GeneralSettings } from "./settings/GeneralSettings";
+import { LabSection } from "./settings/LabSection";
+import { PdfTranslationSettings } from "./settings/PdfTranslationSettings";
+import { PluginsGeneralSection } from "./settings/PluginsGeneralSection";
 import { ReaderSettings } from "./settings/ReaderSettings";
+import { StorageSyncSettings } from "./settings/StorageSyncSettings";
+import { SubscriptionSettings } from "./settings/SubscriptionSettings";
+import { TranslationSettings } from "./settings/TranslationSettings";
+import { useSettingsModel } from "./settings/useSettingsModel";
 
 function AdvancedModeButton() {
 	const { t } = useTranslation();
@@ -44,9 +44,18 @@ function AdvancedModeButton() {
 }
 
 export function Settings() {
- const model=useSettingsModel();
- const { activeGroup, activeNav, dynamicNavGroups, pluginSettingsContribs, plugins, section, setSection, t }=model;
- return (
+	const model = useSettingsModel();
+	const {
+		activeGroup,
+		activeNav,
+		dynamicNavGroups,
+		pluginSettingsContribs,
+		plugins,
+		section,
+		setSection,
+		t,
+	} = model;
+	return (
 		<div className="zoro-settings-shell flex h-full w-full">
 			{/* Left sidebar nav */}
 			<nav className="w-52 shrink-0 border-r bg-sidebar p-3 space-y-3 select-none overflow-y-auto">
@@ -99,17 +108,27 @@ export function Settings() {
 
 						{section === "ai-general" && <AiGeneralSettings model={model} />}
 
-						{section === "ai-translation" && <TranslationSettings model={model} />}
-						{section === "ai-pdf-translation" && <PdfTranslationSettings model={model} />}
+						{section === "ai-translation" && (
+							<TranslationSettings model={model} />
+						)}
+						{section === "ai-pdf-translation" && (
+							<PdfTranslationSettings model={model} />
+						)}
 
 						{section === "ai-chat" && <ChatSettings model={model} />}
 
-						{section === "connector-export" && <ConnectorExportSettings model={model} /> }
-{section === "ai-cli" && <CliSettings model={model} />}
+						{section === "connector-export" && (
+							<ConnectorExportSettings model={model} />
+						)}
+						{section === "ai-cli" && <CliSettings model={model} />}
 
-						{section === "subscriptions" && <SubscriptionSettings model={model} />}
+						{section === "subscriptions" && (
+							<SubscriptionSettings model={model} />
+						)}
 
-						{section === "storage-sync" && <StorageSyncSettings model={model} />}
+						{section === "storage-sync" && (
+							<StorageSyncSettings model={model} />
+						)}
 
 						{section === "about" && <AboutSection />}
 

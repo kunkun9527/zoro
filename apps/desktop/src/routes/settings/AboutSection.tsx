@@ -2,11 +2,17 @@
 // Licensed under the AGPL-3.0 license.
 // See LICENSE file in the project root for full license information.
 
-import { Switch } from "@/components/ui/desktop-controls";
 import { Button } from "@/components/ui/button";
+import { Switch } from "@/components/ui/desktop-controls";
 import { Separator } from "@/components/ui/separator";
 import * as commands from "@/lib/commands";
-import { AlertCircle, ArrowUp, CheckCircle, Download, Loader2 } from "lucide-react";
+import {
+	AlertCircle,
+	ArrowUp,
+	CheckCircle,
+	Download,
+	Loader2,
+} from "lucide-react";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { version as appVersion } from "../../../package.json";

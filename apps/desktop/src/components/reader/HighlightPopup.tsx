@@ -75,7 +75,9 @@ export function HighlightPopup({
 									setTimeout(() => setCopied(false), 1500);
 								} catch {
 									try {
-										await navigator.clipboard.writeText(highlight.selectedText!);
+										await navigator.clipboard.writeText(
+											highlight.selectedText!,
+										);
 										setCopied(true);
 										setTimeout(() => setCopied(false), 1500);
 									} catch {

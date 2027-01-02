@@ -6,7 +6,7 @@ import * as commands from "@/lib/commands";
 import { useTabStore } from "@/stores/tabStore";
 import { useUiStore } from "@/stores/uiStore";
 import { listen } from "@tauri-apps/api/event";
-import { writeText, readText } from "@tauri-apps/plugin-clipboard-manager";
+import { readText, writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { open } from "@tauri-apps/plugin-shell";
 import { useEffect } from "react";
 
@@ -273,9 +273,7 @@ export function useMenuEvents() {
 					open("https://zo-ro.org").catch(() => {});
 					break;
 				case "report-issue":
-					open("https://github.com/zo-ro-dev/zoro/issues").catch(
-						() => {},
-					);
+					open("https://github.com/zo-ro-dev/zoro/issues").catch(() => {});
 					break;
 			}
 		});

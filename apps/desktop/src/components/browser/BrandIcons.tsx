@@ -166,7 +166,13 @@ export function WenxinIcon({ size = 20, className }: IconProps) {
 				fill="#012F8D"
 			/>
 			<defs>
-				<linearGradient id={id} x1="9.155%" x2="90.531%" y1="75.177%" y2="25.028%">
+				<linearGradient
+					id={id}
+					x1="9.155%"
+					x2="90.531%"
+					y1="75.177%"
+					y2="25.028%"
+				>
 					<stop offset="0%" stopColor="#0A51C3" />
 					<stop offset="100%" stopColor="#23A4FB" />
 				</linearGradient>

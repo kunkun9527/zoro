@@ -2,8 +2,8 @@
 // Licensed under the AGPL-3.0 license.
 // See LICENSE file in the project root for full license information.
 
-import { DesktopSelect } from "@/components/ui/desktop-controls";
 import { Button } from "@/components/ui/button";
+import { DesktopSelect } from "@/components/ui/desktop-controls";
 import { getAllAvailableTabs, getTabLabel } from "@/lib/readerTabs";
 import { usePluginStore } from "@/plugins/pluginStore";
 import { useUiStore } from "@/stores/uiStore";

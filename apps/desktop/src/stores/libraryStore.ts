@@ -445,7 +445,10 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
 		const { papers, selectedPaper } = get();
 		const updated = papers.map((p) =>
 			p.id === paperId
-				? { ...p, attachments: p.attachments.filter((a) => a.id !== attachmentId) }
+				? {
+						...p,
+						attachments: p.attachments.filter((a) => a.id !== attachmentId),
+					}
 				: p,
 		);
 		set({ papers: updated });
@@ -453,7 +456,9 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
 			set({
 				selectedPaper: {
 					...selectedPaper,
-					attachments: selectedPaper.attachments.filter((a) => a.id !== attachmentId),
+					attachments: selectedPaper.attachments.filter(
+						(a) => a.id !== attachmentId,
+					),
 				},
 			});
 		}

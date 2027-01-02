@@ -87,8 +87,11 @@ export function PaperDetail({ paper }: { paper: PaperResponse }) {
 		"abstract_text",
 	);
 	const translationLoading = useTranslationLoading("paper", paper.id);
-  const qualityWarning = useTranslationStore((s)=>Boolean(s.cache[`paper:${paper.id}`]?.some((r)=>r.qualityWarnings?.length)));
-
+	const qualityWarning = useTranslationStore((s) =>
+		Boolean(
+			s.cache[`paper:${paper.id}`]?.some((r) => r.qualityWarnings?.length),
+		),
+	);
 
 	// Auto-translate on view
 	useEffect(() => {
@@ -137,7 +140,10 @@ export function PaperDetail({ paper }: { paper: PaperResponse }) {
 
 	const handleDelete = () => {
 		setTimeout(async () => {
-			if (confirmBeforeDelete && !(await confirmAction(t("paper.deleteConfirm")))) {
+			if (
+				confirmBeforeDelete &&
+				!(await confirmAction(t("paper.deleteConfirm")))
+			) {
 				return;
 			}
 			try {
@@ -173,7 +179,10 @@ export function PaperDetail({ paper }: { paper: PaperResponse }) {
 	};
 
 	const handleFetchArxivHtml = async () => {
-		if (paper.has_html && !(await confirmAction(t("paper.redownloadHtmlConfirm")))) {
+		if (
+			paper.has_html &&
+			!(await confirmAction(t("paper.redownloadHtmlConfirm")))
+		) {
 			return;
 		}
 		try {
@@ -275,7 +284,11 @@ export function PaperDetail({ paper }: { paper: PaperResponse }) {
 							onRequestTranslation={handleTranslate}
 							variant="title"
 						/>
-            {qualityWarning&&<p className="mt-1 text-xs text-muted-foreground">{t("research.qualityFallback")}</p>}
+						{qualityWarning && (
+							<p className="mt-1 text-xs text-muted-foreground">
+								{t("research.qualityFallback")}
+							</p>
+						)}
 					</div>
 					<Button
 						variant="ghost"
@@ -898,7 +911,10 @@ export function PaperDetail({ paper }: { paper: PaperResponse }) {
 										)}
 										<div>
 											<span className="font-medium">
-												{citationResult.cached ? t("reader.cached") : t("reader.fetched")}:
+												{citationResult.cached
+													? t("reader.cached")
+													: t("reader.fetched")}
+												:
 											</span>{" "}
 											{citationResult.fetched_date
 												? new Date(citationResult.fetched_date).toLocaleString()

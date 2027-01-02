@@ -93,7 +93,9 @@ export function PaperTable() {
 		}),
 		[selectAllPapers],
 	);
-	useKeybindings("library", librarySelectHandlers, { enabled: activeTabId === "home" });
+	useKeybindings("library", librarySelectHandlers, {
+		enabled: activeTabId === "home",
+	});
 
 	// Escape to clear selection (not a configurable shortcut)
 	useEffect(() => {
@@ -132,12 +134,24 @@ export function PaperTable() {
 		],
 	);
 	const translateWindow = useVisibleTranslations("paper", ["title"]);
-	const onWindowChange = useCallback((indices: number[]) => translateWindow(indices.flatMap((i) => {
-		const p = papers[i];
-		return p && p.entry_type !== "note" ? [p.id] : [];
-	})), [papers, translateWindow]);
-	const getPaperKey = useCallback((index:number) => papers[index].id, [papers]);
-	const selectedIds = useMemo(() => Array.from(selectedPaperIds), [selectedPaperIds]);
+	const onWindowChange = useCallback(
+		(indices: number[]) =>
+			translateWindow(
+				indices.flatMap((i) => {
+					const p = papers[i];
+					return p && p.entry_type !== "note" ? [p.id] : [];
+				}),
+			),
+		[papers, translateWindow],
+	);
+	const getPaperKey = useCallback(
+		(index: number) => papers[index].id,
+		[papers],
+	);
+	const selectedIds = useMemo(
+		() => Array.from(selectedPaperIds),
+		[selectedPaperIds],
+	);
 
 	// Column state from uiStore
 	const columns = useUiStore((s) => s.columns);
@@ -152,10 +166,12 @@ export function PaperTable() {
 		[columns],
 	);
 
-
 	// Expand/collapse state
 	const [expandedPapers, setExpandedPapers] = useState<Set<string>>(new Set());
-	const paperIdsKey = useMemo(() => papers.map((p) => p.id).join(","), [papers]);
+	const paperIdsKey = useMemo(
+		() => papers.map((p) => p.id).join(","),
+		[papers],
+	);
 	useEffect(() => {
 		setExpandedPapers(new Set());
 	}, [paperIdsKey]);
@@ -424,93 +440,100 @@ export function PaperTable() {
 					</ContextMenu>
 
 					{/* Table body */}
-					<VirtualRows count={papers.length} getKey={getPaperKey} scrollRef={viewportRef} estimate={43} onWindowChange={onWindowChange} renderRow={(index) => {
-                        const paper = papers[index];
-						const isExpanded = expandedPapers.has(paper.id);
-						const isChecked = selectedPaperIds.has(paper.id);
+					<VirtualRows
+						count={papers.length}
+						getKey={getPaperKey}
+						scrollRef={viewportRef}
+						estimate={43}
+						onWindowChange={onWindowChange}
+						renderRow={(index) => {
+							const paper = papers[index];
+							const isExpanded = expandedPapers.has(paper.id);
+							const isChecked = selectedPaperIds.has(paper.id);
 
-						const rowContent = (
-							<PaperTableRow
-								paper={paper}
-								selected={selectedPaper?.id === paper.id}
-								checked={isChecked}
-								expanded={isExpanded}
-								visibleColumns={visibleColumns}
-								onToggleExpand={() => toggleExpand(paper.id)}
-								onClick={(e) => handleRowClick(paper, e)}
-								onDoubleClick={() => {
-									if (paper.entry_type === "note") {
-										openTab({
-											type: "note",
-											paperId: paper.id,
-											title: paper.title,
-										});
-									} else {
-										openTab({
-											type: "reader",
-											paperId: paper.id,
-											readerMode: paper.has_pdf ? "pdf" : "html",
-											title: paper.title,
-										});
-									}
-								}}
-							/>
-						);
+							const rowContent = (
+								<PaperTableRow
+									paper={paper}
+									selected={selectedPaper?.id === paper.id}
+									checked={isChecked}
+									expanded={isExpanded}
+									visibleColumns={visibleColumns}
+									onToggleExpand={() => toggleExpand(paper.id)}
+									onClick={(e) => handleRowClick(paper, e)}
+									onDoubleClick={() => {
+										if (paper.entry_type === "note") {
+											openTab({
+												type: "note",
+												paperId: paper.id,
+												title: paper.title,
+											});
+										} else {
+											openTab({
+												type: "reader",
+												paperId: paper.id,
+												readerMode: paper.has_pdf ? "pdf" : "html",
+												title: paper.title,
+											});
+										}
+									}}
+								/>
+							);
 
-						// Wrap with multi-select or single context menu
-						// When multi-select is active, right-clicking any row (even unselected)
-						// should show the multi-select menu and auto-include that row.
-						const multiSelectIds = hasSelection
-							? isChecked
-								? selectedIds
-								: [...selectedIds, paper.id]
-							: null;
+							// Wrap with multi-select or single context menu
+							// When multi-select is active, right-clicking any row (even unselected)
+							// should show the multi-select menu and auto-include that row.
+							const multiSelectIds = hasSelection
+								? isChecked
+									? selectedIds
+									: [...selectedIds, paper.id]
+								: null;
 
-						const wrappedRow = multiSelectIds ? (
-							<MultiSelectContextMenu paperIds={multiSelectIds}>
-								{rowContent}
-							</MultiSelectContextMenu>
-						) : (
-							<PaperContextMenu paper={paper}>{rowContent}</PaperContextMenu>
-						);
+							const wrappedRow = multiSelectIds ? (
+								<MultiSelectContextMenu paperIds={multiSelectIds}>
+									{rowContent}
+								</MultiSelectContextMenu>
+							) : (
+								<PaperContextMenu paper={paper}>{rowContent}</PaperContextMenu>
+							);
 
-						return (
-							<div
-								key={paper.id}
-								onMouseDown={(e) => startPaperDrag(e, paper.id, paper.title)}
-							>
-								{wrappedRow}
-								{/* Attachment sub-rows */}
-								{isExpanded &&
-									paper.attachments.map((att) => (
-										<AttachmentRow
-											key={att.id}
-											attachment={att}
-											paperId={paper.id}
-											totalFixedWidth={totalFixedWidth}
-											onDoubleClick={() => {
-												if (
-													(att.file_type === "pdf" ||
-														att.file_type === "html") &&
-													att.is_local
-												) {
-													openTab({
-														type: "reader",
-														paperId: paper.id,
-														readerMode: att.file_type,
-														pdfFilename:
-															att.file_type === "pdf"
-																? att.filename
-																: undefined,
-														title: `${att.filename} - ${paper.title}`,
-													});
-												}
-											}}
-										/>
-									))}
-							</div>
-						);
-					}} />
+							return (
+								<div
+									key={paper.id}
+									onMouseDown={(e) => startPaperDrag(e, paper.id, paper.title)}
+								>
+									{wrappedRow}
+									{/* Attachment sub-rows */}
+									{isExpanded &&
+										paper.attachments.map((att) => (
+											<AttachmentRow
+												key={att.id}
+												attachment={att}
+												paperId={paper.id}
+												totalFixedWidth={totalFixedWidth}
+												onDoubleClick={() => {
+													if (
+														(att.file_type === "pdf" ||
+															att.file_type === "html") &&
+														att.is_local
+													) {
+														openTab({
+															type: "reader",
+															paperId: paper.id,
+															readerMode: att.file_type,
+															pdfFilename:
+																att.file_type === "pdf"
+																	? att.filename
+																	: undefined,
+															title: `${att.filename} - ${paper.title}`,
+														});
+													}
+												}}
+											/>
+										))}
+								</div>
+							);
+						}}
+					/>
 				</div>
 			</ScrollArea>
 		</div>

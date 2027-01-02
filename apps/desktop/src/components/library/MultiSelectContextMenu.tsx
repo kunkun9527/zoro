@@ -144,7 +144,9 @@ export function MultiSelectContextMenu({
 		setTimeout(async () => {
 			if (
 				confirmBeforeDelete &&
-				!(await confirmAction(t("contextMenu.deleteMultipleConfirm", { count })))
+				!(await confirmAction(
+					t("contextMenu.deleteMultipleConfirm", { count }),
+				))
 			) {
 				return;
 			}

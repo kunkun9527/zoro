@@ -4,11 +4,36 @@
 
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import { PRESET_COLORS, type PromptIndicator, type QuickPrompt, useQuickPromptStore } from "@/stores/quickPromptStore";
-import { DndContext, type DragEndEvent, KeyboardSensor, PointerSensor, closestCenter, useSensor, useSensors } from "@dnd-kit/core";
-import { SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
+import {
+	PRESET_COLORS,
+	type PromptIndicator,
+	type QuickPrompt,
+	useQuickPromptStore,
+} from "@/stores/quickPromptStore";
+import {
+	DndContext,
+	type DragEndEvent,
+	KeyboardSensor,
+	PointerSensor,
+	closestCenter,
+	useSensor,
+	useSensors,
+} from "@dnd-kit/core";
+import {
+	SortableContext,
+	sortableKeyboardCoordinates,
+	useSortable,
+	verticalListSortingStrategy,
+} from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { ChevronDown, ChevronRight, GripVertical, Plus, RotateCcw, Trash2 } from "lucide-react";
+import {
+	ChevronDown,
+	ChevronRight,
+	GripVertical,
+	Plus,
+	RotateCcw,
+	Trash2,
+} from "lucide-react";
 import { useCallback, useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -118,7 +143,9 @@ export function QuickPromptsSettings() {
 	);
 }
 
-export function PromptIndicatorBadge({ indicator }: { indicator: PromptIndicator }) {
+export function PromptIndicatorBadge({
+	indicator,
+}: { indicator: PromptIndicator }) {
 	if (indicator.type === "emoji") {
 		return <span className="text-sm leading-none">{indicator.value}</span>;
 	}

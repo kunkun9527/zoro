@@ -43,8 +43,7 @@ const DEFAULT_PROMPTS: QuickPrompt[] = [
 	{
 		id: "default-summarize",
 		label: "Summarize",
-		content:
-			"Summarize the key findings of this paper in 3 bullet points.",
+		content: "Summarize the key findings of this paper in 3 bullet points.",
 		indicator: { type: "emoji", value: "📝" },
 	},
 	{
@@ -57,15 +56,13 @@ const DEFAULT_PROMPTS: QuickPrompt[] = [
 	{
 		id: "default-questions",
 		label: "Key Questions",
-		content:
-			"List 5 key questions to deepen understanding of this paper.",
+		content: "List 5 key questions to deepen understanding of this paper.",
 		indicator: { type: "emoji", value: "❓" },
 	},
 	{
 		id: "default-explain",
 		label: "Explain",
-		content:
-			"Explain this paper's core contribution in simple terms.",
+		content: "Explain this paper's core contribution in simple terms.",
 		indicator: { type: "emoji", value: "💡" },
 	},
 ];
@@ -87,8 +84,7 @@ interface QuickPromptStore {
 }
 
 export const useQuickPromptStore = create<QuickPromptStore>((set) => {
-	const persist = (prompts: QuickPrompt[]) =>
-		saveSetting(STORAGE_KEY, prompts);
+	const persist = (prompts: QuickPrompt[]) => saveSetting(STORAGE_KEY, prompts);
 
 	return {
 		prompts: loadSetting<QuickPrompt[]>(STORAGE_KEY, DEFAULT_PROMPTS),

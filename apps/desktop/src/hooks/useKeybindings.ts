@@ -4,7 +4,7 @@
 
 import { type KeyScope, matchesEvent } from "@/lib/keybindings";
 import { useKeybindingStore } from "@/stores/keybindingStore";
-import { useEffect, type RefObject } from "react";
+import { type RefObject, useEffect } from "react";
 
 /**
  * Scope-aware keyboard shortcut dispatcher.

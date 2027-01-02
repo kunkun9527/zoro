@@ -2,7 +2,25 @@
 // Licensed under the AGPL-3.0 license.
 // See LICENSE file in the project root for full license information.
 
-import { BookOpenText, Bot, Download, FileText, FlaskConical, Globe, HardDrive, Info, Keyboard, Languages, MessageCircle, Puzzle, Rss, Search, SlidersHorizontal, Star, Terminal } from "lucide-react";
+import {
+	BookOpenText,
+	Bot,
+	Download,
+	FileText,
+	FlaskConical,
+	Globe,
+	HardDrive,
+	Info,
+	Keyboard,
+	Languages,
+	MessageCircle,
+	Puzzle,
+	Rss,
+	Search,
+	SlidersHorizontal,
+	Star,
+	Terminal,
+} from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 
 export type SettingsSection =
@@ -22,7 +40,11 @@ export type SettingsSection =
 	| "reader"
 	| (string & {});
 
-export type NavItem = { id: SettingsSection; labelKey: string; icon: LucideIcon };
+export type NavItem = {
+	id: SettingsSection;
+	labelKey: string;
+	icon: LucideIcon;
+};
 
 export type NavGroup = { groupLabelKey: string; items: NavItem[] };
 

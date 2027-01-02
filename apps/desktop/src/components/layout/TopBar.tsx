@@ -54,7 +54,8 @@ export function TopBar() {
 	useEffect(() => {
 		const handler = () => inputRef.current?.focus();
 		window.addEventListener("zoro-focus-library-search", handler);
-		return () => window.removeEventListener("zoro-focus-library-search", handler);
+		return () =>
+			window.removeEventListener("zoro-focus-library-search", handler);
 	}, []);
 
 	return (

@@ -10,7 +10,17 @@ import { logger } from "@/lib/logger";
 import { cn } from "@/lib/utils";
 import { useAcpProxyStore } from "@/stores/acpProxyStore";
 import { useLabStore } from "@/stores/labStore";
-import { Check, ChevronDown, ChevronRight, ExternalLink, Loader2, Plus, RefreshCw, Trash2, X } from "lucide-react";
+import {
+	Check,
+	ChevronDown,
+	ChevronRight,
+	ExternalLink,
+	Loader2,
+	Plus,
+	RefreshCw,
+	Trash2,
+	X,
+} from "lucide-react";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 

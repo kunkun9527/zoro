@@ -170,7 +170,10 @@ function extractTitle(content: string): string {
 	return firstLine.replace(/^#+\s*/, "").slice(0, 80) || "";
 }
 
-function formatDate(dateStr: string, t: (key: string, opts?: Record<string, unknown>) => string): string {
+function formatDate(
+	dateStr: string,
+	t: (key: string, opts?: Record<string, unknown>) => string,
+): string {
 	try {
 		const d = new Date(dateStr);
 		const now = new Date();

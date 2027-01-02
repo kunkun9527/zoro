@@ -14,14 +14,12 @@ import {
 	ContextMenuContent,
 	ContextMenuTrigger,
 } from "@/components/ui/context-menu";
-import { getAllAvailableTabs, getTabLabel } from "@/lib/readerTabs";
 import type { PaperResponse } from "@/lib/commands";
+import { getAllAvailableTabs, getTabLabel } from "@/lib/readerTabs";
 import { cn } from "@/lib/utils";
-import {
-	createPluginSDK,
-} from "@/plugins/PluginManager";
-import type { ContributionWithPlugin } from "@/plugins/types";
+import { createPluginSDK } from "@/plugins/PluginManager";
 import { usePluginStore } from "@/plugins/pluginStore";
+import type { ContributionWithPlugin } from "@/plugins/types";
 import type { AnnotationType, ZoroHighlight } from "@/stores/annotationStore";
 import { useAnnotationStore } from "@/stores/annotationStore";
 import { useTabStore } from "@/stores/tabStore";
@@ -95,15 +93,16 @@ export function SidebarTabPanel({
 	);
 
 	// If active tab was removed from this side, reset to first
-	const effectiveActiveTab = tabIds.includes(activeTab)
-		? activeTab
-		: tabIds[0];
+	const effectiveActiveTab = tabIds.includes(activeTab) ? activeTab : tabIds[0];
 
 	// Get paper directory for agent/terminal
 	useState(() => {
 		if (paper?.id) {
 			import("@/lib/commands").then((cmds) =>
-				cmds.acpGetPaperDir(paper.id).then(setPaperDir).catch(() => {}),
+				cmds
+					.acpGetPaperDir(paper.id)
+					.then(setPaperDir)
+					.catch(() => {}),
 			);
 		}
 	});
@@ -177,15 +176,9 @@ export function SidebarTabPanel({
 					bilingualMode={bilingualMode}
 					translationFile={translationFile}
 					translationAnnotations={translationAnnotations}
-					onDeleteTranslationAnnotation={
-						onDeleteTranslationAnnotation
-					}
-					onUpdateTranslationAnnotation={
-						onUpdateTranslationAnnotation
-					}
-					onUpdateTranslationAnnotationType={
-						onUpdateTranslationAnnotationType
-					}
+					onDeleteTranslationAnnotation={onDeleteTranslationAnnotation}
+					onUpdateTranslationAnnotation={onUpdateTranslationAnnotation}
+					onUpdateTranslationAnnotationType={onUpdateTranslationAnnotationType}
 					scrollToTranslationHighlight={scrollToTranslationHighlight}
 					onNavigateToHtmlAnnotation={onNavigateToHtmlAnnotation}
 				/>
@@ -210,8 +203,7 @@ export function SidebarTabPanel({
 							const posJson = atob(detail.position);
 							if (detail.format === "pdf") {
 								const pos = JSON.parse(posJson);
-								const { navigateToPage } =
-									useAnnotationStore.getState();
+								const { navigateToPage } = useAnnotationStore.getState();
 								navigateToPage(pos.pageNumber ?? detail.page);
 							} else if (detail.format === "html") {
 								useAnnotationStore
@@ -250,10 +242,7 @@ export function SidebarTabPanel({
 				{browserMounted && (
 					<BrowserPanel
 						storageKey={`${paper.id}-${side}`}
-						isActive={
-							effectiveActiveTab === "browser" &&
-							isReaderTabActive
-						}
+						isActive={effectiveActiveTab === "browser" && isReaderTabActive}
 						paperId={paper.id}
 					/>
 				)}

@@ -2,15 +2,26 @@
 // Licensed under the AGPL-3.0 license.
 // See LICENSE file in the project root for full license information.
 
-import { Switch } from "@/components/ui/desktop-controls";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Switch } from "@/components/ui/desktop-controls";
 import { VirtualRows } from "@/components/ui/virtual-rows";
 import * as commands from "@/lib/commands";
 import type { AiConfigResponse, GlossaryTermResponse } from "@/lib/commands";
 import { logger } from "@/lib/logger";
 import { cn, confirmAction } from "@/lib/utils";
-import { ArrowUp, Book, CheckCircle, ChevronDown, ChevronRight, Pencil, Plus, RefreshCw, Search, Trash2 } from "lucide-react";
+import {
+	ArrowUp,
+	Book,
+	CheckCircle,
+	ChevronDown,
+	ChevronRight,
+	Pencil,
+	Plus,
+	RefreshCw,
+	Search,
+	Trash2,
+} from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 

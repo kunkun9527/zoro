@@ -3,8 +3,8 @@
 // See LICENSE file in the project root for full license information.
 
 export interface SubscriptionSourceInfo {
-  source_type: string;
-  display_name: string;
-  description: string;
-  default_config: Record<string, unknown>;
+	source_type: string;
+	display_name: string;
+	description: string;
+	default_config: Record<string, unknown>;
 }

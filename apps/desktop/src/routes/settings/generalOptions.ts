@@ -14,7 +14,11 @@ export const SORT_FIELD_OPTIONS = [
 	{ value: "authors", labelKey: "settings.sortAuthors" },
 ];
 
-export const THEME_OPTIONS: { value: Theme; labelKey: string; icon: LucideIcon }[] = [
+export const THEME_OPTIONS: {
+	value: Theme;
+	labelKey: string;
+	icon: LucideIcon;
+}[] = [
 	{ value: "light", labelKey: "settings.themeLight", icon: Sun },
 	{ value: "dark", labelKey: "settings.themeDark", icon: Moon },
 	{ value: "system", labelKey: "settings.themeSystem", icon: Monitor },
