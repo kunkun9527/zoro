@@ -178,25 +178,79 @@ fn labels_json(value: &Value) -> bool {
     }
 }
 
+fn payload(body: &Value) -> Option<&str> {
+    let message = body["messages"]
+        .as_array()?
+        .iter()
+        .rev()
+        .find(|m| m["role"] == "user")?;
+    let text = message["content"].as_str()?;
+    Some(
+        text.rsplit_once("## Here is the input:\n\n")
+            .or_else(|| text.rsplit_once("Input:\n\n"))
+            .map_or(text, |(_, t)| t)
+            .trim(),
+    )
+}
+
 fn easy_request(body: &Value) -> bool {
-    let Some(message) = body["messages"]
-        .as_array()
-        .and_then(|m| m.iter().rev().find(|m| m["role"] == "user"))
-    else {
+    let Some(payload) = payload(body) else {
         return false;
     };
-    let Some(text) = message["content"].as_str() else {
-        return false;
-    };
-    let payload = text
-        .rsplit_once("## Here is the input:\n\n")
-        .or_else(|| text.rsplit_once("Input:\n\n"))
-        .map_or(text, |(_, t)| t)
-        .trim();
     if let Ok(value) = serde_json::from_str::<Value>(payload) {
         return labels_json(&value);
     }
     short_label(payload)
+}
+
+fn batch_ids(body: &Value) -> Option<Vec<Value>> {
+    let input = serde_json::from_str::<Value>(payload(body)?).ok()?;
+    let batch = input.as_array()?;
+    if batch.is_empty()
+        || !batch
+            .iter()
+            .all(|i| i.get("input").is_some_and(Value::is_string) && i.get("id").is_some())
+    {
+        return None;
+    }
+    Some(batch.iter().map(|i| i["id"].clone()).collect())
+}
+
+fn batch_complete(text: &str, ids: &[Value]) -> bool {
+    let text = text.trim();
+    let text = text
+        .strip_prefix("```json")
+        .or_else(|| text.strip_prefix("```"))
+        .unwrap_or(text);
+    let text = text.trim().strip_suffix("```").unwrap_or(text).trim();
+    let Ok(output) = serde_json::from_str::<Value>(text) else {
+        return false;
+    };
+    let singleton;
+    let rows = if let Some(rows) = output.as_array() {
+        rows.as_slice()
+    } else if output.is_object() {
+        singleton = [output];
+        &singleton
+    } else {
+        return false;
+    };
+    // BabelDOC also tolerates a single object and numeric/string IDs.
+    // Do not reject benign whitespace, fences or order differences.
+    ids.iter().all(|id| {
+        rows.iter().any(|r| {
+            let normalized = |v: &Value| {
+                v.as_str()
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| v.to_string())
+            };
+            normalized(&r["id"]) == normalized(id)
+                && r.get("output")
+                    .or_else(|| r.get("input"))
+                    .and_then(Value::as_str)
+                    .is_some_and(|t| !t.trim().is_empty())
+        })
+    })
 }
 
 fn classify_bad_request(value: &Value) -> (bool, bool) {
@@ -205,7 +259,8 @@ fn classify_bad_request(value: &Value) -> (bool, bool) {
     let msg = error["message"]
         .as_str()
         .or_else(|| error.as_str())
-        .unwrap_or("")
+        .map(str::to_owned)
+        .unwrap_or_else(|| error.to_string())
         .to_ascii_lowercase();
     let rejects = [
         "unsupported",
@@ -215,6 +270,9 @@ fn classify_bad_request(value: &Value) -> (bool, bool) {
         "unexpected",
         "not permitted",
         "extra inputs",
+        "extra_forbidden",
+        "greater than",
+        "less_than",
         "invalid",
         "not allowed",
         "maximum",
@@ -233,15 +291,15 @@ fn classify_bad_request(value: &Value) -> (bool, bool) {
     )
 }
 
-fn complete(value: &Value) -> bool {
+fn complete(value: &Value, ids: Option<&[Value]>) -> bool {
     value["choices"].as_array().is_some_and(|choices| {
         !choices.is_empty()
             && choices.iter().all(|c| {
                 c["finish_reason"] != "length"
                     && c["finish_reason"] != "content_filter"
-                    && c["message"]["content"]
-                        .as_str()
-                        .is_some_and(|s| !s.trim().is_empty())
+                    && c["message"]["content"].as_str().is_some_and(|s| {
+                        !s.trim().is_empty() && ids.is_none_or(|ids| batch_complete(s, ids))
+                    })
             })
     })
 }
@@ -293,6 +351,7 @@ async fn forward(
     mut request: Value,
     inspection: Option<&str>,
 ) -> Result<Value, (StatusCode, &'static str)> {
+    let ids = batch_ids(&request);
     let model = request["model"].as_str().unwrap_or("").to_string();
     let original = request["max_tokens"].as_u64().unwrap_or(2048).max(1);
     let easy = state.quality == QualityMode::Quick || easy_request(&request);
@@ -346,10 +405,13 @@ async fn forward(
         let status = resp.status();
         // Don't send provider-origin URLs, headers or arbitrary exception text
         // back into BabelDOC logs.
-        let value: Value = resp
-            .json()
-            .await
-            .map_err(|_| (StatusCode::BAD_GATEWAY, "PDF provider did not return JSON"))?;
+        let value: Value = match resp.json().await {
+            Ok(value) => value,
+            Err(_) if !status.is_success() => {
+                return Err((status, "PDF provider rejected the request"))
+            }
+            Err(_) => return Err((StatusCode::BAD_GATEWAY, "PDF provider did not return JSON")),
+        };
         if status == StatusCode::BAD_REQUEST {
             let (thinking, token_limit) = classify_bad_request(&value);
             if thinking && body.get("thinking").is_some() && !cap.no_thinking {
@@ -380,7 +442,7 @@ async fn forward(
         if !status.is_success() {
             return Err((status, "PDF provider rejected the request"));
         }
-        if complete(&value) {
+        if complete(&value, ids.as_deref()) {
             return Ok(value);
         }
         let ceiling = capability().cap.unwrap_or(32768).min(32768);
@@ -574,6 +636,85 @@ mod tests {
             assert_eq!(s[4]["max_tokens"], 8192);
         }
         assert_eq!(bridge.stats().failed_requests, 1);
+        server.abort();
+    }
+    #[tokio::test]
+    async fn test_known_batch_partial_stop_and_quick_mode() {
+        let (url, seen, server) = mock(vec![
+            reply("stop", json!("[{\"id\":0,\"output\":\"译文\"}]")),
+            reply(
+                "stop",
+                json!(
+                    "[{\"id\":0,\"output\":\"译文\"},{\"id\":1,\"output\":\"完整\",\"extra\":0}]"
+                ),
+            ),
+        ])
+        .await;
+        let bridge = PdfTranslationBridge::start(
+            reqwest::Client::new(),
+            &url,
+            "upstream-test".into(),
+            "job-test".into(),
+            QualityMode::Quick,
+        )
+        .await
+        .unwrap();
+        let body = r#"## Here is the input:
+
+[{"id":0,"input":"first substantive text","layout_label":"text"},{"id":1,"input":"second substantive text","layout_label":"text"}]"#;
+        assert!(request(&bridge, "job-test", body)
+            .await
+            .status()
+            .is_success());
+        let values = seen.lock().unwrap();
+        assert_eq!(values[0]["thinking"]["type"], "disabled");
+        assert_eq!(values[1]["max_tokens"], 32768);
+        assert_eq!(bridge.stats().retries, 1);
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn test_full_cap_staircase_to_original() {
+        let (url, seen, server) = mock(vec![
+            bad("max_tokens"),
+            bad("max_tokens"),
+            bad("max_tokens"),
+            good(),
+            good(),
+        ])
+        .await;
+        let bridge = PdfTranslationBridge::start(
+            reqwest::Client::new(),
+            &url,
+            "upstream-test".into(),
+            "job-test".into(),
+            QualityMode::Refined,
+        )
+        .await
+        .unwrap();
+        assert!(request(
+            &bridge,
+            "job-test",
+            "A real body paragraph about the operating principle."
+        )
+        .await
+        .status()
+        .is_success());
+        assert!(request(
+            &bridge,
+            "job-test",
+            "Some other body paragraph with results."
+        )
+        .await
+        .status()
+        .is_success());
+        let actual: Vec<_> = seen
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|v| v["max_tokens"].as_u64().unwrap())
+            .collect();
+        assert_eq!(actual, [16384, 8192, 4096, 2048, 2048]);
         server.abort();
     }
     #[test]

@@ -309,6 +309,8 @@
 		"today": "오늘"
 	},
 	"reader": {
+		"retranslatePdf": "PDF 다시 번역 (이전 캐시 무시)",
+		"translationNeedsReview": "번역 검토 필요",
 		"eraser": "지우개",
 		"paperInfo": "논문 정보",
 		"rawHttp": "원시 HTTP",

@@ -309,6 +309,8 @@
 		"today": "Hoy"
 	},
 	"reader": {
+		"retranslatePdf": "Volver a traducir PDF (ignorar caché anterior)",
+		"translationNeedsReview": "La traducción requiere revisión",
 		"eraser": "Borrador",
 		"paperInfo": "Info del artículo",
 		"rawHttp": "HTTP sin procesar",

@@ -309,6 +309,8 @@
 		"today": "Heute"
 	},
 	"reader": {
+		"retranslatePdf": "PDF erneut übersetzen (alten Cache ignorieren)",
+		"translationNeedsReview": "Übersetzung prüfen",
 		"eraser": "Radiergummi",
 		"paperInfo": "Artikelinfo",
 		"rawHttp": "Roh-HTTP",

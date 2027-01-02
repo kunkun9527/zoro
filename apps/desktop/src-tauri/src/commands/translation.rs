@@ -1128,6 +1128,11 @@ pub async fn translate_pdf(
             entries.flatten().any(|e| {
                 let name = e.file_name();
                 let name = name.to_string_lossy();
+                if e.file_type().is_ok_and(|kind| kind.is_dir())
+                    && name.starts_with("_babeldoc_job_")
+                {
+                    return true;
+                }
                 let stem = pdf_path
                     .file_stem()
                     .and_then(|s| s.to_str())
@@ -1200,7 +1205,7 @@ pub async fn translate_pdf(
 
     use zoro_metadata::translation_job::{
         bounded_tail, collect_secret_values, find_translated_pdf, parse_extra_argv,
-        pdf_glossary_options, redact_tail, redacted_args,
+        pdf_glossary_options, redact_tail, redacted_args, with_pdf_cache_policy,
     };
     let extra = pdf_cfg
         .extra_argv
@@ -1216,13 +1221,16 @@ pub async fn translate_pdf(
             &content, &lang_out,
         )?);
     }
-    let extra = glossary_options.extra.clone();
+    let debug_mode = state.debug_mode.load(std::sync::atomic::Ordering::Relaxed);
+    let extra = with_pdf_cache_policy(
+        glossary_options.extra.clone(),
+        has_translation || debug_mode,
+    );
     let http_client = state.http_client.clone();
     let pid = paper_id.clone();
     let task_id = format!("pdf-translate-{task_uuid}");
     let cmd = pdf_cfg.babeldoc_command.clone();
     let qps = pdf_cfg.qps;
-    let debug_mode = state.debug_mode.load(std::sync::atomic::Ordering::Relaxed);
     let db_handle = state.db.clone();
     tokio::spawn(async move {
         let notify = |status: &str, message: &str| {
@@ -1300,7 +1308,6 @@ pub async fn translate_pdf(
             if let Some(model)=&term_model {if !model.trim().is_empty(){command.arg("--openai-term-extraction-model").arg(model);}}
             if save_extracted{command.arg("--save-auto-extracted-glossary");}
             if debug_mode { command.arg("--debug"); }
-            if (debug_mode || has_translation) && !extra.iter().any(|a|a=="--ignore-cache") { command.arg("--ignore-cache"); }
             // Never log the argv, stdout or stderr before scrubbing. Unknown engine
             // flags may carry secrets, so only an exit code and sanitized tail escape.
             let mut secrets = collect_secret_values(&extra);
@@ -1334,7 +1341,7 @@ pub async fn translate_pdf(
             let provenance = serde_json::json!({
                 "task_id":task_id,"source_sha256": source_digest,"source_path": pdf_path.strip_prefix(&paper_dir).ok().map(|p|p.to_string_lossy().into_owned()), "engine_path":resolved_cmd.to_string_lossy(),
                 "engine_version":redact_tail(engine_version.as_bytes(),&secrets),"config_fingerprint":config_fingerprint,
-                "artifact_type":"mono","quality":quality,"translation_proxy":bridge_stats,"ignore_cache":has_translation||debug_mode||extra.iter().any(|a|a=="--ignore-cache"),"workflow_warnings":workflow.degradation,"output":output_filename,
+                "artifact_type":"mono","quality":quality,"translation_proxy":bridge_stats,"ignore_cache":extra.iter().any(|a|a=="--ignore-cache"),"workflow_warnings":workflow.degradation,"output":output_filename,
             });
             std::fs::write(temp_out.join("provenance.json"),serde_json::to_vec_pretty(&provenance).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;
             use zoro_metadata::pdf_quality::Verdict;

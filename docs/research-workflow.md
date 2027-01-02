@@ -34,3 +34,9 @@ Incremental synchronization records library + item key + attachment key → pape
 See [deployment](deployment.md). The Windows x64 CI gate compiles real MSVC Rust code, both sidecars and runs fmt/Clippy/tests, TypeScript and frontend unit tests. The optional manual CI input can build unsigned NSIS and MSI artifacts without publishing a GitHub Release. The actual release workflow preserves signing requirements and verifies both x64 and ARM64 package names and nonzero release assets before publishing.
 
 PDF rendering and library windowing are described in [PDF rendering and windowing](pdf-rendering-and-windowing.md).
+
+## PDF translation integrity (0.2.0)
+
+BabelDOC requests go through a task-local authenticated loopback bridge. The real provider key stays in Rust; the child gets an independent expiring token. Standard/Refined retain reasoning for prose, disable it only for recognized labels, and retry incomplete responses with 16,384 then 32,768 token budgets (provider-declared ceilings are remembered for each model/job). Quick defaults to disabled thinking. Each upstream attempt allows the engine's 600-second timeout. Exhausted, empty or demonstrably partial batch responses are not returned as successful translations. Existing translations are retried with the engine's ignore-cache flag; no global cache deletion is performed.
+
+Structural corruption remains a publication rejection. Available original/translation text is checked for dramatic volume loss and sustained unchanged source-language prose, with reference/identifier exemptions; this is a warning, not proof of linguistic accuracy. Inspectable but suspect translations retain their own immutable version and quality reasons in attachment provenance, without replacing previous versions. Reader toolbar warnings and the translate action allow review and retranslation of the original. Scans/unreadable text are not a verified translation. Advanced options are folded by default.

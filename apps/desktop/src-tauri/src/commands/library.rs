@@ -114,6 +114,7 @@ pub struct AttachmentResponse {
     pub created_date: String,
     pub quality_warnings: Vec<String>,
     pub translation_source: Option<String>,
+    pub relative_path: String,
 }
 
 #[derive(Debug, serde::Serialize)]
@@ -230,6 +231,7 @@ fn scan_paper_dir_attachments(
             file_type: a.file_type.clone(),
             file_size: a.file_size,
             source: a.source.clone(),
+            relative_path: a.relative_path.clone(),
             is_local,
             created_date: a.created_date.clone(),
             quality_warnings: provenance
@@ -289,6 +291,7 @@ fn scan_paper_dir_attachments(
                                 std::fs::metadata(&sub_path).map(|m| m.len() as i64).ok();
                             result.push(AttachmentResponse {
                                 id: format!("fs-{}", rel),
+                                relative_path: rel,
                                 filename: filename.to_string(),
                                 file_type: ext,
                                 file_size,
@@ -326,6 +329,7 @@ fn scan_paper_dir_attachments(
 
             result.push(AttachmentResponse {
                 id: format!("fs-{}", filename),
+                relative_path: filename.to_string(),
                 filename: filename.to_string(),
                 file_type: ext,
                 file_size,

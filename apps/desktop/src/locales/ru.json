@@ -309,6 +309,8 @@
 		"today": "Сегодня"
 	},
 	"reader": {
+		"retranslatePdf": "Перевести PDF повторно (игнорировать старый кеш)",
+		"translationNeedsReview": "Перевод требует проверки",
 		"eraser": "Ластик",
 		"paperInfo": "Информация о статье",
 		"rawHttp": "Необработанный HTTP",

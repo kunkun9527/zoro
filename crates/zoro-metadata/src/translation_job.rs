@@ -164,6 +164,14 @@ pub async fn bounded_tail(mut reader: impl tokio::io::AsyncRead + Unpin) -> Vec<
     tail
 }
 
+/// Keep explicit user cache bypass and add exactly one flag for retries.
+pub fn with_pdf_cache_policy(mut extra: Vec<String>, retranslate: bool) -> Vec<String> {
+    if retranslate && !extra.iter().any(|arg| arg == "--ignore-cache") {
+        extra.push("--ignore-cache".into());
+    }
+    extra
+}
+
 pub fn find_translated_pdf(dir: &std::path::Path) -> Option<std::path::PathBuf> {
     let mut files = std::fs::read_dir(dir)
         .ok()?
@@ -277,6 +285,27 @@ mod glossary_options_tests {
         assert_eq!(options.extra, ["--skip-clean"]);
         assert!(
             pdf_glossary_options(vec!["--glossary-files".into(), "--skip-clean".into()]).is_err()
+        );
+    }
+}
+
+#[cfg(test)]
+mod cache_policy_tests {
+    #[test]
+    fn test_explicit_and_automatic_cache_bypass() {
+        use super::with_pdf_cache_policy;
+        assert!(with_pdf_cache_policy(vec![], false).is_empty());
+        assert_eq!(
+            with_pdf_cache_policy(vec!["--skip-clean".into()], true),
+            ["--skip-clean", "--ignore-cache"]
+        );
+        assert_eq!(
+            with_pdf_cache_policy(vec!["--ignore-cache".into()], true),
+            ["--ignore-cache"]
+        );
+        assert_eq!(
+            with_pdf_cache_policy(vec!["--ignore-cache".into()], false),
+            ["--ignore-cache"]
         );
     }
 }
