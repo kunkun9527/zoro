@@ -2,6 +2,8 @@
 Run after pnpm --filter @zoro/desktop build. No provider or user library access."""
 import argparse
 import colorsys
+import io
+from reportlab.pdfgen import canvas
 import functools
 import http.server
 import json
@@ -20,10 +22,12 @@ const ai={provider:'openai',baseUrl:'https://example.invalid/v1',apiKeySet:true,
  htmlConcurrency:8,pdfTranslation:{enabled:true,babeldocCommand:'babeldoc',useAiConfig:true,customApiKeySet:false,customBaseUrl:'',customModel:'',qps:4,extraArgs:'--no-dual'},
  glossaryEnabled:true,glossaryThreshold:5,providers:[{id:'__main__',name:'Fixture',baseUrl:'https://example.invalid/v1',apiKeySet:true,models:['default-model','quick-model','review-model'],format:'openai',headers:{}}],
  taskModelDefaults:{quickTranslation:'quick-model',normalTranslation:'review-model',heavyTranslation:'review-model',glossaryExtraction:'quick-model'}};
+const paper={id:'p1',slug:'p1',title:'Power Management Integrated Circuit',short_title:null,authors:[{name:'Fixture Author',affiliation:null}],abstract_text:'Synthetic fixture; not a research paper.',doi:null,arxiv_id:null,url:null,pdf_url:null,html_url:null,thumbnail_url:null,published_date:'2026',added_date:'2026-12-01',modified_date:'2026-12-01',source:'local',read_status:'unread',rating:null,tags:[],attachments:[{id:'a1',filename:'paper.pdf',relative_path:'paper.pdf',file_type:'pdf',file_size:1000,source:'local',is_local:true,created_date:'2026-12-01'}],has_pdf:true,has_html:false,notes:[],extra_json:null,entry_type:'article',journal:null,volume:null,issue:null,pages:null,publisher:null,issn:null,isbn:null,pdf_downloaded:true,html_downloaded:false};
 const prefs={quality:'standard',review_model:'review-model',term_extraction_model:'quick-model',refine_core_only:true,preflight_pdf:false,save_auto_extracted_glossary:true};
 window.proof={commands:[],unknown:[],ai,prefs,closeToTray:false,events:(name,payload)=>{for(const cb of listeners.get(name)||[]){callbacks.get(cb)?.({event:name,id:cb,payload});}}};
-const nil=['list_collections','list_tags','list_subscriptions','list_plugins','acp_list_agents','acp_list_chat_sessions','get_active_html_translations','lab_list_models','lab_list_providers','get_translations_batch','get_translations','list_papers','get_paper_notes','list_notes'];
+const nil=['list_collections','list_tags','list_subscriptions','list_plugins','acp_list_agents','acp_list_chat_sessions','get_active_html_translations','lab_list_models','lab_list_providers','get_translations_batch','get_translations','list_papers','get_paper_notes','list_notes','list_annotations','list_paper_links','get_collections_for_paper','evidence_list','zotero_links'];
 const mock={
+ get_paper:()=>structuredClone(paper),get_paper_pdf_path:()=>'/fixture.pdf',get_paper_file_path:()=>'/fixture.pdf',get_reader_state:()=>null,save_reader_state:()=>null,acp_get_paper_dir:()=>'/fixture',translate_pdf:()=>null,
  get_ai_config:()=>structuredClone(ai),get_close_to_tray:()=>proof.closeToTray,set_close_to_tray:x=>{proof.closeToTray=x.enabled;},
  get_log_config:()=>({logToFile:true,logRetentionDays:7}),
  get_proxy_config:()=>({enabled:false,url:'',noProxy:''}),
@@ -52,6 +56,7 @@ window.__TAURI_INTERNALS__={
   proof.commands.push({cmd,args});
   if(cmd==='plugin:event|listen'){if(!listeners.has(args.event))listeners.set(args.event,new Set());listeners.get(args.event).add(args.handler);return args.handler;}
   if(cmd==='plugin:event|unlisten'){listeners.get(args.event)?.delete(args.eventId);return null;}
+  if(cmd==='plugin:fs|read_file')return proof.pdf;
   if(cmd.startsWith('plugin:window|is_'))return false;
   if(cmd.startsWith('plugin:'))return null;
   if(nil.includes(cmd))return [];
@@ -80,7 +85,9 @@ def main():
         with sync_playwright() as pw:
             browser=pw.chromium.launch(executable_path=args.chromium,args=["--no-sandbox","--disable-dev-shm-usage"])
             context=browser.new_context(viewport={"width":1280,"height":900},color_scheme="light")
-            context.add_init_script(MOCK)
+            stream=io.BytesIO()
+            pdf=canvas.Canvas(stream);pdf.drawString(50,750,"Synthetic palette reader fixture");pdf.showPage();pdf.save()
+            context.add_init_script(MOCK+"\nproof.pdf="+json.dumps(list(stream.getvalue()))+";")
             def route(intercept):
                 if intercept.request.url.startswith(origin+"/"):intercept.continue_()
                 else:result["externalRequests"].append(intercept.request.url);intercept.abort()
@@ -157,7 +164,20 @@ def main():
             page.locator("#zoro-command-input").fill("pmic")
             page.wait_for_selector("button[id='zoro-choice-paper-p1']")
             capture("command-palette",".zoro-palette")
-            page.keyboard.press("Escape")
+            page.keyboard.press("Enter")
+            # This item is deliberately absent from list_papers (active library filter).
+            page.wait_for_function("document.querySelector('.zoro-reader-toolbar')?.textContent.includes('Power Management Integrated Circuit')")
+            page.wait_for_selector(".page canvas",state="visible")
+            page.keyboard.press("Control+k")
+            page.locator("#zoro-command-input").fill("translate current")
+            page.keyboard.press("Enter")
+            page.wait_for_function("proof.commands.some(x=>x.cmd==='translate_pdf'&&x.args.paperId==='p1')")
+            result["directPaperNavigation"]=True
+            result["translationAction"]=True
+            page.evaluate("proof.events('pdf-translation-complete',{paperId:'p1',paperTitle:'Power Management Integrated Circuit',outputFilename:'paper.zh_fixture.pdf',status:'completed'})")
+            page.get_by_role("button",name="Open translation").click()
+            page.wait_for_function("proof.commands.some(x=>x.cmd==='get_paper_file_path'&&x.args.filename==='paper.zh_fixture.pdf')")
+            result["translationNoticeExactFile"]=True
             page.keyboard.press("Control+k")
             page.locator("#zoro-command-input").fill("dark")
             page.keyboard.press("Enter")

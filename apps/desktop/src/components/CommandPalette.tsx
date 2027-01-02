@@ -167,14 +167,15 @@ export function CommandPalette() {
 			id: `paper-${paper.id}`,
 			label: paper.title,
 			icon: FileText,
-			run: () =>
+			run: async () => {
+				const current = await commands.getPaper(paper.id);
 				useTabStore.getState().openTab({
-					paperId: paper.id,
-					type: "reader",
-					title: paper.title,
-					readerMode:
-						paper.pdf_downloaded || !paper.html_downloaded ? "pdf" : "html",
-				}),
+					paperId: current.id,
+					type: current.entry_type === "note" ? "note" : "reader",
+					title: current.title,
+					readerMode: current.has_pdf || !current.has_html ? "pdf" : "html",
+				});
+			},
 		}));
 		return [...matched, ...rows];
 	}, [activePaper, advanced, papers, query, t]);

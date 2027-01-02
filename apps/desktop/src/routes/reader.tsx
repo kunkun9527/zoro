@@ -124,12 +124,13 @@ export function Reader({
 		useShallow((s) => s.tabs.find((t) => t.id === tabId)),
 	);
 	const isActive = activeTabId === tabId;
-	const paper = useLibraryStore(
+	const listedPaper = useLibraryStore(
 		useShallow((s) =>
 			paperId ? (s.papers.find((p) => p.id === paperId) ?? null) : null,
 		),
 	);
-	const fetchPaper = useLibraryStore((s) => s.fetchPaper);
+	const [fetchedPaper,setFetchedPaper]=useState<Awaited<ReturnType<typeof commands.getPaper>>|null>(null);
+	const paper=listedPaper ?? (fetchedPaper?.id===paperId?fetchedPaper:null);
 	const resetReaderState = useAnnotationStore((s) => s.resetReaderState);
 	const setHtmlHeadings = useAnnotationStore((s) => s.setHtmlHeadings);
 	const setPdfDocument = useAnnotationStore((s) => s.setPdfDocument);
@@ -287,11 +288,24 @@ export function Reader({
 		[tabId, updateTab],
 	);
 
-	useEffect(() => {
-		if (paperId && !paper) {
-			fetchPaper(paperId);
-		}
-	}, [paperId, paper, fetchPaper]);
+	// Palette, CLI and evidence navigation can reach papers outside the current
+	// library filter. A reader owns that metadata; never repopulate or change
+	// the Home selection just to open another paper.
+	useEffect(()=>{
+		if(!paperId || listedPaper || !isActive)return;
+		let cancelled=false;
+		let generation=0;
+		const refresh=()=>{
+			const request=++generation;
+			void commands.getPaper(paperId).then(value=>{
+				if(!cancelled&&request===generation)setFetchedPaper(value);
+			}).catch(()=>{/* A missing paper retains the existing unavailable state. */});
+		};
+		refresh();
+		const updated=listen<{paperId:string}>("paper-updated",event=>{if(event.payload.paperId===paperId)refresh();});
+		const changed=listen("library-changed",refresh);
+		return ()=>{cancelled=true;void updated.then(stop=>stop());void changed.then(stop=>stop());};
+	},[paperId,listedPaper,isActive]);
 
 	useEffect(() => {
 		return () => {
