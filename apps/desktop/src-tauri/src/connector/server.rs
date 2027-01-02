@@ -28,6 +28,7 @@ pub async fn run_server(
 
     let router = Router::new()
         .route("/connector/ping", get(handlers::ping))
+        .route("/connector/cli", post(cli_event))
         .route("/connector/saveItem", post(handlers::save_item))
         .route("/connector/saveHtml", post(handlers::save_html))
         .route("/connector/status", get(handlers::status))
@@ -42,4 +43,59 @@ pub async fn run_server(
     axum::serve(listener, router).await?;
 
     Ok(())
+}
+
+#[derive(serde::Deserialize)]
+struct CliEvent {
+    data_dir: std::path::PathBuf,
+    paper_id: Option<String>,
+}
+
+/// UI notification only; all data operations run in the shared SQLite library.
+/// Refuse browser-origin requests (the connector's extension CORS is permissive)
+/// and requests addressed to another library, including a custom CLI data-dir.
+async fn cli_event(
+    axum::extract::State(state): axum::extract::State<Arc<ConnectorState>>,
+    headers: axum::http::HeaderMap,
+    axum::Json(event): axum::Json<CliEvent>,
+) -> axum::http::StatusCode {
+    use axum::http::StatusCode;
+    use tauri::{Emitter, Manager};
+    if headers.contains_key("origin") {
+        return StatusCode::FORBIDDEN;
+    }
+    let app_state = state.app.state::<crate::AppState>();
+    let (Ok(expected), Ok(actual)) = (
+        app_state.data_dir.canonicalize(),
+        event.data_dir.canonicalize(),
+    ) else {
+        return StatusCode::FORBIDDEN;
+    };
+    if expected != actual {
+        return StatusCode::FORBIDDEN;
+    }
+    if let Some(id) = event.paper_id {
+        let row = {
+            let Ok(db) = app_state.db.lock() else {
+                return StatusCode::INTERNAL_SERVER_ERROR;
+            };
+            match zoro_db::queries::papers::get_paper(&db.conn, &id) {
+                Ok(row) => row,
+                Err(_) => return StatusCode::NOT_FOUND,
+            }
+        };
+        if state
+            .app
+            .emit(
+                "cli-open-paper",
+                serde_json::json!({"id":row.id,"title":row.title,"hasPdf":row.pdf_downloaded}),
+            )
+            .is_err()
+        {
+            return StatusCode::INTERNAL_SERVER_ERROR;
+        }
+    } else if state.app.emit("paper-saved", ()).is_err() {
+        return StatusCode::INTERNAL_SERVER_ERROR;
+    }
+    StatusCode::NO_CONTENT
 }

@@ -9,6 +9,7 @@ mod output;
 
 use std::process;
 
+use backend::Backend;
 use clap::{Parser, Subcommand};
 use tracing_subscriber::EnvFilter;
 
@@ -27,7 +28,7 @@ struct Cli {
     #[arg(long, global = true)]
     data_dir: Option<String>,
 
-    /// Force local SQLite backend (skip HTTP connector detection)
+    /// Skip optional desktop refresh notification (data is always local)
     #[arg(long, global = true)]
     local: bool,
 
@@ -113,6 +114,23 @@ enum Commands {
         format: String,
     },
 
+    /// Find verifiable original-PDF page evidence
+    Evidence {
+        paper: String,
+        #[arg(default_value = "")]
+        query: String,
+        #[arg(long)]
+        page: Option<u32>,
+        #[arg(long)]
+        attachment: Option<String>,
+        #[arg(long, default_value = "10")]
+        limit: usize,
+    },
+    /// Read or save cross-paper comparison notes with explicit evidence
+    Compare {
+        #[command(subcommand)]
+        action: CompareCommands,
+    },
     /// Show connection status and library statistics
     Status,
 
@@ -121,6 +139,14 @@ enum Commands {
 
     /// Uninstall the zoro CLI command from system PATH
     UninstallCli,
+}
+
+#[derive(Subcommand)]
+enum CompareCommands {
+    /// List stored evidence comparisons
+    List,
+    /// Save a comparison JSON file; anchors are checked against the original PDF
+    Save { file: std::path::PathBuf },
 }
 
 #[derive(Subcommand)]
@@ -212,11 +238,18 @@ async fn main() {
 async fn run(cli: Cli, data_dir: std::path::PathBuf) -> Result<(), Box<dyn std::error::Error>> {
     let json = cli.json;
 
-    let backend = backend::connect(&data_dir, cli.local).await?;
+    // Installation is independent of the library's availability.
+    match &cli.command {
+        Commands::InstallCli => return commands::install_cli::install_cli(),
+        Commands::UninstallCli => return commands::install_cli::uninstall_cli(),
+        _ => {}
+    }
+    let backend = backend::connect(&data_dir)?;
+    let mut changed = false;
 
     match cli.command {
         Commands::Search { query, limit } => {
-            commands::papers::search(&*backend, &query, limit, json)?;
+            commands::papers::search(&backend, &query, limit, json)?;
         }
         Commands::List {
             collection,
@@ -225,7 +258,7 @@ async fn run(cli: Cli, data_dir: std::path::PathBuf) -> Result<(), Box<dyn std::
             limit,
         } => {
             commands::papers::list(
-                &*backend,
+                &backend,
                 collection.as_deref(),
                 tag.as_deref(),
                 status.as_deref(),
@@ -234,58 +267,96 @@ async fn run(cli: Cli, data_dir: std::path::PathBuf) -> Result<(), Box<dyn std::
             )?;
         }
         Commands::Get { paper } => {
-            commands::papers::get(&*backend, &paper, json)?;
+            commands::papers::get(&backend, &paper, json)?;
         }
         Commands::Add { source } => {
-            commands::papers::add(&*backend, &source, json)?;
+            commands::papers::add(&backend, &source, json)?;
+            changed = true;
         }
         Commands::Open { paper } => {
-            commands::papers::open(&*backend, &paper)?;
+            let paper = backend.get_paper(&paper)?;
+            if !backend::notify_desktop(&data_dir, Some(&paper.id)).await {
+                return Err(
+                    "Zoro desktop is not available for this library; start it and retry open."
+                        .into(),
+                );
+            }
+            output::print_success_msg(&format!("Opened {}", paper.title), json);
         }
         Commands::Delete { paper } => {
-            commands::papers::delete(&*backend, &paper, json)?;
+            commands::papers::delete(&backend, &paper, json)?;
+            changed = true;
         }
         Commands::Collections { action } => match action {
             CollectionCommands::List => {
-                commands::collections::list(&*backend, json)?;
+                commands::collections::list(&backend, json)?;
             }
             CollectionCommands::Create { name, description } => {
-                commands::collections::create(&*backend, &name, description.as_deref(), json)?;
+                commands::collections::create(&backend, &name, description.as_deref(), json)?;
+                changed = true;
             }
             CollectionCommands::Add { paper, collection } => {
-                commands::collections::add_paper(&*backend, &paper, &collection, json)?;
+                commands::collections::add_paper(&backend, &paper, &collection, json)?;
+                changed = true;
             }
             CollectionCommands::Remove { paper, collection } => {
-                commands::collections::remove_paper(&*backend, &paper, &collection, json)?;
+                commands::collections::remove_paper(&backend, &paper, &collection, json)?;
+                changed = true;
             }
         },
         Commands::Tags { action } => match action {
             TagCommands::List => {
-                commands::tags::list(&*backend, json)?;
+                commands::tags::list(&backend, json)?;
             }
             TagCommands::Add { paper, tag } => {
-                commands::tags::add(&*backend, &paper, &tag, json)?;
+                commands::tags::add(&backend, &paper, &tag, json)?;
+                changed = true;
             }
             TagCommands::Remove { paper, tag } => {
-                commands::tags::remove(&*backend, &paper, &tag, json)?;
+                commands::tags::remove(&backend, &paper, &tag, json)?;
+                changed = true;
             }
         },
         Commands::Notes { action } => match action {
             NoteCommands::List { paper } => {
-                commands::notes::list(&*backend, &paper, json)?;
+                commands::notes::list(&backend, &paper, json)?;
             }
             NoteCommands::Add { paper, content } => {
-                commands::notes::add(&*backend, &paper, &content, json)?;
+                commands::notes::add(&backend, &paper, &content, json)?;
+                changed = true;
             }
             NoteCommands::Delete { note_id } => {
-                commands::notes::delete(&*backend, &note_id, json)?;
+                commands::notes::delete(&backend, &note_id, json)?;
+                changed = true;
             }
         },
         Commands::Export { paper, format } => {
-            commands::export::export(&*backend, &paper, &format)?;
+            commands::export::export(&backend, &paper, &format)?;
         }
+        Commands::Evidence {
+            paper,
+            query,
+            page,
+            attachment,
+            limit,
+        } => {
+            let report = backend.evidence(&paper, attachment.as_deref(), &query, page, limit)?;
+            println!("{}", serde_json::to_string_pretty(&report)?);
+        }
+        Commands::Compare { action } => match action {
+            CompareCommands::List => {
+                println!("{}", serde_json::to_string_pretty(&backend.comparisons()?)?)
+            }
+            CompareCommands::Save { file } => {
+                let comparison: zoro_core::evidence::Comparison =
+                    serde_json::from_str(&std::fs::read_to_string(file)?)?;
+                backend.save_comparison(&comparison)?;
+                output::print_success_msg(&format!("Saved comparison {}", comparison.id), json);
+                changed = true;
+            }
+        },
         Commands::Status => {
-            commands::status::status(&*backend, json)?;
+            commands::status::status(&backend, json)?;
         }
         Commands::InstallCli => {
             commands::install_cli::install_cli()?;
@@ -295,5 +366,8 @@ async fn run(cli: Cli, data_dir: std::path::PathBuf) -> Result<(), Box<dyn std::
         }
     }
 
+    if changed && !cli.local {
+        let _ = backend::notify_desktop(&data_dir, None).await;
+    }
     Ok(())
 }

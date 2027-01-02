@@ -257,6 +257,10 @@ export default function App() {
 			fetchCollections();
 			fetchTags();
 		});
+        const unlistenCli = listen<{id:string;title:string;hasPdf:boolean}>("cli-open-paper",(event)=>{
+            const {id,title,hasPdf}=event.payload;
+            useTabStore.getState().openTab({type:"reader",paperId:id,title,readerMode:hasPdf?"pdf":"html"});
+        });
 		const unlistenUpdated = listen("paper-updated", () => {
 			fetchPapers();
 		});
@@ -272,6 +276,7 @@ export default function App() {
 		});
 		return () => {
 			unlistenSaved.then((fn) => fn());
+            unlistenCli.then((fn)=>fn());
 			unlistenUpdated.then((fn) => fn());
 			unlistenPdfComplete.then((fn) => fn());
 			unlistenLibChanged.then((fn) => fn());
