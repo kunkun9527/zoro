@@ -7,15 +7,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useBrowserStore } from "@/stores/browserStore";
 import { usePaperLinksStore } from "@/stores/paperLinksStore";
-import {
-	Globe,
-	Link,
-	Pencil,
-	Plus,
-	RotateCcw,
-	Trash2,
-	X,
-} from "lucide-react";
+import { Globe, Link, Pencil, Plus, RotateCcw, Trash2, X } from "lucide-react";
+import { useId } from "react";
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -25,6 +18,8 @@ interface NewTabPageProps {
 }
 
 export function NewTabPage({ onNavigate, paperId }: NewTabPageProps) {
+	const labelBase = useId();
+
 	const { t } = useTranslation();
 	const bookmarks = useBrowserStore((s) => s.bookmarks);
 	const addBookmark = useBrowserStore((s) => s.addBookmark);
@@ -180,8 +175,13 @@ export function NewTabPage({ onNavigate, paperId }: NewTabPageProps) {
 							>
 								<div className="flex h-10 w-10 items-center justify-center rounded-lg bg-muted text-lg">
 									{PRESET_ICONS[bm.id]
-										? (() => { const Icon = PRESET_ICONS[bm.id]; return <Icon size={24} />; })()
-										: bm.icon || <Globe className="h-5 w-5 text-muted-foreground" />}
+										? (() => {
+												const Icon = PRESET_ICONS[bm.id];
+												return <Icon size={24} />;
+											})()
+										: bm.icon || (
+												<Globe className="h-5 w-5 text-muted-foreground" />
+											)}
 								</div>
 								<span className="text-xs text-foreground truncate w-full text-center">
 									{bm.name}
@@ -285,7 +285,9 @@ export function NewTabPage({ onNavigate, paperId }: NewTabPageProps) {
 											className="h-4 w-4 shrink-0 rounded-sm"
 											onError={(e) => {
 												(e.target as HTMLImageElement).style.display = "none";
-												(e.target as HTMLImageElement).nextElementSibling?.classList.remove("hidden");
+												(
+													e.target as HTMLImageElement
+												).nextElementSibling?.classList.remove("hidden");
 											}}
 										/>
 									) : null}
@@ -353,10 +355,14 @@ export function NewTabPage({ onNavigate, paperId }: NewTabPageProps) {
 						</div>
 						<div className="space-y-2">
 							<div>
-								<label className="text-xs text-muted-foreground">
+								<label
+									htmlFor={`${labelBase}-1`}
+									className="text-xs text-muted-foreground"
+								>
 									{t("browser.bookmarkName")}
 								</label>
 								<Input
+									id={`${labelBase}-1`}
 									value={dialogName}
 									onChange={(e) => setDialogName(e.target.value)}
 									onKeyDown={handleDialogKeyDown}
@@ -366,10 +372,14 @@ export function NewTabPage({ onNavigate, paperId }: NewTabPageProps) {
 								/>
 							</div>
 							<div>
-								<label className="text-xs text-muted-foreground">
+								<label
+									htmlFor={`${labelBase}-2`}
+									className="text-xs text-muted-foreground"
+								>
 									{t("browser.bookmarkUrl")}
 								</label>
 								<Input
+									id={`${labelBase}-2`}
 									value={dialogUrl}
 									onChange={(e) => setDialogUrl(e.target.value)}
 									onKeyDown={handleDialogKeyDown}
@@ -404,9 +414,7 @@ export function NewTabPage({ onNavigate, paperId }: NewTabPageProps) {
 					<div className="w-80 rounded-lg border bg-background p-4 shadow-lg">
 						<div className="flex items-center justify-between mb-3">
 							<h3 className="text-sm font-medium">
-								{editingLinkId
-									? t("browser.editLink")
-									: t("browser.addLink")}
+								{editingLinkId ? t("browser.editLink") : t("browser.addLink")}
 							</h3>
 							<button
 								type="button"
@@ -418,10 +426,14 @@ export function NewTabPage({ onNavigate, paperId }: NewTabPageProps) {
 						</div>
 						<div className="space-y-2">
 							<div>
-								<label className="text-xs text-muted-foreground">
+								<label
+									htmlFor={`${labelBase}-3`}
+									className="text-xs text-muted-foreground"
+								>
 									{t("browser.linkUrl")}
 								</label>
 								<Input
+									id={`${labelBase}-3`}
 									value={linkDialogUrl}
 									onChange={(e) => setLinkDialogUrl(e.target.value)}
 									onKeyDown={handleLinkDialogKeyDown}
@@ -431,10 +443,14 @@ export function NewTabPage({ onNavigate, paperId }: NewTabPageProps) {
 								/>
 							</div>
 							<div>
-								<label className="text-xs text-muted-foreground">
+								<label
+									htmlFor={`${labelBase}-4`}
+									className="text-xs text-muted-foreground"
+								>
 									{t("browser.linkTitle")}
 								</label>
 								<Input
+									id={`${labelBase}-4`}
 									value={linkDialogTitle}
 									onChange={(e) => setLinkDialogTitle(e.target.value)}
 									onKeyDown={handleLinkDialogKeyDown}

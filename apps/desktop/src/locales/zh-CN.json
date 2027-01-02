@@ -488,7 +488,6 @@
 		"noProxyPlaceholder": "localhost,127.0.0.1",
 		"noProxyDesc": "以逗号分隔的不走代理的主机地址",
 		"proxyRestartHint": "修改后需重启应用生效。",
-		"testConnection": "测试连接",
 		"testConnectionTesting": "测试中...",
 		"testConnectionSuccess": "连接成功 ({{status}}, {{latency}}ms)",
 		"testConnectionFailed": "连接失败：{{error}}",
@@ -926,6 +925,7 @@
 		"saveToZoro": "保存到 Zoro",
 		"saving": "保存中...",
 		"savedToZoro": "已保存到 Zoro！",
+		"savedWithoutHtml": "论文已保存到 Zoro，HTML 未保存。",
 		"more": "还有 {{count}} 人"
 	},
 	"fileDropZone": {

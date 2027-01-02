@@ -4,7 +4,7 @@
 
 import { type KeyScope, matchesEvent } from "@/lib/keybindings";
 import { useKeybindingStore } from "@/stores/keybindingStore";
-import { useEffect, type RefObject } from "react";
+import { type RefObject, useEffect } from "react";
 
 /**
  * Scope-aware keyboard shortcut dispatcher.
@@ -18,7 +18,7 @@ import { useEffect, type RefObject } from "react";
  */
 export function useKeybindings(
 	scope: KeyScope,
-	handlers: Record<string, () => boolean | void>,
+	handlers: Record<string, (() => boolean) | (() => void)>,
 	options?: { enabled?: boolean; target?: RefObject<HTMLElement | null> },
 ): void {
 	const bindings = useKeybindingStore((s) => s.bindings);
@@ -27,6 +27,8 @@ export function useKeybindings(
 	const target = options?.target;
 
 	useEffect(() => {
+		// Registry generations explicitly invalidate the captured bindings.
+		void version;
 		if (!enabled) return;
 
 		// Build a map of accelerator → handler id for this scope

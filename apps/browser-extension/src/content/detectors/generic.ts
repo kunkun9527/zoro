@@ -5,34 +5,44 @@
 import type { DetectionResult } from "../../lib/types";
 
 export function detectGeneric(url: string, doc: Document): DetectionResult {
-  // Look for citation meta tags (Google Scholar / Highwire Press format)
-  const title = doc.querySelector('meta[name="citation_title"]')?.getAttribute("content");
+	// Look for citation meta tags (Google Scholar / Highwire Press format)
+	const title = doc
+		.querySelector('meta[name="citation_title"]')
+		?.getAttribute("content");
 
-  if (!title) {
-    return { detected: false, source: "generic" };
-  }
+	if (!title) {
+		return { detected: false, source: "generic" };
+	}
 
-  const authorMetas = doc.querySelectorAll('meta[name="citation_author"]');
-  const authors: string[] = [];
-  authorMetas.forEach((el) => {
-    const name = el.getAttribute("content");
-    if (name) authors.push(name);
-  });
+	const authorMetas = doc.querySelectorAll('meta[name="citation_author"]');
+	const authors: string[] = [];
+	for (const el of authorMetas) {
+		const name = el.getAttribute("content");
+		if (name) authors.push(name);
+	}
 
-  const doi = doc.querySelector('meta[name="citation_doi"]')?.getAttribute("content") || undefined;
-  const pdf_url = doc.querySelector('meta[name="citation_pdf_url"]')?.getAttribute("content") || undefined;
-  const abstract_text = doc.querySelector('meta[name="citation_abstract"]')?.getAttribute("content") || undefined;
+	const doi =
+		doc.querySelector('meta[name="citation_doi"]')?.getAttribute("content") ||
+		undefined;
+	const pdf_url =
+		doc
+			.querySelector('meta[name="citation_pdf_url"]')
+			?.getAttribute("content") || undefined;
+	const abstract_text =
+		doc
+			.querySelector('meta[name="citation_abstract"]')
+			?.getAttribute("content") || undefined;
 
-  return {
-    detected: true,
-    source: "generic",
-    metadata: {
-      title,
-      authors,
-      url,
-      doi,
-      pdf_url,
-      abstract_text,
-    },
-  };
+	return {
+		detected: true,
+		source: "generic",
+		metadata: {
+			title,
+			authors,
+			url,
+			doi,
+			pdf_url,
+			abstract_text,
+		},
+	};
 }

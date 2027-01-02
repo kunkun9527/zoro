@@ -7,6 +7,7 @@ import type { PluginInfoResponse } from "@/lib/commands";
 import { logger } from "@/lib/logger";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { readFile } from "@tauri-apps/plugin-fs";
+import { runPluginStream } from "./pluginStream";
 import type { LoadedPluginModule, PluginSDKInstance } from "./types";
 
 type ParagraphResult = {
@@ -25,12 +26,13 @@ const globalEventBus = new Map<string, Set<EventHandler>>();
 
 /** Subscribe to an event on the global bus. */
 function busOn(event: string, handler: EventHandler): () => void {
-	if (!globalEventBus.has(event)) {
-		globalEventBus.set(event, new Set());
-	}
-	globalEventBus.get(event)!.add(handler);
+	const handlers = globalEventBus.get(event) ?? new Set<EventHandler>();
+	handlers.add(handler);
+	globalEventBus.set(event, handlers);
 	return () => {
-		globalEventBus.get(event)?.delete(handler);
+		handlers.delete(handler);
+		if (handlers.size === 0 && globalEventBus.get(event) === handlers)
+			globalEventBus.delete(event);
 	};
 }
 
@@ -456,39 +458,37 @@ export function createPluginSDK(
 				const { listen } = await import("@tauri-apps/api/event");
 				const requestId = `${pluginId}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 
-				const unlistenChunk = await listen<string>(
-					`plugin-ai-stream-${requestId}`,
-					(event) => {
-						onChunk(event.payload);
-					},
-				);
-
-				const donePromise = new Promise<string>((resolve, reject) => {
-					listen<{ ok: boolean; content?: string; error?: string }>(
-						`plugin-ai-done-${requestId}`,
-						(event) => {
-							unlistenChunk();
-							if (event.payload.ok) {
-								resolve(event.payload.content ?? "");
-							} else {
-								reject(new Error(event.payload.error ?? "AI stream failed"));
-							}
-						},
-					);
-				});
-
-				await commands.pluginAiChatStream(
+				await runPluginStream(
 					{
-						messages,
-						model: options?.model as string | undefined,
-						providerId: options?.providerId as string | undefined,
-						temperature: options?.temperature as number | undefined,
-						maxTokens: options?.maxTokens as number | undefined,
+						onChunk: (receive) =>
+							listen<string>(`plugin-ai-stream-${requestId}`, (event) =>
+								receive(event.payload),
+							),
+						onDone: (receive) =>
+							listen<{ ok: boolean; content?: string; error?: string }>(
+								`plugin-ai-done-${requestId}`,
+								(event) => receive(event.payload),
+							),
+						start: () =>
+							commands.pluginAiChatStream(
+								{
+									messages,
+									model: options?.model as string | undefined,
+									providerId: options?.providerId as string | undefined,
+									temperature: options?.temperature as number | undefined,
+									maxTokens: options?.maxTokens as number | undefined,
+								},
+								requestId,
+							),
+						reportError: (error) =>
+							logger.warn(
+								"plugin",
+								"AI stream callback or cleanup failed",
+								error,
+							),
 					},
-					requestId,
+					onChunk,
 				);
-
-				await donePromise;
 			},
 			async translate(text: string, _targetLang: string) {
 				const result = await commands.translateSelection(text);
@@ -524,7 +524,7 @@ export function createPluginSDK(
 				// Dispatch a custom DOM event that the host toast system can pick up
 				const detail = { message, type: type ?? "info", pluginId };
 				window.dispatchEvent(new CustomEvent("zoro:toast", { detail }));
-			logger.info("plugin", `Toast(${type ?? "info"}): ${message}`);
+				logger.info("plugin", `Toast(${type ?? "info"}): ${message}`);
 			},
 			async showConfirm(message: string, _title?: string) {
 				return window.confirm(message);
@@ -725,11 +725,11 @@ export function createPluginSDK(
 					) as HTMLIFrameElement | null;
 					if (iframe?.contentDocument) {
 						const sel = iframe.contentDocument.getSelection();
-						if (sel && sel.toString().trim()) return sel.toString().trim();
+						if (sel?.toString().trim()) return sel.toString().trim();
 					}
 					// Fallback to main document selection (PDF mode)
 					const sel = document.getSelection();
-					if (sel && sel.toString().trim()) return sel.toString().trim();
+					if (sel?.toString().trim()) return sel.toString().trim();
 					return null;
 				},
 			};

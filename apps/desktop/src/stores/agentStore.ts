@@ -2,6 +2,18 @@
 // Licensed under the AGPL-3.0 license.
 // See LICENSE file in the project root for full license information.
 
+import {
+	type ChatMessage,
+	addMessageToTree,
+	chatTitle,
+	findDeepestLeaf,
+	findLastIndex,
+	getActiveBranchFromRoots,
+	getPathToRoot,
+	restoreConversation,
+	treeToFlat,
+} from "@/lib/conversationTree";
+export type { ChatMessage } from "@/lib/conversationTree";
 import * as commands from "@/lib/commands";
 import type {
 	AgentInfoResponse,
@@ -11,59 +23,19 @@ import type {
 	ProviderInfo,
 	SystemPromptPreset,
 } from "@/lib/commands";
+import {
+	type AgentUpdate,
+	type ChatUpdate,
+	reduceAgentEvent,
+	reduceChatEvent,
+} from "@/lib/conversationEvents";
+import { buildConversationPrompt } from "@/lib/conversationPrompt";
 import { logger } from "@/lib/logger";
 import { RevisionFence } from "@/lib/revisionFence";
 import { listen } from "@tauri-apps/api/event";
 import { create } from "zustand";
 
 export const CHAT_AGENT_NAME = "__chat__";
-
-export interface ChatMessage {
-	id: string;
-	role: "user" | "agent" | "thought" | "tool" | "plan" | "error" | "separator";
-	text: string;
-	images?: { base64Data: string; mimeType: string }[];
-	toolCallId?: string;
-	toolTitle?: string;
-	toolStatus?: string;
-	toolArguments?: string;
-	toolResult?: string;
-	needsConfirmation?: boolean;
-	planEntries?: { content: string; status: string }[];
-	timestamp: number;
-	// Tree structure fields for conversation branching
-	parentId: string | null;
-	childrenIds: string[];
-}
-
-interface AgentUpdate {
-	kind: string;
-	session_id: string;
-	text?: string;
-	tool_call_id?: string;
-	title?: string;
-	status?: string;
-	content_text?: string;
-	raw_input?: string;
-	raw_output?: string;
-	stop_reason?: string;
-	message?: string;
-	entries?: { content: string; status: string }[];
-	config_options?: ConfigOptionInfo[];
-}
-
-interface ChatUpdate {
-	kind: string;
-	text?: string;
-	tool_call_id?: string;
-	name?: string;
-	arguments?: string;
-	needs_confirmation?: boolean;
-	result?: string;
-	is_error?: boolean;
-	stop_reason?: string;
-	message?: string;
-}
 
 interface AgentState {
 	agents: AgentInfoResponse[];
@@ -145,13 +117,6 @@ function generateChatId(): string {
 	return `chat-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
-function chatTitle(messages: ChatMessage[]): string {
-	const first = messages.find((m) => m.role === "user");
-	if (!first) return "New chat";
-	const text = first.text.trim();
-	return text.length > 60 ? `${text.slice(0, 57)}...` : text;
-}
-
 function scheduleSave(get: () => AgentState) {
 	if (saveTimer) clearTimeout(saveTimer);
 	saveTimer = setTimeout(() => {
@@ -159,164 +124,64 @@ function scheduleSave(get: () => AgentState) {
 	}, 1500);
 }
 
-function findLastIndex<T>(arr: T[], predicate: (item: T) => boolean): number {
-	for (let i = arr.length - 1; i >= 0; i--) {
-		if (predicate(arr[i])) return i;
-	}
-	return -1;
-}
-
-function buildContextSummary(messages: ChatMessage[]): string | null {
-	const relevant = messages.filter(
-		(m) => m.role === "user" || m.role === "agent",
+/** All three user actions dispatch the same branch/segment projection. A
+ * rejected command is allowed to settle only the conversation that issued it. */
+async function dispatchPrompt(
+	get: () => AgentState,
+	set: (patch: Partial<AgentState>) => void,
+	user: ChatMessage,
+	agentName: string,
+) {
+	const origin = get();
+	const epoch = chatNavigation.current;
+	const request = buildConversationPrompt(
+		getPathToRoot(origin.messageMap, user.id),
+		user,
+		agentName === CHAT_AGENT_NAME,
+		origin,
 	);
-	if (relevant.length === 0) return null;
-	return relevant
-		.map((m) => {
-			const role = m.role === "user" ? "User" : "Assistant";
-			return `${role}: ${m.text}`;
-		})
-		.join("\n");
-}
-
-// ── Tree helper functions ────────────────────────────────────────────────────
-
-/**
- * Walk from a given message up to the root, returning the path in root→leaf order.
- */
-function getPathToRoot(
-	messageMap: Record<string, ChatMessage>,
-	leafId: string,
-): ChatMessage[] {
-	const path: ChatMessage[] = [];
-	let currentId: string | null = leafId;
-	while (currentId && messageMap[currentId]) {
-		path.unshift(messageMap[currentId]);
-		currentId = messageMap[currentId].parentId;
-	}
-	return path;
-}
-
-/**
- * Walk from root down following the "active" child at each level (last child = active).
- * This gives us the currently visible conversation branch.
- */
-function getActiveBranchFromRoots(
-	messageMap: Record<string, ChatMessage>,
-	rootIds: string[],
-	activeLeafId: string | null,
-): ChatMessage[] {
-	if (activeLeafId && messageMap[activeLeafId]) {
-		return getPathToRoot(messageMap, activeLeafId);
-	}
-	// Fallback: follow last child from last root
-	if (rootIds.length === 0) return [];
-	const branch: ChatMessage[] = [];
-	let currentId: string | null = rootIds[rootIds.length - 1];
-	while (currentId && messageMap[currentId]) {
-		const node: ChatMessage = messageMap[currentId];
-		branch.push(node);
-		if (node.childrenIds.length === 0) break;
-		currentId = node.childrenIds[node.childrenIds.length - 1];
-	}
-	return branch;
-}
-
-/**
- * Add a new message to the tree, linking it as a child of parentId.
- * Returns the updated messageMap and rootMessageIds.
- */
-function addMessageToTree(
-	messageMap: Record<string, ChatMessage>,
-	rootIds: string[],
-	msg: ChatMessage,
-): { messageMap: Record<string, ChatMessage>; rootMessageIds: string[] } {
-	const newMap = { ...messageMap, [msg.id]: msg };
-	let newRootIds = rootIds;
-
-	if (msg.parentId && newMap[msg.parentId]) {
-		const parent = newMap[msg.parentId];
-		if (!parent.childrenIds.includes(msg.id)) {
-			newMap[msg.parentId] = {
-				...parent,
-				childrenIds: [...parent.childrenIds, msg.id],
-			};
+	try {
+		if (request.kind === "chat") await commands.chatSendMessage(request.input);
+		else await commands.acpSendPrompt(agentName, request.text, user.images);
+	} catch (error) {
+		const current = get();
+		if (
+			!chatNavigation.isCurrent(epoch) ||
+			current.activeChatId !== origin.activeChatId ||
+			current.activeAgentName !== agentName ||
+			!current.messageMap[user.id]
+		) {
+			logger.warn(
+				"agent",
+				"Prompt failed after its conversation changed",
+				error,
+			);
+			return;
 		}
-	} else if (!msg.parentId) {
-		newRootIds = [...rootIds, msg.id];
-	}
-
-	return { messageMap: newMap, rootMessageIds: newRootIds };
-}
-
-/**
- * Convert a flat messages array (legacy format) into tree structure.
- * Each message becomes a child of the previous one (linear chain).
- */
-function flatToTree(flatMessages: ChatMessage[]): {
-	messageMap: Record<string, ChatMessage>;
-	rootMessageIds: string[];
-	activeLeafId: string | null;
-} {
-	const messageMap: Record<string, ChatMessage> = {};
-	const rootMessageIds: string[] = [];
-	let prevId: string | null = null;
-
-	for (const msg of flatMessages) {
-		const treeMsg: ChatMessage = {
-			...msg,
-			parentId: msg.parentId ?? prevId,
-			childrenIds: msg.childrenIds ?? [],
+		const message: ChatMessage = {
+			id: nextMsgId(),
+			role: "error",
+			text: String(error),
+			timestamp: Date.now(),
+			parentId: user.id,
+			childrenIds: [],
 		};
-		messageMap[treeMsg.id] = treeMsg;
-
-		if (!treeMsg.parentId) {
-			rootMessageIds.push(treeMsg.id);
-		} else if (messageMap[treeMsg.parentId]) {
-			const parent = messageMap[treeMsg.parentId];
-			if (!parent.childrenIds.includes(treeMsg.id)) {
-				parent.childrenIds = [...parent.childrenIds, treeMsg.id];
-			}
-		}
-
-		prevId = treeMsg.id;
+		const tree = addMessageToTree(
+			current.messageMap,
+			current.rootMessageIds,
+			message,
+		);
+		const onBranch =
+			current.activeLeafId !== null &&
+			getPathToRoot(current.messageMap, current.activeLeafId).some(
+				(m) => m.id === user.id,
+			);
+		set({
+			...tree,
+			streaming: false,
+			...(onBranch ? { activeLeafId: message.id } : {}),
+		});
 	}
-
-	const activeLeafId =
-		flatMessages.length > 0 ? flatMessages[flatMessages.length - 1].id : null;
-
-	return { messageMap, rootMessageIds, activeLeafId };
-}
-
-/**
- * Serialize tree into flat array (active branch first, then remaining messages).
- * This ensures backward compatibility when saving.
- */
-function treeToFlat(
-	messageMap: Record<string, ChatMessage>,
-	_rootIds: string[],
-	_activeLeafId: string | null,
-): ChatMessage[] {
-	// First, get all messages preserving tree fields
-	const allMessages = Object.values(messageMap);
-	// Sort by timestamp for stable ordering
-	allMessages.sort((a, b) => a.timestamp - b.timestamp);
-	return allMessages;
-}
-
-/**
- * Find the deepest leaf node starting from a given message, following the last child.
- */
-function findDeepestLeaf(
-	messageMap: Record<string, ChatMessage>,
-	startId: string,
-): string {
-	let currentId = startId;
-	while (messageMap[currentId]?.childrenIds.length > 0) {
-		const children = messageMap[currentId].childrenIds;
-		currentId = children[children.length - 1];
-	}
-	return currentId;
 }
 
 export const useAgentStore = create<AgentState>((set, get) => ({
@@ -408,17 +273,7 @@ export const useAgentStore = create<AgentState>((set, get) => ({
 		newText: string,
 		images?: ImageInput[],
 	) => {
-		const {
-			activeAgentName,
-			messageMap,
-			rootMessageIds,
-			chatPresets,
-			chatActivePreset,
-			chatPaperId,
-			chatModel,
-			chatProviderId,
-			chatConfirmWrites,
-		} = get();
+		const { activeAgentName, messageMap, rootMessageIds } = get();
 		if (!activeAgentName) return;
 
 		const originalMsg = messageMap[messageId];
@@ -449,121 +304,11 @@ export const useAgentStore = create<AgentState>((set, get) => ({
 
 		scheduleSave(get);
 
-		// Build history from the branch leading to this new message
-		const branchPath = getPathToRoot(updatedMap, newUserMsg.id);
-		const lastSepIdx = findLastIndex(branchPath, (m) => m.role === "separator");
-		const currentSegment =
-			lastSepIdx >= 0 ? branchPath.slice(lastSepIdx + 1) : branchPath;
-		const priorContext = lastSepIdx >= 0 ? branchPath.slice(0, lastSepIdx) : [];
-
-		if (activeAgentName === CHAT_AGENT_NAME) {
-			const historyMessages = currentSegment
-				.filter((m) => m.role === "user" || m.role === "agent")
-				.map((m) => ({
-					role: m.role === "agent" ? "assistant" : "user",
-					content: m.text,
-				}));
-
-			if (priorContext.length > 0 && historyMessages.length <= 1) {
-				const summary = buildContextSummary(priorContext);
-				if (summary) {
-					historyMessages.unshift({
-						role: "user",
-						content: `[Previous conversation context]\n${summary}\n[End of context]`,
-					});
-					historyMessages.unshift({
-						role: "assistant",
-						content:
-							"I have the context from your previous conversation. How can I help?",
-					});
-				}
-			}
-
-			try {
-				await commands.chatSendMessage({
-					messages: historyMessages.slice(0, -1), // exclude the last user msg (it's userMessage)
-					userMessage: newText,
-					images: images && images.length > 0 ? images : undefined,
-					systemPrompt:
-						chatPresets.find((p) => p.name === chatActivePreset)?.prompt ?? "",
-					paperId: chatPaperId ?? null,
-					model: chatModel || null,
-					providerId: chatProviderId ?? null,
-					confirmWrites: chatConfirmWrites,
-				});
-			} catch (e) {
-				const errMsg: ChatMessage = {
-					id: nextMsgId(),
-					role: "error",
-					text: String(e),
-					timestamp: Date.now(),
-					parentId: newUserMsg.id,
-					childrenIds: [],
-				};
-				const result = addMessageToTree(
-					get().messageMap,
-					get().rootMessageIds,
-					errMsg,
-				);
-				set({
-					streaming: false,
-					messageMap: result.messageMap,
-					rootMessageIds: result.rootMessageIds,
-					activeLeafId: errMsg.id,
-				});
-			}
-		} else {
-			// ACP agent
-			let prompt = newText;
-			if (
-				priorContext.length > 0 &&
-				currentSegment.filter((m) => m.role === "user").length <= 1
-			) {
-				const summary = buildContextSummary(priorContext);
-				if (summary) {
-					prompt = `[Previous conversation context]\n${summary}\n[End of context]\n\n${newText}`;
-				}
-			}
-
-			try {
-				await commands.acpSendPrompt(activeAgentName, prompt, images);
-			} catch (e) {
-				const errMsg: ChatMessage = {
-					id: nextMsgId(),
-					role: "error",
-					text: String(e),
-					timestamp: Date.now(),
-					parentId: newUserMsg.id,
-					childrenIds: [],
-				};
-				const result = addMessageToTree(
-					get().messageMap,
-					get().rootMessageIds,
-					errMsg,
-				);
-				set({
-					streaming: false,
-					messageMap: result.messageMap,
-					rootMessageIds: result.rootMessageIds,
-					activeLeafId: errMsg.id,
-				});
-			}
-		}
+		await dispatchPrompt(get, set, newUserMsg, activeAgentName);
 	},
 
 	regenerateLastResponse: async () => {
-		const {
-			activeAgentName,
-			messageMap,
-			rootMessageIds,
-			activeLeafId,
-			chatPresets,
-			chatActivePreset,
-			chatPaperId,
-			chatModel,
-			chatProviderId,
-			chatConfirmWrites,
-		} = get();
+		const { activeAgentName, messageMap, rootMessageIds, activeLeafId } = get();
 		if (!activeAgentName || !activeLeafId) return;
 
 		// Find the last agent message in the active branch, then find its parent (user message)
@@ -587,117 +332,7 @@ export const useAgentStore = create<AgentState>((set, get) => ({
 			error: null,
 		});
 
-		// Build history up to (but not including) the user message that needs regeneration
-		const branchToUser = getPathToRoot(messageMap, lastUserMsg.id);
-		const lastSepIdx = findLastIndex(
-			branchToUser,
-			(m) => m.role === "separator",
-		);
-		const currentSegment =
-			lastSepIdx >= 0 ? branchToUser.slice(lastSepIdx + 1) : branchToUser;
-		const priorContext =
-			lastSepIdx >= 0 ? branchToUser.slice(0, lastSepIdx) : [];
-
-		if (activeAgentName === CHAT_AGENT_NAME) {
-			const historyMessages = currentSegment
-				.filter((m) => m.role === "user" || m.role === "agent")
-				.map((m) => ({
-					role: m.role === "agent" ? "assistant" : "user",
-					content: m.text,
-				}));
-
-			if (priorContext.length > 0 && historyMessages.length <= 1) {
-				const summary = buildContextSummary(priorContext);
-				if (summary) {
-					historyMessages.unshift({
-						role: "user",
-						content: `[Previous conversation context]\n${summary}\n[End of context]`,
-					});
-					historyMessages.unshift({
-						role: "assistant",
-						content:
-							"I have the context from your previous conversation. How can I help?",
-					});
-				}
-			}
-
-			try {
-				await commands.chatSendMessage({
-					messages: historyMessages.slice(0, -1),
-					userMessage: lastUserMsg.text,
-					images:
-						lastUserMsg.images && lastUserMsg.images.length > 0
-							? lastUserMsg.images
-							: undefined,
-					systemPrompt:
-						chatPresets.find((p) => p.name === chatActivePreset)?.prompt ?? "",
-					paperId: chatPaperId ?? null,
-					model: chatModel || null,
-					providerId: chatProviderId ?? null,
-					confirmWrites: chatConfirmWrites,
-				});
-			} catch (e) {
-				const errMsg: ChatMessage = {
-					id: nextMsgId(),
-					role: "error",
-					text: String(e),
-					timestamp: Date.now(),
-					parentId: lastUserMsg.id,
-					childrenIds: [],
-				};
-				const result = addMessageToTree(
-					get().messageMap,
-					get().rootMessageIds,
-					errMsg,
-				);
-				set({
-					streaming: false,
-					messageMap: result.messageMap,
-					rootMessageIds: result.rootMessageIds,
-					activeLeafId: errMsg.id,
-				});
-			}
-		} else {
-			// ACP agent
-			let prompt = lastUserMsg.text;
-			if (
-				priorContext.length > 0 &&
-				currentSegment.filter((m) => m.role === "user").length <= 1
-			) {
-				const summary = buildContextSummary(priorContext);
-				if (summary) {
-					prompt = `[Previous conversation context]\n${summary}\n[End of context]\n\n${lastUserMsg.text}`;
-				}
-			}
-
-			try {
-				await commands.acpSendPrompt(
-					activeAgentName,
-					prompt,
-					lastUserMsg.images,
-				);
-			} catch (e) {
-				const errMsg: ChatMessage = {
-					id: nextMsgId(),
-					role: "error",
-					text: String(e),
-					timestamp: Date.now(),
-					parentId: lastUserMsg.id,
-					childrenIds: [],
-				};
-				const result = addMessageToTree(
-					get().messageMap,
-					get().rootMessageIds,
-					errMsg,
-				);
-				set({
-					streaming: false,
-					messageMap: result.messageMap,
-					rootMessageIds: result.rootMessageIds,
-					activeLeafId: errMsg.id,
-				});
-			}
-		}
+		await dispatchPrompt(get, set, lastUserMsg, activeAgentName);
 	},
 
 	// ── Core actions ─────────────────────────────────────────────────────────
@@ -884,18 +519,7 @@ export const useAgentStore = create<AgentState>((set, get) => ({
 	},
 
 	sendPrompt: async (text: string, images?: ImageInput[]) => {
-		const {
-			activeAgentName,
-			messageMap,
-			rootMessageIds,
-			activeLeafId,
-			chatPresets,
-			chatActivePreset,
-			chatPaperId,
-			chatModel,
-			chatProviderId,
-			chatConfirmWrites,
-		} = get();
+		const { activeAgentName, messageMap, rootMessageIds, activeLeafId } = get();
 		if (!activeAgentName) return;
 
 		const userMsg: ChatMessage = {
@@ -924,107 +548,7 @@ export const useAgentStore = create<AgentState>((set, get) => ({
 
 		scheduleSave(get);
 
-		// Build history from the branch leading to this new message
-		const branchPath = getPathToRoot(newMap, userMsg.id);
-		const lastSepIdx = findLastIndex(branchPath, (m) => m.role === "separator");
-		const currentSegment =
-			lastSepIdx >= 0 ? branchPath.slice(lastSepIdx + 1) : branchPath;
-		const priorContext = lastSepIdx >= 0 ? branchPath.slice(0, lastSepIdx) : [];
-
-		if (activeAgentName === CHAT_AGENT_NAME) {
-			const historyMessages = currentSegment
-				.filter((m) => m.role === "user" || m.role === "agent")
-				.map((m) => ({
-					role: m.role === "agent" ? "assistant" : "user",
-					content: m.text,
-				}));
-
-			// Inject prior context as a prefixed assistant/user exchange
-			if (priorContext.length > 0 && historyMessages.length <= 1) {
-				const summary = buildContextSummary(priorContext);
-				if (summary) {
-					historyMessages.unshift({
-						role: "user",
-						content: `[Previous conversation context]\n${summary}\n[End of context]`,
-					});
-					historyMessages.unshift({
-						role: "assistant",
-						content:
-							"I have the context from your previous conversation. How can I help?",
-					});
-				}
-			}
-
-			try {
-				await commands.chatSendMessage({
-					messages: historyMessages.slice(0, -1),
-					userMessage: text,
-					images: images && images.length > 0 ? images : undefined,
-					systemPrompt:
-						chatPresets.find((p) => p.name === chatActivePreset)?.prompt ?? "",
-					paperId: chatPaperId ?? null,
-					model: chatModel || null,
-					providerId: chatProviderId ?? null,
-					confirmWrites: chatConfirmWrites,
-				});
-			} catch (e) {
-				const errMsg: ChatMessage = {
-					id: nextMsgId(),
-					role: "error",
-					text: String(e),
-					timestamp: Date.now(),
-					parentId: userMsg.id,
-					childrenIds: [],
-				};
-				const result = addMessageToTree(
-					get().messageMap,
-					get().rootMessageIds,
-					errMsg,
-				);
-				set({
-					streaming: false,
-					messageMap: result.messageMap,
-					rootMessageIds: result.rootMessageIds,
-					activeLeafId: errMsg.id,
-				});
-			}
-		} else {
-			// For ACP agents, inject prior context in the first prompt of the segment
-			let prompt = text;
-			if (
-				priorContext.length > 0 &&
-				currentSegment.filter((m) => m.role === "user").length <= 1
-			) {
-				const summary = buildContextSummary(priorContext);
-				if (summary) {
-					prompt = `[Previous conversation context]\n${summary}\n[End of context]\n\n${text}`;
-				}
-			}
-
-			try {
-				await commands.acpSendPrompt(activeAgentName, prompt, images);
-			} catch (e) {
-				const errMsg: ChatMessage = {
-					id: nextMsgId(),
-					role: "error",
-					text: String(e),
-					timestamp: Date.now(),
-					parentId: userMsg.id,
-					childrenIds: [],
-				};
-				const result = addMessageToTree(
-					get().messageMap,
-					get().rootMessageIds,
-					errMsg,
-				);
-				set({
-					streaming: false,
-					messageMap: result.messageMap,
-					rootMessageIds: result.rootMessageIds,
-					activeLeafId: errMsg.id,
-				});
-			}
-		}
+		await dispatchPrompt(get, set, userMsg, activeAgentName);
 	},
 
 	cancelPrompt: async () => {
@@ -1161,47 +685,13 @@ export const useAgentStore = create<AgentState>((set, get) => ({
 			if (!chatNavigation.isCurrent(epoch)) return;
 			const rawMessages = session.messages as unknown as ChatMessage[];
 
-			// Detect if messages already have tree fields or are legacy flat format
-			const hasTreeFields = rawMessages.some(
-				(m) => m.parentId !== undefined || m.childrenIds !== undefined,
-			);
-
-			let messageMap: Record<string, ChatMessage>;
-			let rootMessageIds: string[];
-			let activeLeafId: string | null;
-
-			if (hasTreeFields && rawMessages.some((m) => m.childrenIds?.length > 0)) {
-				// Messages have tree structure — reconstruct from stored data
-				messageMap = {};
-				rootMessageIds = [];
-				for (const m of rawMessages) {
-					const msg: ChatMessage = {
-						...m,
-						parentId: m.parentId ?? null,
-						childrenIds: m.childrenIds ?? [],
-					};
-					messageMap[msg.id] = msg;
-					if (!msg.parentId) {
-						rootMessageIds.push(msg.id);
-					}
-				}
-				// Active leaf = deepest leaf following last children
-				if (rootMessageIds.length > 0) {
-					activeLeafId = findDeepestLeaf(
-						messageMap,
-						rootMessageIds[rootMessageIds.length - 1],
-					);
-				} else {
-					activeLeafId = null;
-				}
-			} else {
-				// Legacy flat format — convert to tree
-				const tree = flatToTree(rawMessages);
-				messageMap = tree.messageMap;
-				rootMessageIds = tree.rootMessageIds;
-				activeLeafId = tree.activeLeafId;
-			}
-
+			const { messageMap, rootMessageIds, activeLeafId, repairs } =
+				restoreConversation(rawMessages);
+			if (repairs > 0)
+				logger.warn(
+					"agent",
+					`Recovered saved conversation with ${repairs} invalid or repeated links`,
+				);
 			set({
 				activeChatId: chatId,
 				activeAgentName: session.agentName,
@@ -1281,328 +771,29 @@ export const useAgentStore = create<AgentState>((set, get) => ({
 	},
 }));
 
-// ── ACP agent event handler ─────────────────────────────────────────────────
-
+// The IPC boundary owns side effects; protocol reducers share pure tree changes.
+type SetAgentState = {
+	(partial: Partial<AgentState>): void;
+	(fn: (state: AgentState) => Partial<AgentState>): void;
+};
+const messageIdentity = () => ({ id: nextMsgId(), timestamp: Date.now() });
 function handleAgentUpdate(
 	update: AgentUpdate,
-	set: {
-		(partial: Partial<AgentState>): void;
-		(fn: (s: AgentState) => Partial<AgentState>): void;
-	},
+	set: SetAgentState,
 	get: () => AgentState,
 ) {
-	// DEBUG: log raw ACP events to inspect tool_call fields
+	if (!update || typeof update.kind !== "string") return;
 	logger.debug("agent", `AgentUpdate: ${update.kind}`, update);
-
-	switch (update.kind) {
-		case "text_chunk": {
-			set((s) => {
-				const branch = getActiveBranchFromRoots(
-					s.messageMap,
-					s.rootMessageIds,
-					s.activeLeafId,
-				);
-				const last = branch[branch.length - 1];
-				if (last && last.role === "agent") {
-					// Append to existing agent message
-					const updatedMsg = { ...last, text: last.text + (update.text ?? "") };
-					return {
-						messageMap: { ...s.messageMap, [last.id]: updatedMsg },
-					};
-				}
-				// Create new agent message as child of activeLeafId
-				const newMsg: ChatMessage = {
-					id: nextMsgId(),
-					role: "agent",
-					text: update.text ?? "",
-					timestamp: Date.now(),
-					parentId: s.activeLeafId,
-					childrenIds: [],
-				};
-				const result = addMessageToTree(s.messageMap, s.rootMessageIds, newMsg);
-				return {
-					messageMap: result.messageMap,
-					rootMessageIds: result.rootMessageIds,
-					activeLeafId: newMsg.id,
-				};
-			});
-			break;
-		}
-		case "thought_chunk": {
-			set((s) => {
-				const branch = getActiveBranchFromRoots(
-					s.messageMap,
-					s.rootMessageIds,
-					s.activeLeafId,
-				);
-				const last = branch[branch.length - 1];
-				if (last && last.role === "thought") {
-					const updatedMsg = { ...last, text: last.text + (update.text ?? "") };
-					return {
-						messageMap: { ...s.messageMap, [last.id]: updatedMsg },
-					};
-				}
-				const newMsg: ChatMessage = {
-					id: nextMsgId(),
-					role: "thought",
-					text: update.text ?? "",
-					timestamp: Date.now(),
-					parentId: s.activeLeafId,
-					childrenIds: [],
-				};
-				const result = addMessageToTree(s.messageMap, s.rootMessageIds, newMsg);
-				return {
-					messageMap: result.messageMap,
-					rootMessageIds: result.rootMessageIds,
-					activeLeafId: newMsg.id,
-				};
-			});
-			break;
-		}
-		case "tool_call": {
-			set((s) => {
-				const newMsg: ChatMessage = {
-					id: nextMsgId(),
-					role: "tool",
-					text: "",
-					toolCallId: update.tool_call_id,
-					toolTitle: update.title ?? "",
-					toolStatus: update.status ?? "pending",
-					toolArguments: update.raw_input ?? undefined,
-					toolResult: update.raw_output ?? undefined,
-					timestamp: Date.now(),
-					parentId: s.activeLeafId,
-					childrenIds: [],
-				};
-				const result = addMessageToTree(s.messageMap, s.rootMessageIds, newMsg);
-				return {
-					messageMap: result.messageMap,
-					rootMessageIds: result.rootMessageIds,
-					activeLeafId: newMsg.id,
-				};
-			});
-			break;
-		}
-		case "tool_call_update": {
-			set((s) => {
-				// Find the tool message by toolCallId in the map
-				const toolMsgId = Object.keys(s.messageMap).find(
-					(id) => s.messageMap[id].toolCallId === update.tool_call_id,
-				);
-				if (!toolMsgId) return {};
-				const toolMsg = s.messageMap[toolMsgId];
-				return {
-					messageMap: {
-						...s.messageMap,
-						[toolMsgId]: {
-							...toolMsg,
-							toolStatus: update.status ?? toolMsg.toolStatus,
-							text: update.content_text ?? toolMsg.text,
-							toolArguments: update.raw_input ?? toolMsg.toolArguments,
-							toolResult: update.raw_output ?? toolMsg.toolResult,
-						},
-					},
-				};
-			});
-			break;
-		}
-		case "plan": {
-			set((s) => {
-				const newMsg: ChatMessage = {
-					id: nextMsgId(),
-					role: "plan",
-					text: "",
-					planEntries: update.entries,
-					timestamp: Date.now(),
-					parentId: s.activeLeafId,
-					childrenIds: [],
-				};
-				const result = addMessageToTree(s.messageMap, s.rootMessageIds, newMsg);
-				return {
-					messageMap: result.messageMap,
-					rootMessageIds: result.rootMessageIds,
-					activeLeafId: newMsg.id,
-				};
-			});
-			break;
-		}
-		case "config_options": {
-			if (update.config_options) {
-				set({ configOptions: update.config_options });
-			}
-			break;
-		}
-		case "prompt_done": {
-			// Finalize any tool messages still in non-terminal state
-			set((s) => {
-				const updatedMap = { ...s.messageMap };
-				for (const id of Object.keys(updatedMap)) {
-					const msg = updatedMap[id];
-					if (
-						msg.role === "tool" &&
-						msg.toolStatus !== "completed" &&
-						msg.toolStatus !== "error"
-					) {
-						updatedMap[id] = { ...msg, toolStatus: "completed" };
-					}
-				}
-				return { streaming: false, messageMap: updatedMap };
-			});
-			scheduleSave(get);
-			break;
-		}
-		case "error": {
-			set((s) => {
-				const newMsg: ChatMessage = {
-					id: nextMsgId(),
-					role: "error",
-					text: update.message ?? "Unknown error",
-					timestamp: Date.now(),
-					parentId: s.activeLeafId,
-					childrenIds: [],
-				};
-				const result = addMessageToTree(s.messageMap, s.rootMessageIds, newMsg);
-				return {
-					streaming: false,
-					messageMap: result.messageMap,
-					rootMessageIds: result.rootMessageIds,
-					activeLeafId: newMsg.id,
-				};
-			});
-			scheduleSave(get);
-			break;
-		}
-	}
+	set((s) => reduceAgentEvent(s, update, messageIdentity));
+	if (update.kind === "prompt_done" || update.kind === "error")
+		scheduleSave(get);
 }
-
-// ── Chat event handler ──────────────────────────────────────────────────────
-
 function handleChatUpdate(
 	update: ChatUpdate,
-	set: {
-		(partial: Partial<AgentState>): void;
-		(fn: (s: AgentState) => Partial<AgentState>): void;
-	},
+	set: SetAgentState,
 	get: () => AgentState,
 ) {
-	switch (update.kind) {
-		case "text_chunk": {
-			set((s) => {
-				const branch = getActiveBranchFromRoots(
-					s.messageMap,
-					s.rootMessageIds,
-					s.activeLeafId,
-				);
-				const last = branch[branch.length - 1];
-				if (last && last.role === "agent") {
-					const updatedMsg = { ...last, text: last.text + (update.text ?? "") };
-					return {
-						messageMap: { ...s.messageMap, [last.id]: updatedMsg },
-					};
-				}
-				const newMsg: ChatMessage = {
-					id: nextMsgId(),
-					role: "agent",
-					text: update.text ?? "",
-					timestamp: Date.now(),
-					parentId: s.activeLeafId,
-					childrenIds: [],
-				};
-				const result = addMessageToTree(s.messageMap, s.rootMessageIds, newMsg);
-				return {
-					messageMap: result.messageMap,
-					rootMessageIds: result.rootMessageIds,
-					activeLeafId: newMsg.id,
-				};
-			});
-			break;
-		}
-		case "tool_call": {
-			set((s) => {
-				const newMsg: ChatMessage = {
-					id: nextMsgId(),
-					role: "tool",
-					text: "",
-					toolCallId: update.tool_call_id,
-					toolTitle: update.name ?? "",
-					toolStatus: update.needs_confirmation
-						? "pending_confirmation"
-						: "running",
-					toolArguments: update.arguments,
-					needsConfirmation: update.needs_confirmation,
-					timestamp: Date.now(),
-					parentId: s.activeLeafId,
-					childrenIds: [],
-				};
-				const result = addMessageToTree(s.messageMap, s.rootMessageIds, newMsg);
-				return {
-					messageMap: result.messageMap,
-					rootMessageIds: result.rootMessageIds,
-					activeLeafId: newMsg.id,
-				};
-			});
-			break;
-		}
-		case "tool_result": {
-			set((s) => {
-				const toolMsgId = Object.keys(s.messageMap).find(
-					(id) => s.messageMap[id].toolCallId === update.tool_call_id,
-				);
-				if (!toolMsgId) return {};
-				const toolMsg = s.messageMap[toolMsgId];
-				return {
-					messageMap: {
-						...s.messageMap,
-						[toolMsgId]: {
-							...toolMsg,
-							toolStatus: update.is_error ? "error" : "completed",
-							toolResult: update.result,
-							needsConfirmation: false,
-						},
-					},
-				};
-			});
-			break;
-		}
-		case "done": {
-			// Finalize any tool messages still in non-terminal state
-			set((s) => {
-				const updatedMap = { ...s.messageMap };
-				for (const id of Object.keys(updatedMap)) {
-					const msg = updatedMap[id];
-					if (
-						msg.role === "tool" &&
-						msg.toolStatus !== "completed" &&
-						msg.toolStatus !== "error"
-					) {
-						updatedMap[id] = { ...msg, toolStatus: "completed" };
-					}
-				}
-				return { streaming: false, messageMap: updatedMap };
-			});
-			scheduleSave(get);
-			break;
-		}
-		case "error": {
-			set((s) => {
-				const newMsg: ChatMessage = {
-					id: nextMsgId(),
-					role: "error",
-					text: update.message ?? "Unknown error",
-					timestamp: Date.now(),
-					parentId: s.activeLeafId,
-					childrenIds: [],
-				};
-				const result = addMessageToTree(s.messageMap, s.rootMessageIds, newMsg);
-				return {
-					streaming: false,
-					messageMap: result.messageMap,
-					rootMessageIds: result.rootMessageIds,
-					activeLeafId: newMsg.id,
-				};
-			});
-			scheduleSave(get);
-			break;
-		}
-	}
+	if (!update || typeof update.kind !== "string") return;
+	set((s) => reduceChatEvent(s, update, messageIdentity));
+	if (update.kind === "done" || update.kind === "error") scheduleSave(get);
 }

@@ -2,18 +2,21 @@
 // Licensed under the AGPL-3.0 license.
 // See LICENSE file in the project root for full license information.
 
-import {
-	AreaHighlight,
-	Highlight,
-	PdfHighlighter,
-	Popup,
-} from "react-pdf-highlighter";
+import { KeyboardRowAction } from "@/components/ui/keyboard-row-action";
+import { activateClickOnKey } from "@/lib/accessibility";
+import { AreaHighlight, Highlight, Popup } from "react-pdf-highlighter";
+import { VisiblePdfHighlighter } from "./pdf-viewer/VisiblePdfHighlighter";
+import { attachPdfZoom } from "./pdf-viewer/pdfZoom";
 import "./pdf-annotation.css";
 import "pdfjs-dist/web/pdf_viewer.css";
 import { ResearchSelection } from "@/components/research/ResearchSelection";
 import * as commands from "@/lib/commands";
 import { pdfAssetRoot } from "@/lib/pdfEngine";
-import { normalizedSelection, pdfCoordinateSelection, rotateBbox } from "@/lib/research";
+import {
+	normalizedSelection,
+	pdfCoordinateSelection,
+	rotateBbox,
+} from "@/lib/research";
 import type { RegionKind } from "@/lib/research";
 import { useAnnotationStore } from "@/stores/annotationStore";
 import type { AnnotationType, ZoroHighlight } from "@/stores/annotationStore";
@@ -34,16 +37,8 @@ import { HighlightPopup } from "./HighlightPopup";
 import { InkCanvas } from "./InkCanvas";
 import { LocalPdfLoader } from "./LocalPdfLoader";
 import { StickyNoteIcon } from "./StickyNoteIcon";
-
-// Create a blob URL from Uint8Array for PdfLoader (which requires a URL string)
-function createBlobUrl(data: Uint8Array): string {
-	// Cast needed due to TS 5.6 ArrayBuffer/SharedArrayBuffer strictness
-	const blob = new Blob([data as unknown as BlobPart], {
-		type: "application/pdf",
-	});
-	const url = URL.createObjectURL(blob);
-	return url;
-}
+import { AnnotationColorStyles } from "./pdf-viewer/AnnotationColorStyles";
+import { createBlobUrl, flashHighlightParts } from "./pdf-viewer/pdfViewerDom";
 
 interface AnnotationOverrides {
 	annotations: ZoroHighlight[];
@@ -87,143 +82,6 @@ interface PdfAnnotationViewerProps {
 	>;
 }
 
-/**
- * Find the Highlight__part elements for a given annotation and flash them.
- * We locate them by matching the annotation's position rects against the
- * rendered Highlight__part elements on the target page.
- */
-function flashHighlightParts(
-	highlight: ZoroHighlight,
-	scope: Element | Document = document,
-) {
-	const pageNumber = highlight.position.pageNumber;
-	const pageDiv = scope.querySelector(
-		`.page[data-page-number="${pageNumber}"]`,
-	);
-	if (!pageDiv) {
-		console.warn("[flash] pageDiv not found for page", pageNumber);
-		return;
-	}
-
-	// Find Highlight__part elements on this page
-	const highlightLayer = pageDiv.querySelector(
-		".PdfHighlighter__highlight-layer",
-	);
-	if (!highlightLayer) {
-		console.warn("[flash] highlight layer not found on page", pageNumber);
-		return;
-	}
-
-	// Match parts by checking proximity to the annotation's bounding rect.
-	// Scaled coords: x1/y1 are viewport px at creation time, width/height are
-	// the viewport dimensions at that time. Convert to current viewport px:
-	//   currentPx = pageSize * scaled.coord / scaled.refSize
-	const pageHeight = (pageDiv as HTMLElement).clientHeight;
-	const pageWidth = (pageDiv as HTMLElement).clientWidth;
-	const br = highlight.position.boundingRect;
-	const expectedTop = (pageHeight * br.y1) / br.height;
-	const expectedLeft = (pageWidth * br.x1) / br.width;
-	const tolerance = 10; // px
-
-	const allParts =
-		highlightLayer.querySelectorAll<HTMLElement>(".Highlight__part");
-
-	// Collect parts that belong to this annotation.
-	// Strategy: find the first part near the expected position, then take all
-	// consecutive parts that are part of the same Highlight container.
-	let targetHighlightDiv: Element | null = null;
-	for (const part of allParts) {
-		const partTop = Number.parseFloat(part.style.top) || 0;
-		const partLeft = Number.parseFloat(part.style.left) || 0;
-		if (
-			Math.abs(partTop - expectedTop) < tolerance &&
-			Math.abs(partLeft - expectedLeft) < tolerance
-		) {
-			// Found a matching part — get its parent Highlight container
-			targetHighlightDiv = part.closest(".Highlight");
-			break;
-		}
-	}
-
-	if (!targetHighlightDiv) {
-		// Fallback: flash all parts near the expected top position
-		const nearbyParts: HTMLElement[] = [];
-		for (const part of allParts) {
-			const partTop = Number.parseFloat(part.style.top) || 0;
-			if (Math.abs(partTop - expectedTop) < tolerance * 5) {
-				nearbyParts.push(part);
-			}
-		}
-		if (nearbyParts.length > 0) {
-			runFlashSequence(nearbyParts, highlight.type === "underline");
-		}
-		return;
-	}
-
-	const parts = Array.from(
-		targetHighlightDiv.querySelectorAll<HTMLElement>(".Highlight__part"),
-	);
-	const isUnderline = targetHighlightDiv.closest(".pdf-underline") !== null;
-	runFlashSequence(parts, isUnderline);
-}
-
-function runFlashSequence(parts: HTMLElement[], isUnderline: boolean) {
-	const flashColor = "rgba(59, 130, 246, 0.5)";
-	const flashColorDim = "rgba(59, 130, 246, 0.15)";
-
-	// Save originals
-	const originals = parts.map((p) => ({
-		background: p.style.background,
-		borderBottom: p.style.borderBottom,
-		transition: p.style.transition,
-	}));
-
-	const applyFlash = (on: boolean) => {
-		parts.forEach((p) => {
-			p.dataset.zcFlashing = "true";
-			p.style.setProperty("transition", "none", "important");
-			if (isUnderline) {
-				p.style.setProperty("background", "transparent", "important");
-				p.style.setProperty(
-					"border-bottom",
-					on
-						? "3px solid rgb(59, 130, 246)"
-						: "2px solid rgba(59, 130, 246, 0.15)",
-					"important",
-				);
-			} else {
-				p.style.setProperty(
-					"background",
-					on ? flashColor : flashColorDim,
-					"important",
-				);
-			}
-		});
-	};
-
-	const restore = () => {
-		parts.forEach((p, i) => {
-			delete p.dataset.zcFlashing;
-			p.style.setProperty("transition", "background 0.3s", "important");
-			p.style.setProperty("background", originals[i].background, "important");
-			p.style.setProperty(
-				"border-bottom",
-				originals[i].borderBottom,
-				"important",
-			);
-			setTimeout(() => {
-				p.style.setProperty("transition", originals[i].transition);
-			}, 350);
-		});
-	};
-
-	// Flash: on -> off -> on -> restore
-	applyFlash(true);
-	setTimeout(() => applyFlash(false), 200);
-	setTimeout(() => applyFlash(true), 400);
-	setTimeout(restore, 800);
-}
-
 export function PdfAnnotationViewer({
 	paperId,
 	pdfUrl,
@@ -237,11 +95,11 @@ export function PdfAnnotationViewer({
 	const [loading, setLoading] = useState(true);
 	const [error, setError] = useState<string | null>(null);
 	const blobUrlRef = useRef<string | null>(null);
-  const loadedDigest=useRef<Promise<string>|null>(null);
-  const markerRef=useRef<HTMLElement|null>(null);
-  const pendingEvidence=useResearchStore((s)=>s.pending);
+	const loadedDigest = useRef<Promise<string> | null>(null);
+	const markerRef = useRef<HTMLElement | null>(null);
+	const pendingEvidence = useResearchStore((s) => s.pending);
 	const containerRef = useRef<HTMLDivElement>(null);
-	const pdfHighlighterRef = useRef<PdfHighlighter<ZoroHighlight>>(null);
+	const pdfHighlighterRef = useRef<VisiblePdfHighlighter<ZoroHighlight>>(null);
 	// The pdf.js scale value when pdfScaleValue="auto" is applied (i.e. "fit width").
 	// We treat zoomLevel=1 as this base scale, so actual pdf.js currentScale = baseScale * zoomLevel.
 	const baseScaleRef = useRef<number>(0);
@@ -374,7 +232,11 @@ export function PdfAnnotationViewer({
 	// would create empty Highlight components and corrupt AnnotationColorStyles'
 	// sequential index mapping.
 	const highlightsForViewer = useMemo(
-		() => annotations.filter((a) => a.type !== "ink"),
+		() => {
+			// Explicit layout-layer version: the third-party viewer compares array identity.
+			void highlightBump;
+			return annotations.filter((a) => a.type !== "ink");
+		},
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 		[annotations, highlightBump],
 	);
@@ -388,7 +250,7 @@ export function PdfAnnotationViewer({
 
 	// Register a DOM-based scroll-to-highlight function.
 	useEffect(() => {
-		if (isolated && !scrollToHighlightRef) return;
+		if ((isolated && !scrollToHighlightRef) || (!isolated && !isActive)) return;
 
 		const scrollFn = (highlight: ZoroHighlight) => {
 			const scope = containerRef.current ?? document;
@@ -471,11 +333,11 @@ export function PdfAnnotationViewer({
 		return () => {
 			storeSetScrollToHighlight(null);
 		};
-	}, [isolated, storeSetScrollToHighlight, scrollToHighlightRef]);
+	}, [isolated, isActive, storeSetScrollToHighlight, scrollToHighlightRef]);
 
 	// Register scroll-to-page function
 	useEffect(() => {
-		if (isolated) return;
+		if (isolated || !isActive) return;
 
 		const scrollToPage = (pageNumber: number) => {
 			// Prefer the pdf.js viewer's native API for reliable page navigation.
@@ -510,13 +372,13 @@ export function PdfAnnotationViewer({
 
 		storeSetScrollToPage(scrollToPage);
 		return () => storeSetScrollToPage(null);
-	}, [isolated, storeSetScrollToPage]);
+	}, [isolated, isActive, storeSetScrollToPage]);
 
 	// Track current page from scroll position.
 	// We depend on storePdfDocument so this effect re-runs once the PDF has
 	// been fully loaded and PdfHighlighter has rendered the scroll container.
 	useEffect(() => {
-		if (!storePdfDocument) return;
+		if (!storePdfDocument || !pdfBlobUrl) return;
 
 		const scope = containerRef.current ?? document;
 
@@ -617,10 +479,10 @@ export function PdfAnnotationViewer({
 			return;
 		}
 
-		localPdfDocRef.current=null;
-    loadedDigest.current=null;
-    markerRef.current?.remove();
-    let cancelled = false;
+		localPdfDocRef.current = null;
+		loadedDigest.current = null;
+		markerRef.current?.remove();
+		let cancelled = false;
 		setLoading(true);
 		setError(null);
 		setPdfBlobUrl(null);
@@ -628,21 +490,28 @@ export function PdfAnnotationViewer({
 		(async () => {
 			try {
 				let data: Uint8Array;
-				if (hasPdfUrl) {
-					const tempPath = await commands.fetchRemotePdf(pdfUrl!);
+				if (pdfUrl) {
+					const tempPath = await commands.fetchRemotePdf(pdfUrl);
 					data = await readFile(tempPath);
-				} else if (pdfFilename) {
+				} else if (paperId && pdfFilename) {
 					const filePath = await commands.getPaperFilePath(
-						paperId!,
+						paperId,
 						pdfFilename,
 					);
 					data = await readFile(filePath);
-				} else {
-					const pdfPath = await commands.getPaperPdfPath(paperId!);
+				} else if (paperId) {
+					const pdfPath = await commands.getPaperPdfPath(paperId);
 					data = await readFile(pdfPath);
-				}
+				} else return;
 				if (!cancelled) {
-          loadedDigest.current=crypto.subtle.digest("SHA-256",data as unknown as BufferSource).then((hash)=>Array.from(new Uint8Array(hash)).map((b)=>b.toString(16).padStart(2,"0")).join("")).catch(()=>"");
+					loadedDigest.current = crypto.subtle
+						.digest("SHA-256", data as unknown as BufferSource)
+						.then((hash) =>
+							Array.from(new Uint8Array(hash))
+								.map((b) => b.toString(16).padStart(2, "0"))
+								.join(""),
+						)
+						.catch(() => "");
 					const url = createBlobUrl(data);
 					blobUrlRef.current = url;
 					setPdfBlobUrl(url);
@@ -661,8 +530,8 @@ export function PdfAnnotationViewer({
 
 		return () => {
 			cancelled = true;
-      loadedDigest.current=null;
-      markerRef.current?.remove();
+			loadedDigest.current = null;
+			markerRef.current?.remove();
 			if (blobUrlRef.current) {
 				URL.revokeObjectURL(blobUrlRef.current);
 				blobUrlRef.current = null;
@@ -790,345 +659,25 @@ export function PdfAnnotationViewer({
 		return () => container.removeEventListener("click", handleNoteClick);
 	}, [paperId, sourceFile, annotationOverrides, storeAddAnnotation]);
 
-	// Pinch-to-zoom (trackpad) and Ctrl/Cmd+wheel zoom.
-	// Two-phase approach for smooth performance:
-	//   1. Visual phase: apply GPU-composited transform: scale() during gesture
-	//   2. Commit phase: set pdf.js currentScale so it re-renders canvas at the
-	//      new resolution (sharp text instead of blurry CSS zoom)
-	//
-	// zoomLevel in the store is a *relative* multiplier (1 = fit-to-width).
-	// Actual pdf.js scale = baseScaleRef.current * zoomLevel.
-	// Zoom is centred on the pointer position for a natural feel.
+	// Each document owns its input, temporary CSS transform, and PDF.js commit.
 	useEffect(() => {
 		const el = containerRef.current;
-		if (!el || error) return;
-
-		// New PDF loaded — reset baseScale so it's recaptured from pdf.js "auto"
-		baseScaleRef.current = 0;
-
-		// Isolated viewers (e.g. right pane in bilingual mode) use local zoom
-		// state so zooming one side doesn't affect the other.
-		let targetZoom = isolated ? 1 : useAnnotationStore.getState().zoomLevel;
-		let commitTimer: ReturnType<typeof setTimeout> | null = null;
-		// Track the last zoomLevel we committed so visual phase computes
-		// the correct relative transform.
-		let committedZoom = targetZoom;
-		// Guard: prevent subscribe callback from double-setting currentScale
-		// when commitZoom updates the store internally.
-		let isCommitting = false;
-		// Handle for the delayed scale-reset suppression timer
-		let scaleResetSuppressTimer = 0;
-		// Handle for the deferred CSS-transform cleanup after commit
-		let cleanupRafId = 0;
-
-		// Pointer position for anchor-based zoom (relative to scroll container viewport)
-		let pointerClientX = 0;
-		let pointerClientY = 0;
-
-		const getPdfViewerEl = () =>
-			el.querySelector(".pdfViewer") as HTMLElement | null;
-
-		// The scroll container is the react-pdf-highlighter ._container_ div
-		const getScrollContainer = () =>
-			el.querySelector("[class*='_container_']") as HTMLElement | null;
-
-		const getPdfJsViewer = () => {
-			const hlRef = pdfHighlighterRef.current as unknown as Record<
-				string,
-				unknown
-			> | null;
-			return hlRef?.viewer as
-				| {
-						currentScale: number;
-						currentScaleValue: string | number;
-						_currentScale: number;
-						_currentScaleValue: string | number;
-						refresh: (noUpdate?: boolean, updateArgs?: { scale?: number; drawingDelay?: number }) => void;
-				  }
-				| undefined;
-		};
-
-		// Cancel any pending debounced handleScaleValue in react-pdf-highlighter.
-		// Without this, its ResizeObserver / window-resize handler resets
-		// currentScaleValue="auto" ~500ms after our commit, triggering
-		// scrollPageIntoView and undoing the scroll anchor we just set.
-		const cancelDebouncedScaleReset = () => {
-			const hlRef = pdfHighlighterRef.current as unknown as Record<
-				string,
-				unknown
-			> | null;
-			const fn = hlRef?.debouncedScaleValue as
-				| { cancel?: (reason?: unknown) => void }
-				| undefined;
-			fn?.cancel?.();
-		};
-
-		const clampZoom = (z: number) => Math.max(0.25, Math.min(5, z));
-
-		// Capture baseScale once pdf.js has initialised with "auto".
-		// We poll briefly because pagesinit may fire after this effect mounts.
-		let baseScaleTimer: ReturnType<typeof setTimeout> | null = null;
-		const captureBaseScale = () => {
-			if (baseScaleRef.current > 0) return; // already captured
-			const pdfViewer = getPdfJsViewer();
-			if (pdfViewer && pdfViewer.currentScale > 0) {
-				baseScaleRef.current = pdfViewer.currentScale;
-			} else {
-				baseScaleTimer = setTimeout(captureBaseScale, 150);
-			}
-		};
-		captureBaseScale();
-
-		const applyVisualZoom = (newTarget: number) => {
-			targetZoom = clampZoom(newTarget);
-			const viewerEl = getPdfViewerEl();
-			const scrollContainer = getScrollContainer();
-			if (!viewerEl || !scrollContainer) return;
-
-			// Suppress page-number updates while zoom is in progress
-			isZoomingRef.current = true;
-
-			const scaleFactor = targetZoom / committedZoom;
-
-			// Compute transform-origin so the pointer position stays fixed.
-			// Origin must be in .pdfViewer coordinates (which is the transformed element).
-			const containerRect = scrollContainer.getBoundingClientRect();
-			const originX = pointerClientX - containerRect.left + scrollContainer.scrollLeft;
-			const originY = pointerClientY - containerRect.top + scrollContainer.scrollTop;
-
-			viewerEl.style.transformOrigin = `${originX}px ${originY}px`;
-			viewerEl.style.transform = `scale(${scaleFactor})`;
-		};
-
-		const commitZoom = () => {
-			commitTimer = null;
-			if (cleanupRafId) {
-				cancelAnimationFrame(cleanupRafId);
-				cleanupRafId = 0;
-			}
-			isCommitting = true;
-
-			const viewerEl = getPdfViewerEl();
-			const scrollContainer = getScrollContainer();
-			const base = baseScaleRef.current || 1;
-			const pdfViewer = getPdfJsViewer();
-
-			// ── 1. Compute scroll anchor (page-relative) ──
-			// Inter-page gaps (margins + borders) are fixed-pixel and don't scale,
-			// so a naïve "contentPos / oldScale * newScale" drifts by
-			// (N-1) * gapPerPage * (1 - ratio). Instead we anchor to a specific
-			// page element: the page's offsetTop accounts for fixed gaps, and
-			// the within-page offset scales proportionally.
-			let vpX = 0;
-			let vpY = 0;
-			// Page-relative anchor (scale-independent fraction within the page)
-			let anchorPage: HTMLElement | null = null;
-			let anchorFracX = 0; // fraction [0,1] within page width
-			let anchorFracY = 0; // fraction [0,1] within page height
-			// Fallback for X which has no page structure concern
-			let anchorContentX = 0;
-			const oldAbsScale = base * committedZoom;
-
-			if (scrollContainer) {
-				const rect = scrollContainer.getBoundingClientRect();
-				vpX = pointerClientX - rect.left;
-				vpY = pointerClientY - rect.top;
-				anchorContentX = vpX + scrollContainer.scrollLeft;
-				const anchorContentY = vpY + scrollContainer.scrollTop;
-
-				// Find the page element the anchor falls on
-				const pages = viewerEl
-					? viewerEl.querySelectorAll<HTMLElement>('.page[data-page-number]')
-					: [];
-				for (const page of pages) {
-					if (page.offsetTop + page.offsetHeight > anchorContentY) {
-						anchorPage = page;
-						break;
-					}
-				}
-				if (anchorPage) {
-					const withinPageY = anchorContentY - anchorPage.offsetTop;
-					const withinPageX = anchorContentX - anchorPage.offsetLeft;
-					// Convert to fractions of page size (which scales proportionally)
-					anchorFracY = anchorPage.offsetHeight > 0
-						? withinPageY / anchorPage.offsetHeight : 0;
-					anchorFracX = anchorPage.offsetWidth > 0
-						? withinPageX / anchorPage.offsetWidth : 0;
-				}
-			}
-
-			// ── 1b. Disable content-visibility: auto ──
-			// Prevents scrollHeight instability during async canvas re-renders.
-			if (viewerEl) {
-				viewerEl.classList.add('zoom-transitioning');
-			}
-
-			// ── 1c. Cancel react-pdf-highlighter's pending scale reset ──
-			// Its ResizeObserver / window-resize handler debounces 500ms then
-			// sets currentScaleValue="auto", which triggers scrollPageIntoView.
-			cancelDebouncedScaleReset();
-			// The ResizeObserver may fire again after we change --scale-factor,
-			// re-queuing the debounce. Schedule another cancel after the 500ms
-			// debounce window to catch any late re-queues.
-			if (scaleResetSuppressTimer) clearTimeout(scaleResetSuppressTimer);
-			scaleResetSuppressTimer = setTimeout(() => {
-				scaleResetSuppressTimer = 0;
-				cancelDebouncedScaleReset();
-			}, 600) as unknown as number;
-
-			// PDF.js 6 owns scale and canvas state. Restore the original pointer
-			// anchor below rather than writing private viewer fields.
-			const newAbsScale = base * targetZoom;
-			if (pdfViewer && viewerEl) pdfViewer.currentScale = newAbsScale;
-
-			// ── 3. Compensating CSS transform ──
-			if (viewerEl) {
-				viewerEl.style.transform = "scale(1)";
-				viewerEl.style.transformOrigin = "";
-			}
-
-			// ── 4. Adjust scroll so pointer stays over the same content ──
-			// After scale change, page elements have new sizes but their
-			// offsetTop already incorporates the fixed inter-page gaps correctly.
-			if (scrollContainer) {
-				if (anchorPage) {
-					const newPageTop = anchorPage.offsetTop;
-					const newPageH = anchorPage.offsetHeight;
-					const newPageW = anchorPage.offsetWidth;
-					scrollContainer.scrollTop = newPageTop + anchorFracY * newPageH - vpY;
-					scrollContainer.scrollLeft = anchorPage.offsetLeft + anchorFracX * newPageW - vpX;
-				} else {
-					// Fallback: simple linear scaling (no page found)
-					const anchorDocX = anchorContentX / oldAbsScale;
-					scrollContainer.scrollLeft = anchorDocX * newAbsScale - vpX;
-				}
-			}
-
-			// ── 5. Update store (for UI, e.g. ZoomControls percentage) ──
-			// Isolated viewers skip the global store to avoid cross-pane zoom coupling.
-			if (!isolated) {
-				useAnnotationStore.getState().setZoomLevel(targetZoom);
-			}
-
-			committedZoom = targetZoom;
-			isCommitting = false;
-
-			// ── 6. Deferred cleanup: remove the scale(1) transform ──
-			// Wait three animation frames so pdf.js has enough time to paint
-			// updated canvases for the visible pages.
-			cleanupRafId = requestAnimationFrame(() => {
-				cleanupRafId = requestAnimationFrame(() => {
-					cleanupRafId = requestAnimationFrame(() => {
-						cleanupRafId = 0;
-						// Cancel again in case ResizeObserver re-queued during the 3 frames
-						cancelDebouncedScaleReset();
-						const v = getPdfViewerEl();
-						if (v) {
-							v.style.transform = "";
-							v.style.transformOrigin = "";
-							v.classList.remove('zoom-transitioning');
-						}
-						// Re-enable page-number tracking after a short delay so any
-						// remaining scroll sync bounces from BilingualPdfViewer have
-						// settled before we allow computeCurrentPage to fire again.
-						setTimeout(() => {
-							isZoomingRef.current = false;
-						}, 300);
-					});
-				});
-			});
-		};
-
-		const scheduleCommit = () => {
-			if (commitTimer) clearTimeout(commitTimer);
-			commitTimer = setTimeout(commitZoom, 100);
-		};
-
-		const handleWheel = (e: WheelEvent) => {
-			if (!e.ctrlKey && !e.metaKey) return;
-			e.preventDefault();
-			pointerClientX = e.clientX;
-			pointerClientY = e.clientY;
-			applyVisualZoom(targetZoom * (1 - e.deltaY * 0.01));
-			scheduleCommit();
-		};
-
-		let gestureBaseZoom = 1;
-
-		const handleGestureStart = (e: Event) => {
-			e.preventDefault();
-			if (commitTimer) clearTimeout(commitTimer);
-			gestureBaseZoom = targetZoom;
-		};
-
-		const handleGestureChange = (e: Event) => {
-			e.preventDefault();
-			const ge = e as unknown as { scale: number; clientX?: number; clientY?: number };
-			if (ge.clientX != null && ge.clientY != null) {
-				pointerClientX = ge.clientX;
-				pointerClientY = ge.clientY;
-			}
-			applyVisualZoom(gestureBaseZoom * ge.scale);
-		};
-
-		const handleGestureEnd = (e: Event) => {
-			e.preventDefault();
-			commitZoom();
-		};
-
-		// Track pointer position continuously so we always have a fresh anchor
-		const handlePointerMove = (e: PointerEvent) => {
-			pointerClientX = e.clientX;
-			pointerClientY = e.clientY;
-		};
-
-		el.addEventListener("pointermove", handlePointerMove, { passive: true });
-		el.addEventListener("wheel", handleWheel, { passive: false });
-		el.addEventListener("gesturestart", handleGestureStart, { passive: false });
-		el.addEventListener("gesturechange", handleGestureChange, {
-			passive: false,
-		});
-		el.addEventListener("gestureend", handleGestureEnd, { passive: false });
-
-		// Sync if zoomLevel changes externally (e.g. ZoomControls +/- buttons).
-		// Isolated viewers have independent zoom, so skip global store sync.
-		const unsubZoom = isolated ? () => {} : useAnnotationStore.subscribe((state, prevState) => {
-			if (isCommitting) return; // skip internal updates from commitZoom
-			if (state.zoomLevel !== prevState.zoomLevel) {
-				const newZoom = state.zoomLevel;
-				targetZoom = newZoom;
-				committedZoom = newZoom;
-				const base = baseScaleRef.current || 1;
-				const pdfViewer = getPdfJsViewer();
-				if (
-					pdfViewer &&
-					Math.abs(pdfViewer.currentScale - base * newZoom) > 0.001
-				) {
-					pdfViewer.currentScale = base * newZoom;
-				}
-			}
-		});
-
-		return () => {
-			if (commitTimer) clearTimeout(commitTimer);
-			if (baseScaleTimer) clearTimeout(baseScaleTimer);
-			if (cleanupRafId) cancelAnimationFrame(cleanupRafId);
-			if (scaleResetSuppressTimer) clearTimeout(scaleResetSuppressTimer);
-			isZoomingRef.current = false;
-			unsubZoom();
-			el.removeEventListener("pointermove", handlePointerMove);
-			el.removeEventListener("wheel", handleWheel);
-			el.removeEventListener("gesturestart", handleGestureStart);
-			el.removeEventListener("gesturechange", handleGestureChange);
-			el.removeEventListener("gestureend", handleGestureEnd);
-		};
+		if (!el || error || !pdfBlobUrl) return;
+		return attachPdfZoom(
+			el,
+			pdfHighlighterRef,
+			baseScaleRef,
+			isZoomingRef,
+			isolated ?? false,
+			useAnnotationStore,
+		);
 	}, [pdfBlobUrl, isolated, error]);
 
 	// Intercept clicks on internal PDF links (Table/Figure/Citation references)
 	// so setCurrentPage can use debounced jump detection for smooth scrolling.
 	// Only marks the source page; all history logic lives in setCurrentPage.
 	useEffect(() => {
-		if (isolated) return;
+		if (isolated || !pdfBlobUrl) return;
 		const container = containerRef.current;
 		if (!container) return;
 
@@ -1177,50 +726,135 @@ export function PdfAnnotationViewer({
 	// Retain the real viewer for navigation; PDF.js owns bounded page rendering,
 	// lifecycle and idle cleanup. No private queue monkey-patching.
 	const viewerInstanceRef = useRef<Record<string, unknown> | null>(null);
-  useEffect(()=>{
-    if(!pendingEvidence||!isActive||isolated||pendingEvidence.anchor.paper_id!==paperId||pendingEvidence.filename!==sourceFile||!storePdfDocument||!pdfBlobUrl)return;
-    let cancelled=false;
-    void(async()=>{
-      const pending=pendingEvidence;
-      const doc=localPdfDocRef.current;
-      if(!doc)return;
-      const hash=await loadedDigest.current;
-      if(cancelled||useResearchStore.getState().pending!==pending)return;
-      const pageNumber=pending.anchor.page;
-      if(pageNumber>doc.numPages){useResearchStore.getState().setNotice("Original page unavailable");useResearchStore.getState().setPending(null);return;}
-      const page=await doc.getPage(pageNumber);
-      if(cancelled)return;
-      const viewer=(pdfHighlighterRef.current as unknown as {viewer?:{currentPageNumber:number;scrollPageIntoView?:(arg:{pageNumber:number;destArray:unknown[]})=>void;getPageView?:(n:number)=>{viewport:{rotation:number}}}})?.viewer;
-      const box=pending.matched&&hash===pending.anchor.source_hash?pending.anchor.bbox:null;
-      if(!box&&pending.anchor.bbox)useResearchStore.getState().setNotice("Original hash changed; page only");
-      if(viewer){
-        viewer.currentPageNumber=pageNumber;
-        if(box&&viewer.scrollPageIntoView){
-          const [x0,y0,x1,y1]=page.view;
-          viewer.scrollPageIntoView({pageNumber,destArray:[null,{name:"XYZ"},x0+box[0]*(x1-x0),y1-box[1]*(y1-y0),null]});
-        }
-      }else useAnnotationStore.getState().navigateToPage(pageNumber);
-      markerRef.current?.remove();
-      const rotation=viewer?.getPageView?.(pageNumber-1)?.viewport.rotation;
-      const rotated=box&&typeof rotation==="number"?rotateBbox(box,rotation):null;
-      const pageDiv=containerRef.current?.querySelector<HTMLElement>(`.page[data-page-number="${pageNumber}"]`);
-      if(rotated&&pageDiv){
-        const marker=document.createElement("div");marker.setAttribute("aria-hidden","true");
-        Object.assign(marker.style,{position:"absolute",pointerEvents:"none",left:`${rotated[0]*100}%`,top:`${rotated[1]*100}%`,width:`${(rotated[2]-rotated[0])*100}%`,height:`${(rotated[3]-rotated[1])*100}%`,background:"rgba(59,130,246,.15)",border:"2px solid #3b82f6",zIndex:"20"});
-        pageDiv.appendChild(marker);markerRef.current=marker;
-        // Recheck rotation before every frame of this short-lived flash;
-        // remove rather than show stale geometry when rotated.
-        const start=performance.now();
-        const flash=()=>{if(!marker.isConnected)return;if(performance.now()-start>1800||viewer?.getPageView?.(pageNumber-1)?.viewport.rotation!==rotation){marker.remove();return;}requestAnimationFrame(flash);};
-        requestAnimationFrame(flash);
-      }
-      if(useResearchStore.getState().pending===pending)useResearchStore.getState().setPending(null);
-    })().catch((e)=>{if(!cancelled){useResearchStore.getState().setNotice(String(e));useResearchStore.getState().setPending(null);}});
-    return()=>{cancelled=true;};
-  },[pendingEvidence,isActive,isolated,paperId,sourceFile,storePdfDocument,pdfBlobUrl]);
+	useEffect(() => {
+		if (
+			!pendingEvidence ||
+			!isActive ||
+			isolated ||
+			pendingEvidence.anchor.paper_id !== paperId ||
+			pendingEvidence.filename !== sourceFile ||
+			!storePdfDocument ||
+			!pdfBlobUrl
+		)
+			return;
+		let cancelled = false;
+		void (async () => {
+			const pending = pendingEvidence;
+			const doc = localPdfDocRef.current;
+			if (!doc) return;
+			const hash = await loadedDigest.current;
+			if (cancelled || useResearchStore.getState().pending !== pending) return;
+			const pageNumber = pending.anchor.page;
+			if (pageNumber > doc.numPages) {
+				useResearchStore.getState().setNotice("Original page unavailable");
+				useResearchStore.getState().setPending(null);
+				return;
+			}
+			const page = await doc.getPage(pageNumber);
+			if (cancelled) return;
+			const viewer = (
+				pdfHighlighterRef.current as unknown as {
+					viewer?: {
+						currentPageNumber: number;
+						scrollPageIntoView?: (arg: {
+							pageNumber: number;
+							destArray: unknown[];
+						}) => void;
+						getPageView?: (n: number) => { viewport: { rotation: number } };
+					};
+				}
+			)?.viewer;
+			const box =
+				pending.matched && hash === pending.anchor.source_hash
+					? pending.anchor.bbox
+					: null;
+			if (!box && pending.anchor.bbox)
+				useResearchStore
+					.getState()
+					.setNotice("Original hash changed; page only");
+			if (viewer) {
+				viewer.currentPageNumber = pageNumber;
+				if (box && viewer.scrollPageIntoView) {
+					const [x0, y0, x1, y1] = page.view;
+					viewer.scrollPageIntoView({
+						pageNumber,
+						destArray: [
+							null,
+							{ name: "XYZ" },
+							x0 + box[0] * (x1 - x0),
+							y1 - box[1] * (y1 - y0),
+							null,
+						],
+					});
+				}
+			} else useAnnotationStore.getState().navigateToPage(pageNumber);
+			markerRef.current?.remove();
+			const rotation = viewer?.getPageView?.(pageNumber - 1)?.viewport.rotation;
+			const rotated =
+				box && typeof rotation === "number" ? rotateBbox(box, rotation) : null;
+			const pageDiv = containerRef.current?.querySelector<HTMLElement>(
+				`.page[data-page-number="${pageNumber}"]`,
+			);
+			if (rotated && pageDiv) {
+				const marker = document.createElement("div");
+				marker.setAttribute("aria-hidden", "true");
+				Object.assign(marker.style, {
+					position: "absolute",
+					pointerEvents: "none",
+					left: `${rotated[0] * 100}%`,
+					top: `${rotated[1] * 100}%`,
+					width: `${(rotated[2] - rotated[0]) * 100}%`,
+					height: `${(rotated[3] - rotated[1]) * 100}%`,
+					background: "rgba(59,130,246,.15)",
+					border: "2px solid #3b82f6",
+					zIndex: "20",
+				});
+				pageDiv.appendChild(marker);
+				markerRef.current = marker;
+				// Recheck rotation before every frame of this short-lived flash;
+				// remove rather than show stale geometry when rotated.
+				const start = performance.now();
+				const flash = () => {
+					if (!marker.isConnected) return;
+					if (
+						performance.now() - start > 1800 ||
+						viewer?.getPageView?.(pageNumber - 1)?.viewport.rotation !==
+							rotation
+					) {
+						marker.remove();
+						return;
+					}
+					requestAnimationFrame(flash);
+				};
+				requestAnimationFrame(flash);
+			}
+			if (useResearchStore.getState().pending === pending)
+				useResearchStore.getState().setPending(null);
+		})().catch((e) => {
+			if (!cancelled) {
+				useResearchStore.getState().setNotice(String(e));
+				useResearchStore.getState().setPending(null);
+			}
+		});
+		return () => {
+			cancelled = true;
+		};
+	}, [
+		pendingEvidence,
+		isActive,
+		isolated,
+		paperId,
+		sourceFile,
+		storePdfDocument,
+		pdfBlobUrl,
+	]);
 
 	const publishViewer = useCallback(() => {
-		const viewer = (pdfHighlighterRef.current as unknown as {viewer?:Record<string, unknown>})?.viewer;
+		const viewer = (
+			pdfHighlighterRef.current as unknown as {
+				viewer?: Record<string, unknown>;
+			}
+		)?.viewer;
 		if (!viewer) return;
 		viewerInstanceRef.current = viewer;
 		if (!isolated && isActive) storeSetPdfViewer(viewer);
@@ -1229,7 +863,8 @@ export function PdfAnnotationViewer({
 		if (pdfBlobUrl) publishViewer();
 		return () => {
 			const viewer = viewerInstanceRef.current;
-			if (useAnnotationStore.getState().pdfViewer === viewer) storeSetPdfViewer(null);
+			if (useAnnotationStore.getState().pdfViewer === viewer)
+				storeSetPdfViewer(null);
 			viewerInstanceRef.current = null;
 		};
 	}, [pdfBlobUrl, publishViewer, storeSetPdfViewer]);
@@ -1358,17 +993,44 @@ export function PdfAnnotationViewer({
 				return null;
 			}
 
-      const makeAnchor=async(kind:RegionKind)=>{
-        if(!paperId)throw new Error("No library paper");
-        const doc=localPdfDocRef.current;
-        const page=await doc?.getPage(position.pageNumber);
-        const viewer=(pdfHighlighterRef.current as unknown as {viewer?:{getPageView?:(n:number)=>{viewport:{rotation:number}}}})?.viewer;
-        const rotation=viewer?.getPageView?.(position.pageNumber-1)?.viewport.rotation;
-        const multiPage=position.rects.some((r)=>r.pageNumber!==undefined&&r.pageNumber!==position.pageNumber);
-        const bbox=multiPage?null:position.usePdfCoordinates&&page?pdfCoordinateSelection(position.boundingRect,page.view):typeof rotation==="number"?normalizedSelection(position.boundingRect,rotation):null;
-        const hash=await loadedDigest.current??"";
-        return commands.evidenceMake({paper_id:paperId,filename:pdfFilename??null,loaded_hash:hash,page:position.pageNumber,bbox,kind,label:content.text?.trim().slice(0,100)||`${kind} · p.${position.pageNumber}`,text:content.text??null});
-      };
+			const makeAnchor = async (kind: RegionKind) => {
+				if (!paperId) throw new Error("No library paper");
+				const doc = localPdfDocRef.current;
+				const page = await doc?.getPage(position.pageNumber);
+				const viewer = (
+					pdfHighlighterRef.current as unknown as {
+						viewer?: {
+							getPageView?: (n: number) => { viewport: { rotation: number } };
+						};
+					}
+				)?.viewer;
+				const rotation = viewer?.getPageView?.(position.pageNumber - 1)
+					?.viewport.rotation;
+				const multiPage = position.rects.some(
+					(r) =>
+						r.pageNumber !== undefined && r.pageNumber !== position.pageNumber,
+				);
+				const bbox = multiPage
+					? null
+					: position.usePdfCoordinates && page
+						? pdfCoordinateSelection(position.boundingRect, page.view)
+						: typeof rotation === "number"
+							? normalizedSelection(position.boundingRect, rotation)
+							: null;
+				const hash = (await loadedDigest.current) ?? "";
+				return commands.evidenceMake({
+					paper_id: paperId,
+					filename: pdfFilename ?? null,
+					loaded_hash: hash,
+					page: position.pageNumber,
+					bbox,
+					kind,
+					label:
+						content.text?.trim().slice(0, 100) ||
+						`${kind} · p.${position.pageNumber}`,
+					text: content.text ?? null,
+				});
+			};
 
 			const dismiss = () => {
 				lastSelectedTextRef.current = null;
@@ -1376,47 +1038,67 @@ export function PdfAnnotationViewer({
 			};
 
 			return (
-        <div>
-				<AnnotationToolbar
-					onConfirm={async (
-						type: AnnotationType,
-						color: string,
-						comment: string,
-					) => {
-						const result = await doAdd(type, color, position, content);
-						if (result && comment) {
-							if (annotationOverrides) {
-								await annotationOverrides.updateAnnotation(
-									result.id,
-									undefined,
-									comment,
-								);
-							} else {
-								const { updateAnnotation } = useAnnotationStore.getState();
-								await updateAnnotation(result.id, undefined, comment);
+				<div>
+					<AnnotationToolbar
+						onConfirm={async (
+							type: AnnotationType,
+							color: string,
+							comment: string,
+						) => {
+							const result = await doAdd(type, color, position, content);
+							if (result && comment) {
+								if (annotationOverrides) {
+									await annotationOverrides.updateAnnotation(
+										result.id,
+										undefined,
+										comment,
+									);
+								} else {
+									const { updateAnnotation } = useAnnotationStore.getState();
+									await updateAnnotation(result.id, undefined, comment);
+								}
 							}
-						}
-						dismiss();
-					}}
-					onCancel={dismiss}
-					selectedText={content.text}
-					onCite={() => {
-            void makeAnchor("excerpt").then((resolved)=>{
-              useNoteStore.getState().setCitationClipboard({format:"pdf",selectedText:content.text??"",position:JSON.stringify(position),pageNumber:resolved.anchor.page,anchor:resolved.anchor});
-              useResearchStore.getState().setNotice(resolved.reason);
-              dismiss();
-            }).catch((error)=>{useResearchStore.getState().setNotice(String(error));});
-					}}
-				/>
-        {paperId&&<ResearchSelection paperId={paperId} text={content.text??""} makeAnchor={makeAnchor} onClose={dismiss}/>}
-        </div>
+							dismiss();
+						}}
+						onCancel={dismiss}
+						selectedText={content.text}
+						onCite={() => {
+							void makeAnchor("excerpt")
+								.then((resolved) => {
+									useNoteStore.getState().setCitationClipboard({
+										format: "pdf",
+										selectedText: content.text ?? "",
+										position: JSON.stringify(position),
+										pageNumber: resolved.anchor.page,
+										anchor: resolved.anchor,
+									});
+									useResearchStore.getState().setNotice(resolved.reason);
+									dismiss();
+								})
+								.catch((error) => {
+									useResearchStore.getState().setNotice(String(error));
+								});
+						}}
+					/>
+					{paperId && (
+						<ResearchSelection
+							paperId={paperId}
+							text={content.text ?? ""}
+							makeAnchor={makeAnchor}
+							onClose={dismiss}
+						/>
+					)}
+				</div>
 			);
 		},
 		[paperId, pdfFilename, sourceFile, annotationOverrides, storeAddAnnotation],
 	);
 
 	// LocalPdfLoader publishes failures through the existing reader error state.
-	const handlePdfError = useCallback((message: string) => setError(message), []);
+	const handlePdfError = useCallback(
+		(message: string) => setError(message),
+		[],
+	);
 
 	const pdfScaleValue = "auto";
 
@@ -1464,9 +1146,11 @@ export function PdfAnnotationViewer({
 					// LocalPdfLoader publishes the loaded document after commit.
 
 					return (
-						<PdfHighlighter<ZoroHighlight>
+						<VisiblePdfHighlighter<ZoroHighlight>
 							ref={
-								pdfHighlighterRef as React.Ref<PdfHighlighter<ZoroHighlight>>
+								pdfHighlighterRef as React.Ref<
+									VisiblePdfHighlighter<ZoroHighlight>
+								>
 							}
 							pdfDocument={pdfDocument}
 							pdfScaleValue={pdfScaleValue}
@@ -1571,6 +1255,7 @@ export function PdfAnnotationViewer({
 
 								return (
 									<div
+										onKeyDown={activateClickOnKey}
 										key={index}
 										className={isGhostHighlight ? "ghost-highlight" : undefined}
 										style={{ cursor: "pointer" }}
@@ -1608,9 +1293,15 @@ export function PdfAnnotationViewer({
 													tipPosition: highlight.position,
 													tipChildren: popupContent,
 												});
-										}
-									}}
+											}
+										}}
 									>
+										<KeyboardRowAction
+											label={
+												(highlight as ZoroHighlight).selectedText ||
+												t("annotation.highlight")
+											}
+										/>
 										{component}
 									</div>
 								);
@@ -1713,88 +1404,4 @@ export function PdfAnnotationViewer({
 			)}
 		</div>
 	);
-}
-
-/** Inject per-annotation color CSS variables */
-function AnnotationColorStyles({
-	annotations,
-	containerEl,
-}: {
-	annotations: ZoroHighlight[];
-	containerEl?: HTMLElement | null;
-}) {
-	useEffect(() => {
-		if (annotations.length === 0) return;
-
-		const applyColors = () => {
-			const root: ParentNode = containerEl ?? document;
-			const allParts = root.querySelectorAll(".Highlight__part");
-			if (allParts.length === 0) return;
-
-			let currentIdx = 0;
-			for (const ann of annotations) {
-				const isUnderline = ann.type === "underline";
-				const rects = ann.position.rects || [];
-				const numRects = Math.max(rects.length, 1);
-
-				for (let i = 0; i < numRects && currentIdx < allParts.length; i++) {
-					const part = allParts[currentIdx] as HTMLElement;
-					if (part) {
-						// Skip parts currently being flashed by the scroll-to animation
-						if (!part.dataset.zcFlashing) {
-							if (isUnderline) {
-								part.style.setProperty(
-									"background",
-									"transparent",
-									"important",
-								);
-								part.style.setProperty(
-									"border-bottom",
-									`2px solid ${ann.color}`,
-									"important",
-								);
-							} else {
-								part.style.setProperty(
-									"background",
-									hexToRgba(ann.color, 0.5),
-									"important",
-								);
-							}
-						}
-					}
-					currentIdx++;
-				}
-			}
-		};
-
-		// Retry applyColors at increasing intervals to handle the case where
-		// Highlight__part elements don't exist yet (PDF still rendering).
-		const timers = [100, 300, 600, 1200, 2500].map((delay) =>
-			setTimeout(applyColors, delay),
-		);
-
-		const observeTarget = containerEl ?? document.body;
-		let debounceTimer: ReturnType<typeof setTimeout> | null = null;
-		const observer = new MutationObserver(() => {
-			// Debounce: coalesce rapid DOM mutations (e.g. fast scrolling) into
-			// a single applyColors call instead of firing on every mutation.
-			if (debounceTimer) clearTimeout(debounceTimer);
-			debounceTimer = setTimeout(applyColors, 150);
-		});
-		observer.observe(observeTarget, { childList: true, subtree: true });
-
-		return () => {
-			if (debounceTimer) clearTimeout(debounceTimer);
-			for (const t of timers) clearTimeout(t);
-			observer.disconnect();
-		};
-	}, [annotations, containerEl]);
-	return null;
-}
-
-function hexToRgba(hex: string, alpha: number): string {
-	const r = Number.parseInt(hex.slice(1, 3), 16);
-	const g = Number.parseInt(hex.slice(3, 5), 16);
-	const b = Number.parseInt(hex.slice(5, 7), 16);
-	return `rgba(${r}, ${g}, ${b}, ${alpha})`;
 }

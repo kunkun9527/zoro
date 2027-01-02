@@ -2,7 +2,11 @@
 // Licensed under the AGPL-3.0 license.
 // See LICENSE file in the project root for full license information.
 
+import { KeyboardRowAction } from "@/components/ui/keyboard-row-action";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import { activateClickOnKey } from "@/lib/accessibility";
+import { focusMountedField } from "@/lib/accessibility";
+import { isHtmlAnnotation as hasHtmlFormat } from "@/lib/htmlAnnotation";
 import { cn } from "@/lib/utils";
 import { useAnnotationStore } from "@/stores/annotationStore";
 import type { AnnotationType, ZoroHighlight } from "@/stores/annotationStore";
@@ -53,8 +57,7 @@ interface AnnotationSidePanelProps {
 }
 
 function isHtmlAnnotation(ann: ZoroHighlight): boolean {
-	const pos = ann.position as unknown as Record<string, unknown>;
-	return pos?.format === "html" || ann.pageNumber === 0;
+	return hasHtmlFormat(ann.position) || ann.pageNumber === 0;
 }
 
 function extractLangLabel(filename: string): string {
@@ -194,8 +197,8 @@ export function AnnotationSidePanel({
 			const q = searchQuery.toLowerCase();
 			filtered = allAnnotations.filter(
 				(ann) =>
-					(ann.selectedText && ann.selectedText.toLowerCase().includes(q)) ||
-					(ann.comment.text && ann.comment.text.toLowerCase().includes(q)),
+					ann.selectedText?.toLowerCase().includes(q) ||
+					ann.comment.text?.toLowerCase().includes(q),
 			);
 		}
 		return [...filtered].sort((a, b) => {
@@ -305,11 +308,15 @@ export function AnnotationSidePanel({
 									className="group relative rounded-md border transition-colors hover:bg-muted/50"
 								>
 									{/* Clickable card body */}
-									<button
-										type="button"
+									<div
+										onKeyDown={activateClickOnKey}
 										className="w-full p-2 text-xs text-left"
 										onClick={() => handleClickAnnotation(ann)}
 									>
+										<KeyboardRowAction
+											label={ann.selectedText || t("annotation.highlight")}
+											onActivate={() => handleClickAnnotation(ann)}
+										/>
 										{/* Header: type icon + page + source label + color dot + menu */}
 										<div className="flex items-center gap-1.5 mb-1">
 											<span style={{ color: ann.color }}>
@@ -376,8 +383,9 @@ export function AnnotationSidePanel({
 
 										{/* Comment */}
 										{ann.comment.text && editingCommentId !== ann.id && (
-											<div
-												className="mt-1 flex items-start gap-1 text-[11px] text-foreground/70 group/comment cursor-pointer"
+											<button
+												type="button"
+												className="mt-1 flex items-start gap-1 text-[11px] text-foreground/70 group/comment cursor-pointer w-full text-left"
 												onClick={(e) => {
 													e.stopPropagation();
 													handleStartEditComment(ann);
@@ -388,15 +396,15 @@ export function AnnotationSidePanel({
 													{ann.comment.text}
 												</span>
 												<Pencil className="h-3 w-3 shrink-0 mt-0.5 opacity-0 group-hover/comment:opacity-50" />
-											</div>
+											</button>
 										)}
-									</button>
+									</div>
 
 									{/* Inline comment editor */}
 									{editingCommentId === ann.id && (
 										<div className="px-2 pb-2 border-t">
 											<textarea
-												autoFocus
+												ref={focusMountedField}
 												value={commentDraft}
 												onChange={(e) => setCommentDraft(e.target.value)}
 												onKeyDown={(e) => {
@@ -478,6 +486,7 @@ function AnnotationContextMenu({
 }) {
 	return (
 		<div
+			onKeyDown={(e) => e.stopPropagation()}
 			className="absolute right-0 top-8 z-50 min-w-[180px] rounded-md border bg-popover p-1 shadow-lg"
 			onClick={(e) => e.stopPropagation()}
 		>

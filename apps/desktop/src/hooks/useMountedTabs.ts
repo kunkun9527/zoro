@@ -39,10 +39,7 @@ export function useMountedTabs(activeTabId: string): Set<string> {
 						continue;
 					}
 					const tab = currentTabs.find((t) => t.id === id);
-					if (
-						tab?.lastActiveAt &&
-						now - tab.lastActiveAt < IDLE_TIMEOUT
-					) {
+					if (tab?.lastActiveAt && now - tab.lastActiveAt < IDLE_TIMEOUT) {
 						next.add(id);
 					}
 				}

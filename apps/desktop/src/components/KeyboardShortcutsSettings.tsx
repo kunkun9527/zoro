@@ -90,9 +90,7 @@ export function KeyboardShortcutsSettings() {
 	return (
 		<div className="space-y-6">
 			<div className="flex items-center justify-between">
-				<h2 className="text-base font-semibold">
-					{t("keybindings.title")}
-				</h2>
+				<h2 className="text-base font-semibold">{t("keybindings.title")}</h2>
 				{hasOverrides && (
 					<div className="relative">
 						{confirmResetAll ? (
@@ -293,7 +291,11 @@ function BindingRow({
 
 			{/* Cross-scope info */}
 			{crossScopeCollisions.length > 0 && !isRecording && (
-				<span title={crossScopeCollisions.map(c => `${t(c.labelKey)} (${c.scope})`).join(", ")}>
+				<span
+					title={crossScopeCollisions
+						.map((c) => `${t(c.labelKey)} (${c.scope})`)
+						.join(", ")}
+				>
 					<Info className="h-3.5 w-3.5 text-muted-foreground" />
 				</span>
 			)}

@@ -152,10 +152,19 @@ export function NoteEditor({
 		const container = editorContainerRef.current;
 		const citationHandler = (e: Event) => {
 			const detail = (e as CustomEvent).detail;
-      if(detail?.evidenceAnchor){
-        try{const anchor:unknown=JSON.parse(detail.evidenceAnchor);if(isEvidenceAnchor(anchor)){void openEvidence(anchor);return;}}catch{/* Invalid structured citation; never guess a region. */}
-        useResearchStore.getState().setNotice("Invalid evidence citation");return;
-      }
+			if (detail?.evidenceAnchor) {
+				try {
+					const anchor: unknown = JSON.parse(detail.evidenceAnchor);
+					if (isEvidenceAnchor(anchor)) {
+						void openEvidence(anchor);
+						return;
+					}
+				} catch {
+					/* Invalid structured citation; never guess a region. */
+				}
+				useResearchStore.getState().setNotice("Invalid evidence citation");
+				return;
+			}
 			if (detail && onCitationJump) onCitationJump(detail);
 		};
 		const paperLinkHandler = (e: Event) => {
@@ -220,7 +229,9 @@ export function NoteEditor({
 				page: citationClipboard.pageNumber,
 				position: btoa(citationClipboard.position),
 				text: citationClipboard.selectedText,
-        evidenceAnchor:citationClipboard.anchor?JSON.stringify(citationClipboard.anchor):undefined,
+				evidenceAnchor: citationClipboard.anchor
+					? JSON.stringify(citationClipboard.anchor)
+					: undefined,
 			})
 			.run();
 		setCitationClipboard(null);
@@ -234,7 +245,10 @@ export function NoteEditor({
 			const selected = await open({
 				multiple: false,
 				filters: [
-					{ name: t("noteEditor.imagesFilter"), extensions: ["png", "jpg", "jpeg", "gif", "webp"] },
+					{
+						name: t("noteEditor.imagesFilter"),
+						extensions: ["png", "jpg", "jpeg", "gif", "webp"],
+					},
 				],
 			});
 			if (!selected) return;
@@ -262,7 +276,7 @@ export function NoteEditor({
 		} catch (e) {
 			console.error("Failed to insert image:", e);
 		}
-	}, [editor]);
+	}, [editor, t]);
 
 	const handleInsertLink = useCallback(() => {
 		if (!editor) return;
@@ -270,7 +284,7 @@ export function NoteEditor({
 		if (url) {
 			editor.chain().focus().setLink({ href: url }).run();
 		}
-	}, [editor]);
+	}, [editor, t]);
 
 	const handleInsertVideo = useCallback(() => {
 		if (!editor) return;
@@ -296,7 +310,7 @@ export function NoteEditor({
 				)
 				.run();
 		}
-	}, [editor]);
+	}, [editor, t]);
 
 	// Listen for ZoroKeymap custom events (insert link / insert image)
 	useEffect(() => {
@@ -607,8 +621,10 @@ export function NoteEditor({
 										type="button"
 										className={cn(
 											"w-full text-left px-2 py-1 text-xs hover:bg-muted transition-colors",
-											headingLabel === opt.label.replace(`${t("noteEditor.heading")} `, "H") ||
-												(opt.label === t("noteEditor.text") && headingLabel === t("noteEditor.text"))
+											headingLabel ===
+												opt.label.replace(`${t("noteEditor.heading")} `, "H") ||
+												(opt.label === t("noteEditor.text") &&
+													headingLabel === t("noteEditor.text"))
 												? "bg-muted font-medium"
 												: "",
 										)}
@@ -703,7 +719,9 @@ export function NoteEditor({
 					</ToolButton>
 					{paperSearchOpen && (
 						<>
-							<div
+							<button
+								type="button"
+								aria-label={t("common.close")}
 								className="fixed inset-0 z-40"
 								onClick={() => {
 									setPaperSearchOpen(false);

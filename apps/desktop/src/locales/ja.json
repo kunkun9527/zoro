@@ -488,7 +488,6 @@
 		"noProxyPlaceholder": "localhost,127.0.0.1",
 		"noProxyDesc": "プロキシを経由しないホスト（カンマ区切り）",
 		"proxyRestartHint": "変更は再起動後に反映されます。",
-		"testConnection": "接続テスト",
 		"testConnectionTesting": "テスト中...",
 		"testConnectionSuccess": "接続成功 ({{status}}, {{latency}}ms)",
 		"testConnectionFailed": "接続失敗: {{error}}",
@@ -926,6 +925,7 @@
 		"saveToZoro": "Zoroに保存",
 		"saving": "保存中...",
 		"savedToZoro": "Zoroに保存しました！",
+		"savedWithoutHtml": "論文を Zoro に保存しました。HTML は保存されていません。",
 		"more": "他 {{count}} 名"
 	},
 	"fileDropZone": {
@@ -1208,7 +1208,15 @@
 		"bookmarkUrl": "URL",
 		"closeTab": "タブを閉じる",
 		"resetBookmarks": "ブックマークをリセット",
-		"copyPaperPdf": "論文PDFをクリップボードにコピー"
+		"copyPaperPdf": "論文PDFをクリップボードにコピー",
+		"paperLinks": "論文リンク",
+		"addLink": "リンクを追加",
+		"editLink": "リンクを編集",
+		"deleteLink": "リンクを削除",
+		"saveToPaper": "論文リンクに保存",
+		"linkUrl": "URL",
+		"linkTitle": "タイトル",
+		"noLinks": "リンクがまだありません"
 	},
 	"research": {
 		"refinedDescription": "品質を優先し、対応する機能で推論とレビューを実施。",

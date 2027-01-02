@@ -7,10 +7,13 @@ import { Input } from "@/components/ui/input";
 import { useLibraryStore } from "@/stores/libraryStore";
 import { useUiStore } from "@/stores/uiStore";
 import { X } from "lucide-react";
+import { useId } from "react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 export function AddPaperDialog() {
+	const labelBase = useId();
+
 	const { t } = useTranslation();
 	const setOpen = useUiStore((s) => s.setAddPaperDialogOpen);
 	const addPaper = useLibraryStore((s) => s.addPaper);
@@ -65,10 +68,11 @@ export function AddPaperDialog() {
 
 				<form onSubmit={handleSubmit} className="space-y-3">
 					<div>
-						<label className="text-sm font-medium">
+						<label htmlFor={`${labelBase}-1`} className="text-sm font-medium">
 							{t("addPaperDialog.paperTitle")}
 						</label>
 						<Input
+							id={`${labelBase}-1`}
 							value={title}
 							onChange={(e) => setTitle(e.target.value)}
 							placeholder={t("addPaperDialog.paperTitlePlaceholder")}
@@ -76,10 +80,11 @@ export function AddPaperDialog() {
 						/>
 					</div>
 					<div>
-						<label className="text-sm font-medium">
+						<label htmlFor={`${labelBase}-2`} className="text-sm font-medium">
 							{t("addPaperDialog.authors")}
 						</label>
 						<Input
+							id={`${labelBase}-2`}
 							value={authors}
 							onChange={(e) => setAuthors(e.target.value)}
 							placeholder={t("addPaperDialog.authorsPlaceholder")}
@@ -87,20 +92,22 @@ export function AddPaperDialog() {
 					</div>
 					<div className="grid grid-cols-2 gap-3">
 						<div>
-							<label className="text-sm font-medium">
+							<label htmlFor={`${labelBase}-3`} className="text-sm font-medium">
 								{t("addPaperDialog.doi")}
 							</label>
 							<Input
+								id={`${labelBase}-3`}
 								value={doi}
 								onChange={(e) => setDoi(e.target.value)}
 								placeholder={t("addPaperDialog.doiPlaceholder")}
 							/>
 						</div>
 						<div>
-							<label className="text-sm font-medium">
+							<label htmlFor={`${labelBase}-4`} className="text-sm font-medium">
 								{t("addPaperDialog.arxivId")}
 							</label>
 							<Input
+								id={`${labelBase}-4`}
 								value={arxivId}
 								onChange={(e) => setArxivId(e.target.value)}
 								placeholder={t("addPaperDialog.arxivIdPlaceholder")}
@@ -108,10 +115,11 @@ export function AddPaperDialog() {
 						</div>
 					</div>
 					<div>
-						<label className="text-sm font-medium">
+						<label htmlFor={`${labelBase}-5`} className="text-sm font-medium">
 							{t("addPaperDialog.url")}
 						</label>
 						<Input
+							id={`${labelBase}-5`}
 							value={url}
 							onChange={(e) => setUrl(e.target.value)}
 							placeholder={t("addPaperDialog.urlPlaceholder")}
@@ -119,20 +127,22 @@ export function AddPaperDialog() {
 					</div>
 					<div className="grid grid-cols-2 gap-3">
 						<div>
-							<label className="text-sm font-medium">
+							<label htmlFor={`${labelBase}-6`} className="text-sm font-medium">
 								{t("addPaperDialog.pdfUrl")}
 							</label>
 							<Input
+								id={`${labelBase}-6`}
 								value={pdfUrl}
 								onChange={(e) => setPdfUrl(e.target.value)}
 								placeholder={t("addPaperDialog.pdfUrlPlaceholder")}
 							/>
 						</div>
 						<div>
-							<label className="text-sm font-medium">
+							<label htmlFor={`${labelBase}-7`} className="text-sm font-medium">
 								{t("addPaperDialog.htmlUrl")}
 							</label>
 							<Input
+								id={`${labelBase}-7`}
 								value={htmlUrl}
 								onChange={(e) => setHtmlUrl(e.target.value)}
 								placeholder={t("addPaperDialog.htmlUrlPlaceholder")}
@@ -140,10 +150,11 @@ export function AddPaperDialog() {
 						</div>
 					</div>
 					<div>
-						<label className="text-sm font-medium">
+						<label htmlFor={`${labelBase}-8`} className="text-sm font-medium">
 							{t("addPaperDialog.tags")}
 						</label>
 						<Input
+							id={`${labelBase}-8`}
 							value={tags}
 							onChange={(e) => setTags(e.target.value)}
 							placeholder={t("addPaperDialog.tagsPlaceholder")}

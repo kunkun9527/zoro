@@ -177,10 +177,10 @@ export function isEvidenceAnchor(value: unknown): value is EvidenceAnchor {
 		a.page >= 1 &&
 		(a.bbox === null || validBbox(a.bbox)) &&
 		typeof a.label === "string" &&
-		["figure", "equation", "table", "excerpt"].includes(String(a.kind)) &&
-		["original_data", "model_inference", "user_note"].includes(
-			String(a.source_type),
-		) &&
+		typeof a.kind === "string" &&
+		["figure", "equation", "table", "excerpt"].includes(a.kind) &&
+		typeof a.source_type === "string" &&
+		["original_data", "model_inference", "user_note"].includes(a.source_type) &&
 		(a.text_anchor === null || typeof a.text_anchor === "string")
 	);
 }

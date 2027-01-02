@@ -270,7 +270,7 @@ async function renderDestinationImage(
 
 	await page.render({
 		canvas: fullCanvas,
-				canvasContext: fullCtx,
+		canvasContext: fullCtx,
 		viewport,
 	}).promise;
 
@@ -341,7 +341,8 @@ export function CitationPreview({
 		): Promise<{ text: string | null; image: string | null } | null> {
 			const cached = cacheRef.current.get(destHash);
 			if (cached) {
-				if (effectiveMode === "text" && cached.text !== undefined) return cached;
+				if (effectiveMode === "text" && cached.text !== undefined)
+					return cached;
 				if (effectiveMode === "image" && cached.image !== undefined)
 					return cached;
 			}

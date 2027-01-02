@@ -3,6 +3,7 @@
 // See LICENSE file in the project root for full license information.
 
 import { Button } from "@/components/ui/button";
+import { focusMountedField } from "@/lib/accessibility";
 import { useAnnotationStore } from "@/stores/annotationStore";
 import type { ZoroHighlight } from "@/stores/annotationStore";
 import { writeText as tauriWriteText } from "@tauri-apps/plugin-clipboard-manager";
@@ -69,13 +70,15 @@ export function HighlightPopup({
 								copied ? "text-green-500" : "hover:bg-muted"
 							}`}
 							onClick={async () => {
+								const selected = highlight.selectedText;
+								if (!selected) return;
 								try {
-									await tauriWriteText(highlight.selectedText!);
+									await tauriWriteText(selected);
 									setCopied(true);
 									setTimeout(() => setCopied(false), 1500);
 								} catch {
 									try {
-										await navigator.clipboard.writeText(highlight.selectedText!);
+										await navigator.clipboard.writeText(selected);
 										setCopied(true);
 										setTimeout(() => setCopied(false), 1500);
 									} catch {
@@ -147,7 +150,7 @@ export function HighlightPopup({
 								placeholder={t("reader.addCommentPlaceholder")}
 								className="w-full resize-none rounded border bg-transparent px-2 py-1 text-xs outline-none placeholder:text-muted-foreground focus:border-primary"
 								rows={2}
-								autoFocus
+								ref={focusMountedField}
 							/>
 							<div className="mt-1 flex justify-end gap-1">
 								<Button

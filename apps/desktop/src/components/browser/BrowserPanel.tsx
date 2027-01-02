@@ -119,12 +119,14 @@ export function BrowserPanel({
 	}, [isDark]);
 
 	// Update URL bar when active tab changes
+	const displayedUrl = activeTab?.url;
+	const displayedTabId = activeTab?.id;
 	useEffect(() => {
-		if (activeTab) {
-			setUrlBarValue(activeTab.url);
+		if (displayedTabId !== undefined && displayedUrl !== undefined) {
+			setUrlBarValue(displayedUrl);
 			setIsEditingUrl(false);
 		}
-	}, [activeTab?.url, activeTab?.id]);
+	}, [displayedUrl, displayedTabId]);
 
 	// Helper: get webview label for a tab
 	const getLabel = useCallback(
@@ -723,6 +725,8 @@ function TabFavicon({ url }: { url: string }) {
 
 	// Reset failed state when url changes
 	useEffect(() => {
+		// The requested icon URL changed; clear only this previous failure.
+		void url;
 		setFailed(false);
 	}, [url]);
 

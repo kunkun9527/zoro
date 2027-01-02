@@ -73,7 +73,10 @@ export function TerminalPanel({ paperId, visible = true }: TerminalPanelProps) {
 		}),
 		[setTerminalFontSize],
 	);
-	useKeybindings("reader", terminalHandlers, { enabled: visible, target: containerRef });
+	useKeybindings("reader", terminalHandlers, {
+		enabled: visible,
+		target: containerRef,
+	});
 
 	useEffect(() => {
 		if (!containerRef.current) return;

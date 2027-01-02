@@ -201,9 +201,7 @@ export function InfoPanel({ paper }: InfoPanelProps) {
 
 					{/* Authors */}
 					{paper.authors.length > 0 && (
-						<CollapsibleAuthors
-							authors={paper.authors.map((a) => a.name)}
-						/>
+						<CollapsibleAuthors authors={paper.authors.map((a) => a.name)} />
 					)}
 
 					{/* Read status + display mode + overflow menu */}
@@ -222,19 +220,13 @@ export function InfoPanel({ paper }: InfoPanelProps) {
 						{/* Overflow menu */}
 						<DropdownMenu>
 							<DropdownMenuTrigger asChild>
-								<Button
-									size="sm"
-									variant="ghost"
-									className="h-7 w-7 p-0"
-								>
+								<Button size="sm" variant="ghost" className="h-7 w-7 p-0">
 									<MoreHorizontal className="h-4 w-4" />
 								</Button>
 							</DropdownMenuTrigger>
 							<DropdownMenuContent align="start">
 								{paper.arxiv_id && (
-									<DropdownMenuItem
-										onClick={handleFetchArxivHtml}
-									>
+									<DropdownMenuItem onClick={handleFetchArxivHtml}>
 										<Download className="h-4 w-4" />
 										{paper.has_html
 											? t("paper.refetchHtml")
@@ -243,9 +235,7 @@ export function InfoPanel({ paper }: InfoPanelProps) {
 								)}
 								<DropdownMenuItem
 									onClick={() => {
-										const q = encodeURIComponent(
-											paper.title,
-										);
+										const q = encodeURIComponent(paper.title);
 										window.open(
 											`https://scholar.google.com/scholar?q=${q}`,
 											"_blank",
@@ -264,17 +254,13 @@ export function InfoPanel({ paper }: InfoPanelProps) {
 										) : (
 											<Copy className="h-4 w-4" />
 										)}
-										{copiedStyle
-											? t("common.copied")
-											: t("paper.cite")}
+										{copiedStyle ? t("common.copied") : t("paper.cite")}
 									</DropdownMenuSubTrigger>
 									<DropdownMenuSubContent>
 										{CITATION_STYLES.map((s) => (
 											<DropdownMenuItem
 												key={s.id}
-												onClick={() =>
-													handleCopyCitation(s.id)
-												}
+												onClick={() => handleCopyCitation(s.id)}
 											>
 												{copiedStyle === s.id ? (
 													<Check className="h-4 w-4 text-green-500" />
@@ -299,14 +285,9 @@ export function InfoPanel({ paper }: InfoPanelProps) {
 												<DropdownMenuItem
 													onClick={async () => {
 														try {
-															await commands.exportPdf(
-																paper.id,
-															);
+															await commands.exportPdf(paper.id);
 														} catch (e) {
-															console.error(
-																"Export PDF failed:",
-																e,
-															);
+															console.error("Export PDF failed:", e);
 														}
 													}}
 												>
@@ -318,14 +299,9 @@ export function InfoPanel({ paper }: InfoPanelProps) {
 												<DropdownMenuItem
 													onClick={async () => {
 														try {
-															await commands.exportHtml(
-																paper.id,
-															);
+															await commands.exportHtml(paper.id);
 														} catch (e) {
-															console.error(
-																"Export HTML failed:",
-																e,
-															);
+															console.error("Export HTML failed:", e);
 														}
 													}}
 												>
@@ -338,42 +314,28 @@ export function InfoPanel({ paper }: InfoPanelProps) {
 												<DropdownMenuItem
 													onClick={async () => {
 														try {
-															await commands.exportAnnotatedPdf(
-																paper.id,
-															);
+															await commands.exportAnnotatedPdf(paper.id);
 														} catch (e) {
-															console.error(
-																"Export annotated PDF failed:",
-																e,
-															);
+															console.error("Export annotated PDF failed:", e);
 														}
 													}}
 												>
 													<FileText className="h-4 w-4" />
-													{t(
-														"paper.pdfWithAnnotations",
-													)}
+													{t("paper.pdfWithAnnotations")}
 												</DropdownMenuItem>
 											)}
 											{paper.has_html && (
 												<DropdownMenuItem
 													onClick={async () => {
 														try {
-															await commands.exportAnnotatedHtml(
-																paper.id,
-															);
+															await commands.exportAnnotatedHtml(paper.id);
 														} catch (e) {
-															console.error(
-																"Export annotated HTML failed:",
-																e,
-															);
+															console.error("Export annotated HTML failed:", e);
 														}
 													}}
 												>
 													<Globe className="h-4 w-4" />
-													{t(
-														"paper.htmlWithAnnotations",
-													)}
+													{t("paper.htmlWithAnnotations")}
 												</DropdownMenuItem>
 											)}
 										</DropdownMenuSubContent>
@@ -383,11 +345,7 @@ export function InfoPanel({ paper }: InfoPanelProps) {
 								<DropdownMenuSub>
 									<DropdownMenuSubTrigger>
 										<RefreshCw
-											className={
-												enriching
-													? "h-4 w-4 animate-spin"
-													: "h-4 w-4"
-											}
+											className={enriching ? "h-4 w-4 animate-spin" : "h-4 w-4"}
 										/>
 										{t("contextMenu.metadata")}
 									</DropdownMenuSubTrigger>
@@ -398,18 +356,12 @@ export function InfoPanel({ paper }: InfoPanelProps) {
 										>
 											{enriching
 												? t("paper.enriching")
-												: t(
-														"contextMenu.autoFetchMetadata",
-													)}
+												: t("contextMenu.autoFetchMetadata")}
 										</DropdownMenuItem>
 										<DropdownMenuItem
-											onClick={() =>
-												openMetadataSearch(paper.id)
-											}
+											onClick={() => openMetadataSearch(paper.id)}
 										>
-											{t(
-												"contextMenu.manualSearchMetadata",
-											)}
+											{t("contextMenu.manualSearchMetadata")}
 										</DropdownMenuItem>
 									</DropdownMenuSubContent>
 								</DropdownMenuSub>
@@ -448,20 +400,14 @@ export function InfoPanel({ paper }: InfoPanelProps) {
 					<div className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5 text-xs">
 						{paper.doi && (
 							<>
-								<span className="font-medium text-muted-foreground">
-									DOI
-								</span>
+								<span className="font-medium text-muted-foreground">DOI</span>
 								<span className="truncate">{paper.doi}</span>
 							</>
 						)}
 						{paper.arxiv_id && (
 							<>
-								<span className="font-medium text-muted-foreground">
-									ArXiv
-								</span>
-								<span className="truncate">
-									{paper.arxiv_id}
-								</span>
+								<span className="font-medium text-muted-foreground">ArXiv</span>
+								<span className="truncate">{paper.arxiv_id}</span>
 							</>
 						)}
 						{paper.published_date && (
@@ -476,16 +422,13 @@ export function InfoPanel({ paper }: InfoPanelProps) {
 							{t("paper.added")}
 						</span>
 						<span>
-							{new Date(paper.added_date).toLocaleString(
-								undefined,
-								{
-									year: "numeric",
-									month: "short",
-									day: "numeric",
-									hour: "2-digit",
-									minute: "2-digit",
-								},
-							)}
+							{new Date(paper.added_date).toLocaleString(undefined, {
+								year: "numeric",
+								month: "short",
+								day: "numeric",
+								hour: "2-digit",
+								minute: "2-digit",
+							})}
 						</span>
 						{paper.source && (
 							<>
@@ -534,10 +477,7 @@ export function InfoPanel({ paper }: InfoPanelProps) {
 										type="button"
 										className="ml-0.5 opacity-0 group-hover/tag:opacity-100 transition-opacity"
 										onClick={async () => {
-											await removeTagFromPaper(
-												paper.id,
-												tag.name,
-											);
+											await removeTagFromPaper(paper.id, tag.name);
 											await fetchPapers();
 										}}
 									>
@@ -559,11 +499,7 @@ export function InfoPanel({ paper }: InfoPanelProps) {
 								</h4>
 								<div className="flex flex-wrap gap-1.5">
 									{labels.map((label) => (
-										<Badge
-											key={label}
-											variant="outline"
-											className="text-xs"
-										>
+										<Badge key={label} variant="outline" className="text-xs">
 											{label}
 										</Badge>
 									))}

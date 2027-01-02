@@ -3,7 +3,6 @@
 // See LICENSE file in the project root for full license information.
 
 import type { ContributionWithPlugin } from "@/plugins/types";
-import type { BuiltInTabId } from "@/stores/uiStore";
 
 export interface ReaderTabDefinition {
 	id: string;
@@ -36,13 +35,8 @@ export function getTabLabel(tabId: string, t: (key: string) => string): string {
 				.trim();
 }
 
-/** Check if a tab ID is a built-in tab */
-export function isBuiltInTab(tabId: string): tabId is BuiltInTabId {
-	return BUILT_IN_TABS.some((tab) => tab.id === tabId);
-}
-
 /** Get plugin tab ID from contribution */
-export function getPluginTabId(contrib: ContributionWithPlugin): string {
+function getPluginTabId(contrib: ContributionWithPlugin): string {
 	return `plugin-${contrib.pluginId}-${contrib.contribution.id}`;
 }
 

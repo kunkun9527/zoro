@@ -11,10 +11,6 @@
 let draggingPaperId: string | null = null;
 let draggingPaperTitle: string | null = null;
 
-export function getDraggingPaper(): string | null {
-	return draggingPaperId;
-}
-
 // --- Drop target registry ---
 export interface DropTarget {
 	id: string;

@@ -344,15 +344,13 @@ function SectionHeader({
 				)}
 			</button>
 			{icon && <span className="shrink-0 text-muted-foreground">{icon}</span>}
-			<span
-				className="text-xs font-semibold uppercase tracking-wider text-muted-foreground flex-1 min-w-0 truncate"
+			<button
+				type="button"
+				className="text-xs font-semibold uppercase tracking-wider text-muted-foreground flex-1 min-w-0 truncate text-left"
 				onClick={onLabelClick ?? onToggle}
-				onKeyDown={() => {}}
-				role="button"
-				tabIndex={-1}
 			>
 				{label}
-			</span>
+			</button>
 		</div>
 	);
 }

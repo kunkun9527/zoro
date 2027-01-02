@@ -488,7 +488,6 @@
 		"noProxyPlaceholder": "localhost,127.0.0.1",
 		"noProxyDesc": "Hôtes séparés par des virgules qui contournent le proxy",
 		"proxyRestartHint": "Les modifications prennent effet après le redémarrage.",
-		"testConnection": "Tester la connexion",
 		"testConnectionTesting": "Test en cours...",
 		"testConnectionSuccess": "Connecté ({{status}}, {{latency}}ms)",
 		"testConnectionFailed": "Échec de connexion : {{error}}",
@@ -926,6 +925,7 @@
 		"saveToZoro": "Enregistrer dans Zoro",
 		"saving": "Enregistrement...",
 		"savedToZoro": "Enregistré dans Zoro !",
+		"savedWithoutHtml": "Article enregistré dans Zoro. HTML non enregistré.",
 		"more": "+{{count}} de plus"
 	},
 	"fileDropZone": {
@@ -1208,7 +1208,15 @@
 		"bookmarkUrl": "URL",
 		"closeTab": "Fermer l'onglet",
 		"resetBookmarks": "Réinitialiser les signets",
-		"copyPaperPdf": "Copier le PDF de l'article dans le presse-papiers"
+		"copyPaperPdf": "Copier le PDF de l'article dans le presse-papiers",
+		"paperLinks": "Liens de l’article",
+		"addLink": "Ajouter un lien",
+		"editLink": "Modifier le lien",
+		"deleteLink": "Supprimer le lien",
+		"saveToPaper": "Enregistrer dans les liens de l’article",
+		"linkUrl": "URL",
+		"linkTitle": "Titre",
+		"noLinks": "Aucun lien pour le moment"
 	},
 	"research": {
 		"refinedDescription": "Priorité à la qualité, raisonnement et révision si disponibles.",

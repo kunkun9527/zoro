@@ -122,27 +122,30 @@ export function Webview({ url, feedItem, isActive }: WebviewProps) {
 			if (!createdRef.current) return;
 			// First hide all webviews to ensure a clean slate, then show ours.
 			// This guarantees ordering: hide-all completes before show.
-			commands.hideAllBrowserWebviews().then(() => {
-				// Guard: user might have switched tabs again while awaiting
-				if (!isActiveRef.current) return;
-				commands.showBrowserWebview(label).catch(() => {});
-				// Re-sync position when becoming visible
-				const container = containerRef.current;
-				if (container) {
-					const rect = container.getBoundingClientRect();
-					if (rect.width > 0 && rect.height > 0) {
-						commands
-							.resizeBrowserWebview(
-								label,
-								rect.left,
-								rect.top,
-								rect.width,
-								rect.height,
-							)
-							.catch(() => {});
+			commands
+				.hideAllBrowserWebviews()
+				.then(() => {
+					// Guard: user might have switched tabs again while awaiting
+					if (!isActiveRef.current) return;
+					commands.showBrowserWebview(label).catch(() => {});
+					// Re-sync position when becoming visible
+					const container = containerRef.current;
+					if (container) {
+						const rect = container.getBoundingClientRect();
+						if (rect.width > 0 && rect.height > 0) {
+							commands
+								.resizeBrowserWebview(
+									label,
+									rect.left,
+									rect.top,
+									rect.width,
+									rect.height,
+								)
+								.catch(() => {});
+						}
 					}
-				}
-			}).catch(() => {});
+				})
+				.catch(() => {});
 		} else {
 			commands.hideBrowserWebview(label).catch(() => {});
 		}

@@ -7,15 +7,15 @@ import { ping } from "../lib/api";
 let isConnected = false;
 
 export async function checkConnection(): Promise<boolean> {
-  isConnected = await ping();
-  return isConnected;
+	isConnected = await ping();
+	return isConnected;
 }
 
 export function getConnectionStatus(): boolean {
-  return isConnected;
+	return isConnected;
 }
 
 // Periodically check connection
 setInterval(async () => {
-  await checkConnection();
+	await checkConnection();
 }, 30000); // Every 30 seconds

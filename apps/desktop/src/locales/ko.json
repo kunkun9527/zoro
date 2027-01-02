@@ -488,7 +488,6 @@
 		"noProxyPlaceholder": "localhost,127.0.0.1",
 		"noProxyDesc": "프록시를 우회할 호스트 (쉼표로 구분)",
 		"proxyRestartHint": "변경 사항은 재시작 후 적용됩니다.",
-		"testConnection": "연결 테스트",
 		"testConnectionTesting": "테스트 중...",
 		"testConnectionSuccess": "연결 성공 ({{status}}, {{latency}}ms)",
 		"testConnectionFailed": "연결 실패: {{error}}",
@@ -926,6 +925,7 @@
 		"saveToZoro": "Zoro에 저장",
 		"saving": "저장 중...",
 		"savedToZoro": "Zoro에 저장됨!",
+		"savedWithoutHtml": "논문을 Zoro에 저장했습니다. HTML은 저장되지 않았습니다.",
 		"more": "+{{count}}명 더"
 	},
 	"fileDropZone": {
@@ -1208,7 +1208,15 @@
 		"bookmarkUrl": "URL",
 		"closeTab": "탭 닫기",
 		"resetBookmarks": "북마크 초기화",
-		"copyPaperPdf": "논문 PDF를 클립보드에 복사"
+		"copyPaperPdf": "논문 PDF를 클립보드에 복사",
+		"paperLinks": "논문 링크",
+		"addLink": "링크 추가",
+		"editLink": "링크 편집",
+		"deleteLink": "링크 삭제",
+		"saveToPaper": "논문 링크에 저장",
+		"linkUrl": "URL",
+		"linkTitle": "제목",
+		"noLinks": "아직 링크가 없습니다"
 	},
 	"research": {
 		"refinedDescription": "품질 우선으로 추론과 지원되는 검토를 적용합니다.",

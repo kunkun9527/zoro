@@ -3,24 +3,24 @@
 // See LICENSE file in the project root for full license information.
 
 export interface ConnectorPingResponse {
-  version: string;
-  name: string;
+	version: string;
+	name: string;
 }
 
 export interface ConnectorSaveItemRequest {
-  title: string;
-  authors?: string[];
-  url?: string;
-  doi?: string;
-  arxiv_id?: string;
-  pdf_url?: string;
-  html_url?: string;
-  abstract_text?: string;
-  tags?: string[];
+	title: string;
+	authors?: string[];
+	url?: string;
+	doi?: string;
+	arxiv_id?: string;
+	pdf_url?: string;
+	html_url?: string;
+	abstract_text?: string;
+	tags?: string[];
 }
 
 export interface ConnectorSaveItemResponse {
-  success: boolean;
-  paper_id?: string;
-  message: string;
+	success: boolean;
+	paper_id?: string;
+	message: string;
 }
