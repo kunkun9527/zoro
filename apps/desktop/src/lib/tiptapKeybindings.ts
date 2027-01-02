@@ -4,7 +4,7 @@
 
 import { toProseMirrorKey } from "@/lib/keybindings";
 import { useKeybindingStore } from "@/stores/keybindingStore";
-import { Extension } from "@tiptap/react";
+import { type Editor, Extension } from "@tiptap/react";
 
 /**
  * Tiptap extension that bridges the keybinding registry into ProseMirror keymaps.
@@ -17,15 +17,13 @@ export const ZoroKeymap = Extension.create({
 
 	addKeyboardShortcuts() {
 		const bindings = useKeybindingStore.getState().bindings;
-		const editorBindings = bindings.filter(
-			(b) => b.scope === "editor" && b.key !== null,
-		);
 
-		const shortcuts: Record<string, (props: { editor: unknown }) => boolean> =
+		const shortcuts: Record<string, (props: { editor: Editor }) => boolean> =
 			{};
 
-		for (const binding of editorBindings) {
-			const pmKey = toProseMirrorKey(binding.key!);
+		for (const binding of bindings) {
+			if (binding.scope !== "editor" || binding.key === null) continue;
+			const pmKey = toProseMirrorKey(binding.key);
 			const actionId = binding.id;
 
 			const headingMatch = actionId.match(/^editor\.heading(\d)$/);
@@ -37,36 +35,29 @@ export const ZoroKeymap = Extension.create({
 					| 4
 					| 5
 					| 6;
-				// eslint-disable-next-line @typescript-eslint/no-explicit-any
-				shortcuts[pmKey] = ({ editor }: { editor: any }) =>
+				shortcuts[pmKey] = ({ editor }: { editor: Editor }) =>
 					editor.chain().focus().toggleHeading({ level }).run();
 			} else if (actionId === "editor.paragraph") {
-				// eslint-disable-next-line @typescript-eslint/no-explicit-any
-				shortcuts[pmKey] = ({ editor }: { editor: any }) =>
+				shortcuts[pmKey] = ({ editor }: { editor: Editor }) =>
 					editor.chain().focus().setParagraph().run();
 			} else if (actionId === "editor.codeBlock") {
-				// eslint-disable-next-line @typescript-eslint/no-explicit-any
-				shortcuts[pmKey] = ({ editor }: { editor: any }) =>
+				shortcuts[pmKey] = ({ editor }: { editor: Editor }) =>
 					editor.chain().focus().toggleCodeBlock().run();
 			} else if (actionId === "editor.blockquote") {
-				// eslint-disable-next-line @typescript-eslint/no-explicit-any
-				shortcuts[pmKey] = ({ editor }: { editor: any }) =>
+				shortcuts[pmKey] = ({ editor }: { editor: Editor }) =>
 					editor.chain().focus().toggleBlockquote().run();
 			} else if (actionId === "editor.horizontalRule") {
-				// eslint-disable-next-line @typescript-eslint/no-explicit-any
-				shortcuts[pmKey] = ({ editor }: { editor: any }) =>
+				shortcuts[pmKey] = ({ editor }: { editor: Editor }) =>
 					editor.chain().focus().setHorizontalRule().run();
 			} else if (actionId === "editor.insertLink") {
-				// eslint-disable-next-line @typescript-eslint/no-explicit-any
-				shortcuts[pmKey] = ({ editor }: { editor: any }) => {
+				shortcuts[pmKey] = ({ editor }: { editor: Editor }) => {
 					editor.view.dom.dispatchEvent(
 						new CustomEvent("zoro-insert-link", { bubbles: true }),
 					);
 					return true;
 				};
 			} else if (actionId === "editor.insertImage") {
-				// eslint-disable-next-line @typescript-eslint/no-explicit-any
-				shortcuts[pmKey] = ({ editor }: { editor: any }) => {
+				shortcuts[pmKey] = ({ editor }: { editor: Editor }) => {
 					editor.view.dom.dispatchEvent(
 						new CustomEvent("zoro-insert-image", { bubbles: true }),
 					);

@@ -16,7 +16,7 @@ test("quality warnings stay attached to reviewable translations and retranslate 
 		{ ...base, filename: "paper.zh.pdf", relative_path: "paper.zh.pdf" },
 		{
 			...base,
-			filename: "paper.zh_unchecked_" + "a".repeat(32) + ".pdf",
+			filename: `paper.zh_unchecked_${"a".repeat(32)}.pdf`,
 			translation_source: "attachments\\paper.pdf",
 			quality_warnings: ["text loss"],
 		},
@@ -42,7 +42,7 @@ test("all nine locales contain quality and collapsed advanced-mode labels", () =
 		assert.ok(v.settings.translationAdvanced);
 		assert.ok(v.reader.translationNeedsReview);
 		for (const key of ["quick", "standard", "refined"])
-			assert.ok(v.research[key] && v.research[key + "Description"]);
+			assert.ok(v.research[key] && v.research[`${key}Description`]);
 		assert.equal(v.settings.navMcpServer, undefined);
 	}
 	const src = readFileSync(

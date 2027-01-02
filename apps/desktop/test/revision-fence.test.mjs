@@ -3,8 +3,8 @@ import { test } from "node:test";
 import { RevisionFence, isReaderMessage } from "../src/lib/revisionFence.ts";
 
 test("late reads cannot replace freshly edited PDF settings", () => {
-	const f = new RevisionFence(),
-		initial = f.startRead();
+	const f = new RevisionFence();
+	const initial = f.startRead();
 	assert.equal(f.canApply(initial), true);
 	const a = f.edit();
 	assert.equal(f.canApply(initial), false);
@@ -13,15 +13,15 @@ test("late reads cannot replace freshly edited PDF settings", () => {
 	assert.equal(f.ack(a), false);
 	assert.equal(f.canApply(saving), false);
 	assert.equal(f.ack(b), true);
-	const old = f.startRead(),
-		fresh = f.startRead();
+	const old = f.startRead();
+	const fresh = f.startRead();
 	assert.equal(f.canApply(old), false);
 	assert.equal(f.canApply(fresh), true);
 });
 test("read issued during dirty save stays stale even when save acknowledges first", () => {
 	const f = new RevisionFence();
-	const revision = f.edit(),
-		stale = f.startRead();
+	const revision = f.edit();
+	const stale = f.startRead();
 	assert.equal(f.ack(revision), true);
 	assert.equal(f.canApply(stale), false);
 	assert.equal(f.canApply(f.startRead()), true);
@@ -45,9 +45,9 @@ test("reverse navigation cannot claim the current chat", async () => {
 	assert.deepEqual(applied, ["B"]);
 });
 test("iframe messages require frame, trusted origin and current session", () => {
-	const frame = {},
-		origin = "tauri://localhost",
-		session = "session-2";
+	const frame = {};
+	const origin = "tauri://localhost";
+	const session = "session-2";
 	const event = {
 		source: frame,
 		origin,
@@ -75,10 +75,10 @@ test("iframe messages require frame, trusted origin and current session", () => 
 });
 
 test("an old clean read cannot cross a completed edit, even if no newer read exists", () => {
-	const f = new RevisionFence(),
-		old = f.startRead();
-	const first = f.edit(),
-		second = f.edit();
+	const f = new RevisionFence();
+	const old = f.startRead();
+	const first = f.edit();
+	const second = f.edit();
 	assert.equal(f.ack(second), true);
 	assert.equal(f.canApply(old), false);
 	assert.equal(f.ack(first), false);

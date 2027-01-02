@@ -185,14 +185,14 @@ function WindowProof({ grid = false }: { grid?: boolean }) {
 function canvasStats(canvas: HTMLCanvasElement) {
 	const ctx = canvas.getContext("2d")!;
 	const bytes = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
-	let ink = 0,
-		dark = 0,
-		color = 0;
+	let ink = 0;
+	let dark = 0;
+	let color = 0;
 	for (let i = 0; i < bytes.length; i += 4) {
-		const r = bytes[i],
-			g = bytes[i + 1],
-			b = bytes[i + 2],
-			alpha = bytes[i + 3];
+		const r = bytes[i];
+		const g = bytes[i + 1];
+		const b = bytes[i + 2];
+		const alpha = bytes[i + 3];
 		if (alpha > 0 && Math.min(r, g, b) < 245) ink++;
 		if (alpha > 0 && Math.max(r, g, b) < 100) dark++;
 		if (alpha > 0 && Math.max(r, g, b) - Math.min(r, g, b) > 30) color++;

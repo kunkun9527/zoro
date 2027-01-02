@@ -488,7 +488,6 @@
 		"noProxyPlaceholder": "localhost,127.0.0.1",
 		"noProxyDesc": "Comma-separated hosts that bypass the proxy",
 		"proxyRestartHint": "Changes take effect after restart.",
-		"testConnection": "Test Connection",
 		"testConnectionTesting": "Testing...",
 		"testConnectionSuccess": "Connected ({{status}}, {{latency}}ms)",
 		"testConnectionFailed": "Connection failed: {{error}}",

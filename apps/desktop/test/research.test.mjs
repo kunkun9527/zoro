@@ -53,7 +53,7 @@ test("evidence links require a complete validated identity", () => {
 		source_type: "original_data",
 	};
 	const href =
-		"zoro-evidence://cite?anchor=" + encodeURIComponent(JSON.stringify(anchor));
+		`zoro-evidence://cite?anchor=${encodeURIComponent(JSON.stringify(anchor))}`;
 	assert.deepEqual(parseEvidenceLink(href), anchor);
 	assert.equal(
 		parseEvidenceLink(href.replace("zoro-evidence:", "https:")),
@@ -76,8 +76,7 @@ test("evidence enum fields must be actual strings, and fractional pages are inva
 	};
 	const parse = (value) =>
 		parseEvidenceLink(
-			"zoro-evidence://cite?anchor=" +
-				encodeURIComponent(JSON.stringify(value)),
+			`zoro-evidence://cite?anchor=${encodeURIComponent(JSON.stringify(value))}`,
 		);
 	assert.equal(parse({ ...anchor, kind: ["figure"] }), null);
 	assert.equal(parse({ ...anchor, source_type: ["original_data"] }), null);

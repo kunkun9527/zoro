@@ -194,8 +194,8 @@ export function AnnotationSidePanel({
 			const q = searchQuery.toLowerCase();
 			filtered = allAnnotations.filter(
 				(ann) =>
-					(ann.selectedText && ann.selectedText.toLowerCase().includes(q)) ||
-					(ann.comment.text && ann.comment.text.toLowerCase().includes(q)),
+					(ann.selectedText?.toLowerCase().includes(q)) ||
+					(ann.comment.text?.toLowerCase().includes(q)),
 			);
 		}
 		return [...filtered].sort((a, b) => {

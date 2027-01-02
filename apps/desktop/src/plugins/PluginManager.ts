@@ -725,11 +725,11 @@ export function createPluginSDK(
 					) as HTMLIFrameElement | null;
 					if (iframe?.contentDocument) {
 						const sel = iframe.contentDocument.getSelection();
-						if (sel && sel.toString().trim()) return sel.toString().trim();
+						if (sel?.toString().trim()) return sel.toString().trim();
 					}
 					// Fallback to main document selection (PDF mode)
 					const sel = document.getSelection();
-					if (sel && sel.toString().trim()) return sel.toString().trim();
+					if (sel?.toString().trim()) return sel.toString().trim();
 					return null;
 				},
 			};
