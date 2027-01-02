@@ -437,3 +437,8 @@
 .zoro-paper-card {
 	box-shadow: var(--shadow-surface);
 }
+
+/* Do not interpolate mismatched foreground/background colors during theme switch. */
+html[data-theme-changing] * {
+	transition: none !important;
+}

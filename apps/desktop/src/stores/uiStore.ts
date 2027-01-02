@@ -94,8 +94,14 @@ export function applyUiScale(scale: number): void {
 	document.documentElement.style.fontSize = `${scale * 100}%`;
 }
 
+let themeRevision = 0;
+
 export function applyTheme(theme: Theme): void {
 	const root = document.documentElement;
+	const revision = ++themeRevision;
+	// Switch the entire palette atomically; hover/focus transitions resume
+	// after the new surface and foreground have painted together.
+	root.dataset.themeChanging = "";
 	const resolved = resolveTheme(
 		theme,
 		window.matchMedia("(prefers-color-scheme: dark)").matches,
@@ -103,6 +109,11 @@ export function applyTheme(theme: Theme): void {
 	root.classList.toggle("dark", resolved === "dark");
 	root.style.colorScheme = resolved;
 	root.dataset.theme = theme;
+	requestAnimationFrame(() =>
+		requestAnimationFrame(() => {
+			if (revision === themeRevision) delete root.dataset.themeChanging;
+		}),
+	);
 }
 
 export function useIsDarkMode(): boolean {

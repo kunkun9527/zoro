@@ -92,6 +92,7 @@ def main():
             page.wait_for_selector(".tab-bar-root")
             def capture(name,selector):
                 page.wait_for_selector(selector,state="visible")
+                page.wait_for_function("!document.documentElement.hasAttribute('data-theme-changing')")
                 info=page.locator(selector).evaluate("""e=>{
                   const r=e.getBoundingClientRect(), style=getComputedStyle(document.documentElement);
                   const colors=Object.fromEntries(['--foreground','--background','--card','--sidebar','--muted-foreground'].map(x=>[x,style.getPropertyValue(x).trim()]));
@@ -103,6 +104,14 @@ def main():
                     rgb=colorsys.hls_to_rgb(h/360,light/100,sat/100)
                     return sum(w*(c/12.92 if c<=.04045 else ((c+.055)/1.055)**2.4) for w,c in zip([.2126,.7152,.0722],rgb))
                 colors=info["colors"]
+                info["control"]=page.locator(".zoro-select:visible").first.evaluate("""e=>{const s=getComputedStyle(e);return {background:s.backgroundColor,foreground:s.color}}""") if selector==".zoro-settings-shell" else None
+                def lum_rgb(value):
+                    channels=[float(x) for x in value[value.index("(")+1:value.index(")")].split(",")[:3]]
+                    return sum(w*(c/255/12.92 if c/255<=.04045 else ((c/255+.055)/1.055)**2.4) for w,c in zip([.2126,.7152,.0722],channels))
+                if info["control"]:
+                    a,b=sorted([lum_rgb(info["control"]["background"]),lum_rgb(info["control"]["foreground"])])
+                    info["control"]["contrast"]=round((b+.05)/(a+.05),2)
+                    assert info["control"]["contrast"]>=4.5,info
                 info["contrast"]={}
                 for text in ("--foreground","--muted-foreground"):
                     for base in ("--background","--card","--sidebar"):
@@ -122,6 +131,7 @@ def main():
             capture("light-settings",".zoro-settings-shell")
             assert page.locator("[data-advanced-settings][open]").count()==0
             page.locator(".zoro-segmented button").filter(has_text="Dark").click()
+            page.locator(".zoro-segmented button[aria-pressed=true]").filter(has_text="Dark").wait_for()
             capture("dark-settings",".zoro-settings-shell")
             assert result["views"]["dark-settings"]["dark"]
             page.locator(".zoro-segmented button").filter(has_text="System").click()
@@ -142,6 +152,7 @@ def main():
             page.get_by_role("button",name="Clear all model overrides").wait_for()
             page.get_by_role("button",name="Clear all model overrides").click()
             page.wait_for_function("Object.values(proof.ai.taskModelDefaults).every(v=>v==='')&&proof.prefs.review_model===''&&proof.prefs.term_extraction_model===''");
+            capture("advanced-models",".zoro-settings-shell")
             page.keyboard.press("Control+k")
             page.locator("#zoro-command-input").fill("pmic")
             page.wait_for_selector("button[id='zoro-choice-paper-p1']")
@@ -153,6 +164,15 @@ def main():
             page.wait_for_function("document.documentElement.dataset.theme==='dark'")
             page.reload(wait_until="networkidle")
             page.wait_for_function("document.documentElement.classList.contains('dark')")
+            page.keyboard.press("Control+k")
+            page.locator("#zoro-command-input").fill("settings")
+            page.keyboard.press("Enter")
+            page.wait_for_selector(".zoro-settings-shell",state="visible")
+            page.set_viewport_size({"width":900,"height":600})
+            page.wait_for_timeout(200)
+            # viewport horizontal overflow must remain absent at native min window size
+            assert page.evaluate("document.documentElement.scrollWidth<=innerWidth+1")
+            result["minWindowOverflow"]=page.evaluate("document.documentElement.scrollWidth-innerWidth")
             result["unknownCommands"]=page.evaluate("proof.unknown")
             result["browserVersion"]=browser.version
             browser.close()
