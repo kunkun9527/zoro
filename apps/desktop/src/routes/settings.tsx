@@ -3,6 +3,8 @@
 // See LICENSE file in the project root for full license information.
 
 import { RevisionFence } from "@/lib/revisionFence";
+import { ResearchSettings } from "@/components/research/ResearchSettings";
+import { ZoteroSyncSettings } from "@/components/research/ZoteroSyncSettings";
 import { ZoteroImportDialog } from "@/components/library/ZoteroImportDialog";
 import { KeyboardShortcutsSettings } from "@/components/KeyboardShortcutsSettings";
 import { Badge } from "@/components/ui/badge";
@@ -3646,6 +3648,7 @@ export function Settings() {
 
 								<Separator className="my-4" />
 
+								<ResearchSettings />
 								{/* Glossary */}
 								<GlossarySection
 									aiConfig={aiConfig}
@@ -4488,6 +4491,7 @@ export function Settings() {
 									>
 										{t("zoteroImport.importFromZotero")}
 									</Button>
+									<ZoteroSyncSettings />
 									<ZoteroImportDialog
 										open={zoteroImportOpen}
 										onClose={() => setZoteroImportOpen(false)}

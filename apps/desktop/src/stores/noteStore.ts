@@ -9,6 +9,7 @@ import { create } from "zustand";
 
 export interface CitationClipboard {
 	format: "pdf" | "html";
+	anchor?: import("@/lib/research").EvidenceAnchor;
 	selectedText: string;
 	position: string;
 	pageNumber: number;

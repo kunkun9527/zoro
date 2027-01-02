@@ -1527,3 +1527,60 @@ fn strip_html_for_note(html: &str) -> String {
 
     cleaned.trim().to_string()
 }
+
+/// Incremental read-only mode is independent of the historical one-shot import.
+#[tauri::command]
+pub async fn zotero_sync_libraries(
+    path: String,
+) -> Result<Vec<zoro_storage::zotero_sync::Library>, String> {
+    tokio::task::spawn_blocking(move || {
+        zoro_storage::zotero_sync::scan(Path::new(&path)).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+#[tauri::command]
+pub async fn zotero_incremental_sync(
+    state: State<'_, AppState>,
+    app: AppHandle,
+    options: zoro_storage::zotero_sync::SyncOptions,
+) -> Result<zoro_storage::zotero_sync::SyncResult, String> {
+    let data = state.data_dir.clone();
+    let gate = state.zotero_sync_gate.clone().lock_owned().await;
+    let result = tokio::task::spawn_blocking(move || {
+        let _gate = gate;
+        // Own SQLite connection so local reading/UI does not wait for hashing
+        // large attachments under the shared AppState database mutex.
+        let db = zoro_db::Database::open(&data.join("library.db")).map_err(|e| e.to_string())?;
+        zoro_storage::zotero_sync::synchronize(&db, &data, &options).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    let _ = app.emit("library-updated", ());
+    Ok(result)
+}
+#[tauri::command]
+pub async fn zotero_links(
+    state: State<'_, AppState>,
+    paper_id: String,
+) -> Result<Vec<zoro_db::queries::zotero_sync::Link>, String> {
+    let db = state.db.lock().map_err(|e| e.to_string())?;
+    zoro_db::queries::zotero_sync::for_paper(&db.conn, &paper_id).map_err(|e| e.to_string())
+}
+#[tauri::command]
+pub async fn zotero_open_item(
+    state: State<'_, AppState>,
+    paper_id: String,
+    library_id: String,
+    item_key: String,
+) -> Result<(), String> {
+    let uri = {
+        let db = state.db.lock().map_err(|e| e.to_string())?;
+        let link = zoro_db::queries::zotero_sync::get(&db.conn, &library_id, &item_key, "")
+            .map_err(|e| e.to_string())?
+            .filter(|l| l.paper_id == paper_id)
+            .ok_or("Zotero identity is not associated with this paper")?;
+        zoro_storage::zotero_sync::select_uri(&link).ok_or("Invalid Zotero identity")?
+    };
+    open::that_detached(uri).map_err(|e| e.to_string())
+}

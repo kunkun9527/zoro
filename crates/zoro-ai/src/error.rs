@@ -21,6 +21,9 @@ pub enum AiError {
     #[error("JSON error: {0}")]
     Json(#[from] serde_json::Error),
 
+    #[error("Translation validation error: {0}")]
+    Quality(String),
+
     #[error("Request cancelled")]
     Cancelled,
 }

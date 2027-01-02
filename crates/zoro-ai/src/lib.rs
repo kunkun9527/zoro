@@ -6,3 +6,5 @@ pub mod client;
 pub mod error;
 pub mod streaming;
 pub mod translate;
+
+pub mod workflow;

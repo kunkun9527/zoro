@@ -176,6 +176,8 @@ pub async fn translate_paper_html(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
     paper_id: String,
+    term: Option<String>,
+    force_refined: Option<bool>,
 ) -> Result<(), String> {
     {
         let active = state
@@ -224,33 +226,20 @@ pub async fn translate_paper_html(
         return Err("AI not configured. Set base URL, API key, and model in Settings.".into());
     }
 
-    // Build glossary prompt for HTML translation
-    let glossary_prompt = if ai_config.glossary_enabled {
-        let db = state
-            .db
-            .lock()
-            .map_err(|e| format!("DB lock error: {}", e))?;
-        let rows = zoro_db::queries::glossary::list_active_glossary(
-            &db.conn,
-            &target_lang,
-            ai_config.glossary_threshold as i64,
+    let context_source = {
+        let db = state.db.lock().map_err(|e| e.to_string())?;
+        let paper = papers::get_paper(&db.conn, &paper_id).map_err(|e| e.to_string())?;
+        format!(
+            "Title: {}\nAbstract: {}",
+            paper.title,
+            paper.abstract_text.unwrap_or_default()
         )
-        .unwrap_or_default();
-        if rows.is_empty() {
-            None
-        } else {
-            let mut prompt = String::from(
-                "\n\nUse the following glossary for consistent terminology translation:\n",
-            );
-            for r in &rows {
-                prompt.push_str(&format!("- {} → {}\n", r.source_term, r.translated_term));
-            }
-            Some(prompt)
-        }
-    } else {
-        None
     };
-
+    let database = state.db.clone();
+    let selection = zoro_arxiv::translate::Selection {
+        term: term.filter(|s| !s.trim().is_empty()),
+        force_refined: force_refined.unwrap_or(false),
+    };
     let paper_title = {
         let db = state
             .db
@@ -266,7 +255,9 @@ pub async fn translate_paper_html(
             .active_html_translations
             .lock()
             .map_err(|e| format!("Lock error: {}", e))?;
-        active.insert(paper_id.clone());
+        if !active.insert(paper_id.clone()) {
+            return Err("Translation already in progress for this paper".into());
+        }
     }
 
     let active_translations = std::sync::Arc::clone(&state.active_html_translations);
@@ -299,6 +290,43 @@ pub async fn translate_paper_html(
             Some(html_user)
         };
 
+        let source = match tokio::fs::read_to_string(&html_path).await {
+            Ok(html) => format!(
+                "{context_source}\n{}",
+                zoro_arxiv::translate::preflight_source(&html)
+            ),
+            Err(_) => context_source,
+        };
+        let workflow = match super::research::prepare_context(
+            &database,
+            &http_client,
+            &ai_config,
+            Some(&pid),
+            &target_lang,
+            &source,
+            false,
+        )
+        .await
+        {
+            Ok(workflow) => workflow,
+            Err(error) => {
+                if let Ok(mut active) = active_translations.lock() {
+                    active.remove(&pid);
+                }
+                let _ = app.emit(
+                    "html-translation-complete",
+                    serde_json::json!({"paperId":pid,"status":"error","error":error}),
+                );
+                let _=app.emit("background-task",serde_json::json!({"task_id":task_id,"paper_id":pid,"task_type":"html-translation","status":"failed","message":error}));
+                return;
+            }
+        };
+        let review = if workflow.prefs.review_model.is_empty() {
+            heavy_config.clone()
+        } else {
+            ai_config.resolve_for_model(&workflow.prefs.review_model)
+        };
+        let is_targeted = selection.term.is_some();
         let app_progress = app.clone();
         let progress_pid = pid.clone();
 
@@ -308,10 +336,12 @@ pub async fn translate_paper_html(
         let result = zoro_arxiv::translate::translate_html_file(
             &html_path,
             &heavy_config,
+            &review,
             &target_lang,
             sys_owned.as_deref(),
             usr_owned.as_deref(),
-            glossary_prompt.as_deref(),
+            &workflow,
+            &selection,
             concurrency,
             http_client,
             move |progress| {
@@ -328,6 +358,9 @@ pub async fn translate_paper_html(
                 );
             },
             move |para| {
+                if is_targeted {
+                    return;
+                }
                 let _ = app_inserted.emit(
                     "html-translation-insert",
                     serde_json::json!({
@@ -347,7 +380,11 @@ pub async fn translate_paper_html(
 
         match result {
             Ok(tr) => {
-                let status = if tr.failed > 0 { "partial" } else { "done" };
+                let status = if tr.failed > 0 || tr.skipped > 0 || tr.error.is_some() {
+                    "partial"
+                } else {
+                    "done"
+                };
                 let _ = app.emit(
                     "html-translation-complete",
                     serde_json::json!({
@@ -357,9 +394,19 @@ pub async fn translate_paper_html(
                         "translated": tr.translated,
                         "skipped": tr.skipped,
                         "failed": tr.failed,
+                        "error": tr.error,
+                        "targeted": is_targeted,
                     }),
                 );
-                let msg = format!("{}/{} paragraphs", tr.translated, tr.total_paragraphs);
+                let msg = format!(
+                    "{}/{} paragraphs{}",
+                    tr.translated,
+                    tr.total_paragraphs,
+                    tr.error
+                        .as_ref()
+                        .map(|e| format!("; {e}"))
+                        .unwrap_or_default()
+                );
                 let _ = app.emit(
                     "background-task",
                     serde_json::json!({

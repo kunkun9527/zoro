@@ -6,6 +6,9 @@ import { isReaderMessage } from "@/lib/revisionFence";
 import { BilingualText } from "@/components/BilingualText";
 import { DisplayModeToggle } from "@/components/DisplayModeToggle";
 import { AnnotationToolbar } from "@/components/reader/AnnotationToolbar";
+import { ResearchPanel } from "@/components/research/ResearchPanel";
+import { ResearchSelection } from "@/components/research/ResearchSelection";
+import { useResearchStore } from "@/stores/researchStore";
 import { BilingualPdfViewer } from "@/components/reader/BilingualPdfViewer";
 import { FeedAnnotationPlaceholder } from "@/components/reader/FeedAnnotationPlaceholder";
 import { HighlightPopup } from "@/components/reader/HighlightPopup";
@@ -131,6 +134,9 @@ export function Reader({
 	const setPdfDocument = useAnnotationStore((s) => s.setPdfDocument);
 
 	const [htmlVersion, setHtmlVersion] = useState(0);
+	const [researchOpen, setResearchOpen] = useState(false);
+	const researchRevision = useResearchStore((s) => s.revision);
+	const expandedPaper = useResearchStore((s) => s.expandedPaper);
 	const handleHtmlChanged = useCallback(() => setHtmlVersion((v) => v + 1), []);
 
 	const readerPanelLayout = useUiStore((s) => s.readerPanelLayout);
@@ -196,6 +202,12 @@ export function Reader({
 		panel.isCollapsed() ? panel.expand() : panel.collapse();
 	}, [rightPanelRef]);
 
+	useEffect(() => {
+		if (researchRevision > 0 && expandedPaper === paperId && isActive) {
+			setResearchOpen(true);
+			rightPanelRef.current?.expand();
+		}
+	}, [researchRevision, expandedPaper, paperId, isActive, rightPanelRef]);
 	const isFeedReaderMode = !!feedItem && !paperId;
 
 	const bilingualMode = tab?.bilingualMode ?? false;
@@ -377,6 +389,11 @@ export function Reader({
 				onToggleBilingual={handleToggleBilingual}
 				onToggleSyncScroll={handleToggleSyncScroll}
 				onSelectTranslationFile={handleSelectTranslationFile}
+				researchOpen={researchOpen}
+				onToggleResearch={() => {
+					setResearchOpen((open) => !open);
+					rightPanelRef.current?.expand();
+				}}
 			/>
 
 			<div className="flex-1 overflow-hidden">
@@ -456,6 +473,8 @@ export function Reader({
 					>
 						{isFeedReaderMode && feedItem ? (
 							<FeedReaderMetadataPanel item={feedItem} />
+						) : researchOpen && paperId ? (
+							<ResearchPanel key={paperId} paperId={paperId} />
 						) : paper ? (
 							<SidebarTabPanel
 								side="right"
@@ -744,6 +763,8 @@ function ReaderToolbar({
 	onToggleBilingual,
 	onToggleSyncScroll,
 	onSelectTranslationFile,
+	researchOpen,
+	onToggleResearch,
 }: {
 	title: string;
 	paper: PaperResponse | null;
@@ -763,6 +784,8 @@ function ReaderToolbar({
 	onToggleBilingual: () => void;
 	onToggleSyncScroll: () => void;
 	onSelectTranslationFile: (file: string) => void;
+	researchOpen: boolean;
+	onToggleResearch: () => void;
 }) {
 	const [showSearch, setShowSearch] = useState(false);
 	const [showInkOptions, setShowInkOptions] = useState(false);
@@ -1044,6 +1067,17 @@ function ReaderToolbar({
 				</div>
 			)}
 
+			{paper && (
+				<Button
+					size="sm"
+					variant={researchOpen ? "secondary" : "ghost"}
+					className="h-7 text-xs"
+					onClick={onToggleResearch}
+					title={t("research.reader")}
+				>
+					{t("research.reader")}
+				</Button>
+			)}
 			{/* Bilingual PDF toggle */}
 			{readerMode === "pdf" &&
 				!isFeedReaderMode &&
@@ -2637,6 +2671,12 @@ function HtmlReader({
 								});
 								setSelectionPopup(null);
 							}}
+						/>
+						<ResearchSelection
+							paperId={paperId}
+							text={selectionPopup.selectedText}
+							html
+							onClose={() => setSelectionPopup(null)}
 						/>
 					</div>
 				)}

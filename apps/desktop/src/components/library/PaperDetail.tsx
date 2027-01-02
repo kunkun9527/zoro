@@ -87,6 +87,8 @@ export function PaperDetail({ paper }: { paper: PaperResponse }) {
 		"abstract_text",
 	);
 	const translationLoading = useTranslationLoading("paper", paper.id);
+  const qualityWarning = useTranslationStore((s)=>Boolean(s.cache[`paper:${paper.id}`]?.some((r)=>r.qualityWarnings?.length)));
+
 
 	// Auto-translate on view
 	useEffect(() => {
@@ -273,6 +275,7 @@ export function PaperDetail({ paper }: { paper: PaperResponse }) {
 							onRequestTranslation={handleTranslate}
 							variant="title"
 						/>
+            {qualityWarning&&<p className="mt-1 text-xs text-muted-foreground">{t("research.qualityFallback")}</p>}
 					</div>
 					<Button
 						variant="ghost"

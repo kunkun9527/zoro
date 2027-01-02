@@ -382,3 +382,8 @@ sqlite3 ~/.zoro/library.db "SELECT slug, title FROM papers WHERE rowid IN (SELEC
 - **不要删除或重命名论文目录** — 会导致数据库引用失效
 - **不要修改 `metadata.json`** — 应用会在特定操作后重新生成该文件
 - **`attachments/` 和 `notes/` 是安全的写入区域** — 不影响应用核心数据
+
+
+## 学术精读工作流
+
+参见[学术翻译、原文证据与 Zotero 只读互通](research-workflow.md)，包含兼容数据库迁移、证据引用契约及只读增量同步边界。

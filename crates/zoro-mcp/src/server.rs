@@ -30,6 +30,27 @@ impl ZoroMcpServer {
         }
     }
 
+    #[tool(
+        name = "search_page_evidence",
+        description = "Search original PDF pages or source-backed user notes. Use returned citation_markdown verbatim; original data, user notes and model inference are distinct. Report partial results; never invent location or conditions."
+    )]
+    fn search_page_evidence(
+        &self,
+        Parameters(input): Parameters<evidence::SearchInput>,
+    ) -> Result<CallToolResult, McpError> {
+        evidence::search(&self.state, input)
+    }
+    #[tool(
+        name = "save_evidence_comparison",
+        description = "When the user requests a comparison note, save multi-paper metric rows with verified original page evidence. Leave unknown conditions null, distinguish model_inference from original_data and user_note."
+    )]
+    fn save_evidence_comparison(
+        &self,
+        Parameters(input): Parameters<zoro_core::evidence::Comparison>,
+    ) -> Result<CallToolResult, McpError> {
+        evidence::save_comparison(&self.state, input)
+    }
+
     // === Papers ===
 
     #[tool(name = "add_paper", description = "Add a new paper to the library")]

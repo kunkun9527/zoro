@@ -49,12 +49,11 @@ fn render_template(template: &str, text: &str, target_lang_name: &str) -> String
 }
 
 /// Filter glossary entries to only those whose source term appears in the text
-/// (case-insensitive substring match).
+/// (exact spelling with technical word boundaries).
 pub fn filter_glossary_for_text(glossary: &[GlossaryEntry], text: &str) -> Vec<GlossaryEntry> {
-    let lower = text.to_lowercase();
     glossary
         .iter()
-        .filter(|e| lower.contains(&e.source.to_lowercase()))
+        .filter(|e| zoro_core::research::term_present(text, &e.source))
         .cloned()
         .collect()
 }
@@ -178,6 +177,77 @@ pub async fn translate_text(
     );
 
     Ok(result)
+}
+
+/// Use the same field prompt choices with the scoped quality workflow.
+#[allow(clippy::too_many_arguments)]
+pub async fn translate_field_workflow(
+    http: &reqwest::Client,
+    config: &AiConfig,
+    review: &AiConfig,
+    prompts: &TranslationPrompts,
+    field: &str,
+    text: &str,
+    lang: &str,
+    context: &zoro_core::research::TranslationContext,
+    seen: &std::collections::HashSet<String>,
+) -> Result<crate::workflow::TranslationOutput, AiError> {
+    if config.base_url.is_empty() || config.api_key.is_empty() || config.model.is_empty() {
+        return Err(AiError::NotConfigured(
+            "AI base_url, api_key, and model must all be set".into(),
+        ));
+    }
+    let defaults = TranslationPrompts::default();
+    let (system, user) = if field == "title" {
+        (&prompts.title_system, &prompts.title_user)
+    } else {
+        (&prompts.abstract_system, &prompts.abstract_user)
+    };
+    let (fallback_system, fallback_user) = if field == "title" {
+        (&defaults.title_system, &defaults.title_user)
+    } else {
+        (&defaults.abstract_system, &defaults.abstract_user)
+    };
+    let target = lang_code_to_name(lang);
+    let system = render_template(
+        if field == "ai_summary" {
+            "Translate the AI-generated summary faithfully to {{target_lang}}. Preserve short paragraphs. Do not expand or add facts; output only translated text."
+        } else if system.is_empty() {
+            fallback_system
+        } else {
+            system
+        },
+        text,
+        target,
+    );
+    let user = render_template(
+        if user.is_empty() || field == "ai_summary" {
+            fallback_user
+        } else {
+            user
+        },
+        text,
+        target,
+    );
+    let draft = crate::workflow::build_client(http.clone(), config);
+    let review = crate::workflow::build_client(http.clone(), review);
+    crate::workflow::translate(
+        &draft,
+        &review,
+        text,
+        &system,
+        &user,
+        if field == "title" {
+            "Title"
+        } else {
+            "Abstract"
+        },
+        "",
+        context,
+        seen,
+        false,
+    )
+    .await
 }
 
 /// Extract technical terms and their translations from academic text using an LLM.

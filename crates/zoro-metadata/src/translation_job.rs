@@ -209,3 +209,74 @@ mod pdf_command_tests {
         );
     }
 }
+
+/// Separate explicitly supplied legacy glossary options from other user argv.
+/// The caller merges the user-selected CSV files with the scoped glossary and
+/// emits exactly one managed path. BabelDOC uses a comma-separated value.
+#[derive(Debug, Default)]
+pub struct PdfGlossaryOptions {
+    pub files: Vec<String>,
+    pub term_model: Option<String>,
+    pub save_extracted: bool,
+    pub extra: Vec<String>,
+}
+pub fn pdf_glossary_options(args: Vec<String>) -> Result<PdfGlossaryOptions, String> {
+    let mut result = PdfGlossaryOptions::default();
+    let mut it = args.into_iter();
+    while let Some(arg) = it.next() {
+        let (key, value) = arg
+            .split_once('=')
+            .map_or((arg.as_str(), None), |(k, v)| (k, Some(v)));
+        match key {
+            "--glossary-files" | "--openai-term-extraction-model" => {
+                let value = match value {
+                    Some(v) => v.to_owned(),
+                    None => it
+                        .next()
+                        .filter(|v| !v.starts_with("--"))
+                        .ok_or_else(|| format!("Missing value for {key}"))?,
+                };
+                if key == "--glossary-files" {
+                    result.files.extend(
+                        value
+                            .split(',')
+                            .map(str::trim)
+                            .filter(|p| !p.is_empty())
+                            .map(str::to_owned),
+                    );
+                } else {
+                    result.term_model = Some(value);
+                }
+            }
+            "--save-auto-extracted-glossary" if value.is_none() => result.save_extracted = true,
+            "--save-auto-extracted-glossary" => {
+                return Err("Expected flag without a value: --save-auto-extracted-glossary".into())
+            }
+            _ => result.extra.push(arg),
+        }
+    }
+    result.extra = managed_extra_args(result.extra)?;
+    Ok(result)
+}
+#[cfg(test)]
+mod glossary_options_tests {
+    use super::*;
+    #[test]
+    fn test_managed_glossary_options() {
+        let options = pdf_glossary_options(vec![
+            "--glossary-files=A.csv,B.csv".into(),
+            "--openai-term-extraction-model".into(),
+            "fast".into(),
+            "--save-auto-extracted-glossary".into(),
+            "--skip-clean".into(),
+        ])
+        .unwrap();
+        assert_eq!(options.files, ["A.csv", "B.csv"]);
+        assert_eq!(options.term_model.as_deref(), Some("fast"));
+        assert!(options.save_extracted);
+        assert_eq!(options.extra, ["--skip-clean"]);
+        assert!(
+            pdf_glossary_options(vec!["--glossary-files".into(), "--skip-clean".into()]).is_err()
+        );
+    }
+}

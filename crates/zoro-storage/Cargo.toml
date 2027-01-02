@@ -11,3 +11,10 @@ tracing.workspace = true
 reqwest.workspace = true
 tempfile = "3"
 rusqlite.workspace = true
+
+serde.workspace = true
+sha2.workspace = true
+
+lopdf.workspace = true
+url = "2"
+zoro-ai = { path = "../zoro-ai" }
