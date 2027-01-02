@@ -2,6 +2,7 @@
 // Licensed under the AGPL-3.0 license.
 // See LICENSE file in the project root for full license information.
 
+import { keyedOccurrences } from "@/lib/keyedOccurrences";
 import { cn } from "@/lib/utils";
 import { useTranslationStore } from "@/stores/translationStore";
 import { Languages, Loader2 } from "lucide-react";
@@ -88,9 +89,11 @@ export function BilingualText({
 				)}
 				{variant === "abstract" && (
 					<div className="text-sm text-foreground/80 leading-relaxed space-y-2">
-						{splitParagraphs(text).map((p, i) => (
-							<p key={`to-${i}`}>{p}</p>
-						))}
+						{keyedOccurrences(splitParagraphs(text), (p) => p).map(
+							({ value: p, key }) => (
+								<p key={key}>{p}</p>
+							),
+						)}
 					</div>
 				)}
 				{variant === "inline" && <span>{text}</span>}
@@ -156,8 +159,10 @@ function BilingualAbstract({
 
 	return (
 		<div className={cn("space-y-3", className)}>
-			{pairs.map((pair, i) => (
-				<div key={`p-${i}`} className="space-y-0.5">
+			{keyedOccurrences(pairs, (p) =>
+				JSON.stringify([p.original, p.translated]),
+			).map(({ value: pair, key }) => (
+				<div key={key} className="space-y-0.5">
 					<p className="text-sm text-foreground/80 leading-relaxed">
 						{pair.translated}
 					</p>
@@ -364,8 +369,10 @@ export function BilingualCardAbstract({
 
 	return (
 		<div className={cn("mt-1.5 space-y-2", className)}>
-			{pairs.map((pair, i) => (
-				<div key={`card-p-${i}`} className="space-y-0.5">
+			{keyedOccurrences(pairs, (p) =>
+				JSON.stringify([p.original, p.translated]),
+			).map(({ value: pair, key }) => (
+				<div key={key} className="space-y-0.5">
 					<p className="text-xs text-muted-foreground leading-relaxed">
 						{pair.translated}
 					</p>
@@ -396,9 +403,9 @@ export function ParagraphedCardText({
 	if (paragraphs.length > 1) {
 		return (
 			<div className={cn("mt-1.5 space-y-2", className)}>
-				{paragraphs.map((p, i) => (
+				{keyedOccurrences(paragraphs, (p) => p).map(({ value: p, key }) => (
 					<p
-						key={`pp-${i}`}
+						key={key}
 						className="text-xs text-muted-foreground leading-relaxed"
 					>
 						{p}
@@ -414,9 +421,9 @@ export function ParagraphedCardText({
 		const chunks = chunkSentences(sentences, CHUNK_SIZE);
 		return (
 			<div className={cn("mt-1.5 space-y-2", className)}>
-				{chunks.map((c, i) => (
+				{keyedOccurrences(chunks, (c) => c).map(({ value: c, key }) => (
 					<p
-						key={`pc-${i}`}
+						key={key}
 						className="text-xs text-muted-foreground leading-relaxed"
 					>
 						{c}

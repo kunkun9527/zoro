@@ -25,12 +25,13 @@ const globalEventBus = new Map<string, Set<EventHandler>>();
 
 /** Subscribe to an event on the global bus. */
 function busOn(event: string, handler: EventHandler): () => void {
-	if (!globalEventBus.has(event)) {
-		globalEventBus.set(event, new Set());
-	}
-	globalEventBus.get(event)!.add(handler);
+	const handlers = globalEventBus.get(event) ?? new Set<EventHandler>();
+	handlers.add(handler);
+	globalEventBus.set(event, handlers);
 	return () => {
-		globalEventBus.get(event)?.delete(handler);
+		handlers.delete(handler);
+		if (handlers.size === 0 && globalEventBus.get(event) === handlers)
+			globalEventBus.delete(event);
 	};
 }
 

@@ -14,7 +14,14 @@ import { createRoot } from "react-dom/client";
 import { Highlight, PdfHighlighter } from "react-pdf-highlighter";
 import type { IHighlight } from "react-pdf-highlighter";
 
-const root = createRoot(document.getElementById("root")!);
+const rootElement = document.getElementById("root");
+if (!rootElement) throw new Error("Fixture root unavailable");
+const root = createRoot(rootElement);
+function context2D(canvas: HTMLCanvasElement) {
+	const ctx = canvas.getContext("2d");
+	if (!ctx) throw new Error("Fixture 2D canvas unavailable");
+	return ctx;
+}
 const key = (i: number) => i;
 let active: PdfHighlighter<IHighlight> | null = null;
 const pairViewers: Record<string, PdfHighlighter<IHighlight> | null> = {};
@@ -183,7 +190,7 @@ function WindowProof({ grid = false }: { grid?: boolean }) {
 	);
 }
 function canvasStats(canvas: HTMLCanvasElement) {
-	const ctx = canvas.getContext("2d")!;
+	const ctx = context2D(canvas);
 	const bytes = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
 	let ink = 0;
 	let dark = 0;
@@ -278,17 +285,18 @@ const proof = {
 			);
 			const full = document.createElement("canvas");
 			await render(full, page, scale);
-			const reference = full
-				.getContext("2d")!
-				.getImageData(
-					Math.floor(unit.width * scale * bbox[0]),
-					Math.floor(unit.height * scale * bbox[1]),
-					cropped.width,
-					cropped.height,
-				).data;
-			const region = cropped
-				.getContext("2d")!
-				.getImageData(0, 0, cropped.width, cropped.height).data;
+			const reference = context2D(full).getImageData(
+				Math.floor(unit.width * scale * bbox[0]),
+				Math.floor(unit.height * scale * bbox[1]),
+				cropped.width,
+				cropped.height,
+			).data;
+			const region = context2D(cropped).getImageData(
+				0,
+				0,
+				cropped.width,
+				cropped.height,
+			).data;
 			let abs = 0;
 			for (let i = 0; i < region.length; i++)
 				abs += Math.abs(region[i] - reference[i]);

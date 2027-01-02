@@ -4,6 +4,7 @@
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { KeyboardRowAction } from "@/components/ui/keyboard-row-action";
 import { activateRowOnKey } from "@/lib/accessibility";
 import type { FeedItemResponse } from "@/lib/commands";
 import {
@@ -86,12 +87,12 @@ export function FeedListItem({
 
 	return (
 		<div
-			tabIndex={0}
 			onKeyDown={(e) => activateRowOnKey(e, handleDoubleClick)}
 			className="px-6 py-4 hover:bg-accent/30 transition-colors cursor-pointer select-none"
 			onClick={handleClick}
 			onDoubleClick={handleDoubleClick}
 		>
+			<KeyboardRowAction label={item.title} onActivate={handleDoubleClick} />
 			<div className="flex items-start gap-3">
 				{/* Media (small) */}
 				{(() => {

@@ -10,6 +10,7 @@ import type {
 	ZoteroImportResult,
 	ZoteroScanResult,
 } from "@/lib/commands";
+import { keyedOccurrences } from "@/lib/keyedOccurrences";
 import { useLibraryStore } from "@/stores/libraryStore";
 import { listen } from "@tauri-apps/api/event";
 import {
@@ -107,7 +108,7 @@ export function ZoteroImportDialog({ open, onClose }: Props) {
 
 	// Auto-scroll progress log
 	useEffect(() => {
-		if (progressLogRef.current) {
+		if (progress && progressLogRef.current) {
 			progressLogRef.current.scrollTop = progressLogRef.current.scrollHeight;
 		}
 	}, [progress]);
@@ -565,8 +566,11 @@ export function ZoteroImportDialog({ open, onClose }: Props) {
 										})}
 									</p>
 									<div className="rounded-md bg-muted p-2 max-h-24 overflow-y-auto text-[11px] font-mono text-muted-foreground">
-										{importResult.errors.slice(0, 20).map((err, i) => (
-											<p key={`err-${i}`}>{err}</p>
+										{keyedOccurrences(
+											importResult.errors.slice(0, 20),
+											(err) => err,
+										).map(({ value: err, key }) => (
+											<p key={key}>{err}</p>
 										))}
 										{importResult.errors.length > 20 && (
 											<p>

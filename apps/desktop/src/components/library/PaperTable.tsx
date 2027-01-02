@@ -147,6 +147,8 @@ export function PaperTable() {
 		[papers],
 	);
 	useEffect(() => {
+		// Expansion belongs to this ordered result set.
+		void paperIdsKey;
 		setExpandedPapers(new Set());
 	}, [paperIdsKey]);
 
@@ -333,7 +335,6 @@ export function PaperTable() {
 										<div
 											tabIndex={isSortable ? 0 : undefined}
 											onKeyDown={isSortable ? activateClickOnKey : undefined}
-											role="columnheader"
 											key={col.id}
 											data-column-header={col.id}
 											className={cn(

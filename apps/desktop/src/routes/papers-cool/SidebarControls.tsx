@@ -2,6 +2,7 @@
 // Licensed under the AGPL-3.0 license.
 // See LICENSE file in the project root for full license information.
 
+import { KeyboardRowAction } from "@/components/ui/keyboard-row-action";
 import { activateClickOnKey } from "@/lib/accessibility";
 import { cn } from "@/lib/utils";
 import { ChevronDown, Star } from "lucide-react";
@@ -26,7 +27,6 @@ export function SidebarItem({
 	const { t } = useTranslation();
 	return (
 		<div
-			tabIndex={0}
 			onKeyDown={activateClickOnKey}
 			className={cn(
 				"group flex items-center gap-1 rounded px-2 py-1 text-xs hover:bg-accent/50 transition-colors cursor-pointer",
@@ -35,6 +35,10 @@ export function SidebarItem({
 			onClick={onClick}
 			title={title}
 		>
+			<KeyboardRowAction
+				label={title ?? t("common.open")}
+				onActivate={onClick}
+			/>
 			<button
 				type="button"
 				className={cn(

@@ -8,6 +8,7 @@ import {
 } from "@/components/BilingualText";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { KeyboardRowAction } from "@/components/ui/keyboard-row-action";
 import { activateRowOnKey } from "@/lib/accessibility";
 import type { FeedItemResponse } from "@/lib/commands";
 import {
@@ -93,12 +94,12 @@ export function FeedCard({
 
 	return (
 		<div
-			tabIndex={0}
 			onKeyDown={(e) => activateRowOnKey(e, handleDoubleClick)}
 			className="flex flex-col rounded-lg border bg-card overflow-hidden transition-all hover:shadow-md hover:border-primary/30 cursor-pointer select-none"
 			onClick={handleClick}
 			onDoubleClick={handleDoubleClick}
 		>
+			<KeyboardRowAction label={item.title} onActivate={handleDoubleClick} />
 			{/* Media (image / video / gif) */}
 			{(() => {
 				const media = resolveMedia(item);

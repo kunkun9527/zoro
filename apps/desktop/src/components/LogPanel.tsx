@@ -95,6 +95,8 @@ export function LogPanel() {
 
 	// Auto-scroll to bottom when new logs arrive
 	useEffect(() => {
+		// A log batch (even at the fixed capacity) invalidates the bottom.
+		void logs;
 		if (autoScrollRef.current && scrollRef.current) {
 			scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
 		}

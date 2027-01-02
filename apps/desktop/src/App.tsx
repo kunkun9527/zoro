@@ -224,7 +224,7 @@ export default function App() {
 		fetchAiConfig();
 		// Initialize plugin system
 		fetchPlugins().then(() => loadAllEnabled());
-		if (debugMode) {
+		if (useUiStore.getState().debugMode) {
 			commands.setDebugMode(true).catch(() => {});
 		}
 		// Sync native menu language with UI language on startup
@@ -313,6 +313,8 @@ export default function App() {
 	// Each active component (Webview / BrowserPanel) will then re-show its own.
 	// This guarantees no stale webview stays visible due to timing issues.
 	useEffect(() => {
+		// Native surface ownership changes on each active tab identity.
+		void activeTabId;
 		commands.hideAllBrowserWebviews().catch(() => {});
 	}, [activeTabId]);
 

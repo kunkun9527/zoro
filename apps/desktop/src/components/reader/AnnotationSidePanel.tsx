@@ -2,6 +2,7 @@
 // Licensed under the AGPL-3.0 license.
 // See LICENSE file in the project root for full license information.
 
+import { KeyboardRowAction } from "@/components/ui/keyboard-row-action";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { activateClickOnKey } from "@/lib/accessibility";
 import { focusMountedField } from "@/lib/accessibility";
@@ -307,11 +308,15 @@ export function AnnotationSidePanel({
 									className="group relative rounded-md border transition-colors hover:bg-muted/50"
 								>
 									{/* Clickable card body */}
-									<button
-										type="button"
+									<div
+										onKeyDown={activateClickOnKey}
 										className="w-full p-2 text-xs text-left"
 										onClick={() => handleClickAnnotation(ann)}
 									>
+										<KeyboardRowAction
+											label={ann.selectedText || t("annotation.highlight")}
+											onActivate={() => handleClickAnnotation(ann)}
+										/>
 										{/* Header: type icon + page + source label + color dot + menu */}
 										<div className="flex items-center gap-1.5 mb-1">
 											<span style={{ color: ann.color }}>
@@ -378,10 +383,9 @@ export function AnnotationSidePanel({
 
 										{/* Comment */}
 										{ann.comment.text && editingCommentId !== ann.id && (
-											<div
-												tabIndex={0}
-												onKeyDown={activateClickOnKey}
-												className="mt-1 flex items-start gap-1 text-[11px] text-foreground/70 group/comment cursor-pointer"
+											<button
+												type="button"
+												className="mt-1 flex items-start gap-1 text-[11px] text-foreground/70 group/comment cursor-pointer w-full text-left"
 												onClick={(e) => {
 													e.stopPropagation();
 													handleStartEditComment(ann);
@@ -392,9 +396,9 @@ export function AnnotationSidePanel({
 													{ann.comment.text}
 												</span>
 												<Pencil className="h-3 w-3 shrink-0 mt-0.5 opacity-0 group-hover/comment:opacity-50" />
-											</div>
+											</button>
 										)}
-									</button>
+									</div>
 
 									{/* Inline comment editor */}
 									{editingCommentId === ann.id && (

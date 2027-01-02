@@ -2,6 +2,7 @@
 // Licensed under the AGPL-3.0 license.
 // See LICENSE file in the project root for full license information.
 
+import { KeyboardRowAction } from "@/components/ui/keyboard-row-action";
 import { activateClickOnKey, activateRowOnKey } from "@/lib/accessibility";
 import { COLUMN_DEF_MAP } from "@/lib/columnConfig";
 import type { PaperResponse } from "@/lib/commands";
@@ -34,7 +35,6 @@ export function PaperTableRow({
 
 	return (
 		<div
-			tabIndex={0}
 			onKeyDown={(e) => activateRowOnKey(e, onDoubleClick)}
 			data-paper-id={paper.id}
 			className={cn(
@@ -45,6 +45,7 @@ export function PaperTableRow({
 			onClick={onClick}
 			onDoubleClick={onDoubleClick}
 		>
+			<KeyboardRowAction label={paper.title} onActivate={onDoubleClick} />
 			{/* Expand/collapse arrow */}
 			<div
 				tabIndex={hasAttachments ? 0 : undefined}

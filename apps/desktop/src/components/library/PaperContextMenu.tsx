@@ -283,7 +283,11 @@ export function PaperContextMenu({ paper, children }: PaperContextMenuProps) {
 					</ContextMenuItem>
 				)}
 				{paper.url && (
-					<ContextMenuItem onSelect={() => window.open(paper.url!, "_blank")}>
+					<ContextMenuItem
+						onSelect={() => {
+							if (paper.url) window.open(paper.url, "_blank");
+						}}
+					>
 						<ExternalLink className="mr-2 h-4 w-4" />
 						{t("contextMenu.openUrl")}
 					</ContextMenuItem>

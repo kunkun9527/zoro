@@ -37,8 +37,10 @@ export function CollapsibleAuthors({
 
 	// Reset state when authors change
 	useEffect(() => {
+		// Content identity, not a newly allocated array, resets expansion.
+		void fullText;
 		setExpanded(false);
-	}, [authors]);
+	}, [fullText]);
 
 	// Measure after mount to determine if collapse is needed, and compute
 	// how many head/tail authors to keep
@@ -101,7 +103,7 @@ export function CollapsibleAuthors({
 		clone.remove();
 		setVisibleHead(bestHead);
 		setVisibleTail(tailCount);
-	}, [authors, maxLines, fullText]);
+	}, [authors, maxLines]);
 
 	const handleToggle = useCallback((e: React.MouseEvent) => {
 		e.stopPropagation();

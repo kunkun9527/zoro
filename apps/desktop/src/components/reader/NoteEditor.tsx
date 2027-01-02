@@ -276,7 +276,7 @@ export function NoteEditor({
 		} catch (e) {
 			console.error("Failed to insert image:", e);
 		}
-	}, [editor]);
+	}, [editor, t]);
 
 	const handleInsertLink = useCallback(() => {
 		if (!editor) return;
@@ -284,7 +284,7 @@ export function NoteEditor({
 		if (url) {
 			editor.chain().focus().setLink({ href: url }).run();
 		}
-	}, [editor]);
+	}, [editor, t]);
 
 	const handleInsertVideo = useCallback(() => {
 		if (!editor) return;
@@ -310,7 +310,7 @@ export function NoteEditor({
 				)
 				.run();
 		}
-	}, [editor]);
+	}, [editor, t]);
 
 	// Listen for ZoroKeymap custom events (insert link / insert image)
 	useEffect(() => {

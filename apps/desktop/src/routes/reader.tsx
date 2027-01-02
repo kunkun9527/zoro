@@ -251,10 +251,15 @@ export function Reader({
 	}, [paperId, listedPaper, isActive]);
 
 	useEffect(() => {
+		// Releasing an inactive cached reader must not erase the current one.
+		void paperId;
 		return () => {
-			resetReaderState();
+			const tab = useTabStore.getState();
+			const active = tab.tabs.find((t) => t.id === tab.activeTabId);
+			if (!active || active.type !== "reader" || active.id === tabId)
+				resetReaderState();
 		};
-	}, [paperId, resetReaderState]);
+	}, [paperId, tabId, resetReaderState]);
 
 	// When this tab becomes active, re-sync state to the global store
 	// so the side panel shows the correct data for the current tab.

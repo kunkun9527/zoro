@@ -9,6 +9,7 @@ import {
 import { CollapsibleAuthors } from "@/components/CollapsibleAuthors";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { KeyboardRowAction } from "@/components/ui/keyboard-row-action";
 import { activateRowOnKey } from "@/lib/accessibility";
 import type { PapersCoolPaperResponse } from "@/lib/commands";
 import * as commands from "@/lib/commands";
@@ -138,12 +139,12 @@ export function PaperCard({ paper }: { paper: PapersCoolPaperResponse }) {
 
 	return (
 		<div
-			tabIndex={0}
 			onKeyDown={(e) => activateRowOnKey(e, handleDoubleClick)}
 			className="flex flex-col rounded-lg border bg-card overflow-hidden transition-all hover:shadow-md hover:border-primary/30 cursor-pointer select-none"
 			onClick={handleClick}
 			onDoubleClick={handleDoubleClick}
 		>
+			<KeyboardRowAction label={paper.title} onActivate={handleDoubleClick} />
 			<div className="flex-1 p-4 pb-0">
 				{/* Title */}
 				<h3

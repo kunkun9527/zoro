@@ -177,12 +177,12 @@ function RatingCell({ rating }: { rating: number | null }) {
 	if (rating == null) return null;
 	return (
 		<div className="flex items-center gap-0.5">
-			{Array.from({ length: 5 }, (_, i) => (
+			{[1, 2, 3, 4, 5].map((score) => (
 				<Star
-					key={i}
+					key={score}
 					className={cn(
 						"h-3 w-3",
-						i < rating
+						score - 1 < rating
 							? "fill-yellow-400 text-yellow-400"
 							: "text-muted-foreground/30",
 					)}

@@ -38,11 +38,11 @@ test("tool update with missing identity never writes into a user or assistant me
 	assert.equal(s.messageMap.user.text, "Correct user text");
 });
 test("a tool result changes only the matching tool message", () => {
-	const s = state(),
-		patch = patchTool(s, "id", () => ({
-			toolStatus: "completed",
-			toolResult: "42",
-		}));
+	const s = state();
+	const patch = patchTool(s, "id", () => ({
+		toolStatus: "completed",
+		toolResult: "42",
+	}));
 	assert.equal(patch.messageMap.tool.toolResult, "42");
 	assert.equal(patch.messageMap.tool.toolStatus, "completed");
 	assert.equal(patch.messageMap.user, s.messageMap.user);

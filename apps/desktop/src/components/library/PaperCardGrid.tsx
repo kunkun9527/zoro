@@ -7,6 +7,7 @@ import { HighlightedText } from "@/components/HighlightedText";
 import { MultiSelectContextMenu } from "@/components/library/MultiSelectContextMenu";
 import { PaperContextMenu } from "@/components/library/PaperContextMenu";
 import { Badge } from "@/components/ui/badge";
+import { KeyboardRowAction } from "@/components/ui/keyboard-row-action";
 import { activateRowOnKey } from "@/lib/accessibility";
 
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -224,7 +225,6 @@ function PaperCard({
 
 	return (
 		<div
-			tabIndex={0}
 			onKeyDown={(e) => activateRowOnKey(e, onDoubleClick)}
 			data-paper-id={paper.id}
 			className={cn(
@@ -236,6 +236,7 @@ function PaperCard({
 			onClick={onClick}
 			onDoubleClick={onDoubleClick}
 		>
+			<KeyboardRowAction label={paper.title} onActivate={onDoubleClick} />
 			{/* Title */}
 			<h3
 				className="font-medium text-sm leading-snug flex items-start gap-1.5"

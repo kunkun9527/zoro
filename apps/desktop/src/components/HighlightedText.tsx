@@ -2,6 +2,7 @@
 // Licensed under the AGPL-3.0 license.
 // See LICENSE file in the project root for full license information.
 
+import { keyedOccurrences } from "@/lib/keyedOccurrences";
 import { useLibraryStore } from "@/stores/libraryStore";
 import { useMemo } from "react";
 
@@ -39,10 +40,10 @@ export function HighlightedText({
 
 	return (
 		<span className={className}>
-			{parts.map((part, i) =>
+			{keyedOccurrences(parts, (part) => part).map(({ value: part, key }) =>
 				words.includes(part.toLowerCase()) ? (
 					<mark
-						key={i}
+						key={key}
 						className="bg-yellow-200 dark:bg-yellow-700/60 text-inherit rounded-sm px-0.5"
 					>
 						{part}

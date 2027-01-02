@@ -60,7 +60,7 @@ interface AgentPanelProps {
 
 export function AgentPanel({ cwd, paperId }: AgentPanelProps) {
 	const { t } = useTranslation();
-	const isGlobal = !cwd;
+	const isGlobal = !paperId && !cwd;
 	const evidenceContext = useResearchStore((s) => s.agentContext);
 	const evidenceNotice = useResearchStore((s) => s.notice);
 
@@ -97,7 +97,9 @@ export function AgentPanel({ cwd, paperId }: AgentPanelProps) {
 	const setChatProvider = useAgentStore((s) => s.setChatProvider);
 	const fetchChatConfig = useAgentStore((s) => s.fetchChatConfig);
 
-	const chatPaperId = useAgentStore((s) => s.chatPaperId);
+	const activePaperId = useTabStore(
+		(s) => s.tabs.find((tab) => tab.id === s.activeTabId)?.paperId,
+	);
 	const activeTabId = useTabStore((s) => s.activeTabId);
 	const openTab = useTabStore((s) => s.openTab);
 	const papers = useLibraryStore((s) => s.papers);
@@ -144,32 +146,23 @@ export function AgentPanel({ cwd, paperId }: AgentPanelProps) {
 		fetchChatConfig();
 	}, [fetchAgents, fetchChatSessions, fetchChatConfig]);
 
-	// Paper panel: start chat when paperId is present (reader context).
-	// Uses paperId (not isGlobal/cwd) because cwd (paperDir) is loaded async
-	// and may still be undefined on first mount — which would make isGlobal
-	// incorrectly true, skipping the startChat call entirely.
-	// Re-runs when cwd becomes available so the session gets the correct dir.
+	// Only the visible reader can change the shared conversation context.
 	useEffect(() => {
-		if (!paperId) return;
+		if (!paperId || activePaperId !== paperId) return;
 		startChat(paperId, cwd);
-	}, [paperId, cwd]); // eslint-disable-line react-hooks/exhaustive-deps
+	}, [paperId, cwd, activePaperId, startChat]);
 
-	// Global panel: re-sync context when the global Agent tab becomes active,
-	// in case the user was chatting inside a paper and then switched back.
+	// Re-sync on actual navigation, not after every connecting/session state change.
 	useEffect(() => {
-		if (!isGlobal) return;
-		if (activeTabId !== "agent") return;
-
-		const expectedPaperId = paperId ?? null;
-		if (!activeAgentName && !connecting) {
-			startChat(paperId, cwd);
-		} else if (
-			activeAgentName === CHAT_AGENT_NAME &&
-			chatPaperId !== expectedPaperId
-		) {
-			startChat(paperId, cwd);
-		}
-	}, [activeTabId]); // eslint-disable-line react-hooks/exhaustive-deps
+		if (!isGlobal || activeTabId !== "agent") return;
+		const { activeAgentName, connecting, chatPaperId } =
+			useAgentStore.getState();
+		if (
+			(!activeAgentName && !connecting) ||
+			(activeAgentName === CHAT_AGENT_NAME && chatPaperId !== null)
+		)
+			startChat();
+	}, [activeTabId, isGlobal, startChat]);
 
 	// Close preset picker on outside click
 	useEffect(() => {

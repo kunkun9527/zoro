@@ -198,6 +198,8 @@ export function HtmlReader({
 
 	// Close popups when tool changes
 	useEffect(() => {
+		// Tool identity invalidates the prior selection popup.
+		void activeTool;
 		closePopups();
 	}, [activeTool, closePopups]);
 
@@ -704,6 +706,8 @@ export function HtmlReader({
 	]);
 
 	useEffect(() => {
+		// A version change reloads the selected document identity.
+		void version;
 		if (!paperId) return;
 		let cancelled = false;
 		setLoading(true);

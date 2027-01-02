@@ -212,9 +212,11 @@ export function ChatSidebar({
 	}[] = [];
 	const cwdMap = new Map<string, SessionMeta[]>();
 	for (const s of paperSessions) {
-		const key = s.cwd as string;
-		if (!cwdMap.has(key)) cwdMap.set(key, []);
-		cwdMap.get(key)!.push(s);
+		const key = s.cwd;
+		if (!key) continue;
+		const group = cwdMap.get(key);
+		if (group) group.push(s);
+		else cwdMap.set(key, [s]);
 	}
 	for (const [cwd, cwdSessions] of cwdMap) {
 		const slug = cwd.split("/").filter(Boolean).pop() ?? cwd;

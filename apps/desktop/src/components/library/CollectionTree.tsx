@@ -43,9 +43,11 @@ export function buildCollectionTree(
 	}
 
 	for (const col of collections) {
-		const node = map.get(col.id)!;
-		if (col.parent_id && map.has(col.parent_id)) {
-			map.get(col.parent_id)!.children.push(node);
+		const node = map.get(col.id);
+		if (!node) continue;
+		const parent = col.parent_id ? map.get(col.parent_id) : undefined;
+		if (parent) {
+			parent.children.push(node);
 		} else {
 			roots.push(node);
 		}

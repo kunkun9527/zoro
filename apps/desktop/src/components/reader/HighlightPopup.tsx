@@ -70,15 +70,15 @@ export function HighlightPopup({
 								copied ? "text-green-500" : "hover:bg-muted"
 							}`}
 							onClick={async () => {
+								const selected = highlight.selectedText;
+								if (!selected) return;
 								try {
-									await tauriWriteText(highlight.selectedText!);
+									await tauriWriteText(selected);
 									setCopied(true);
 									setTimeout(() => setCopied(false), 1500);
 								} catch {
 									try {
-										await navigator.clipboard.writeText(
-											highlight.selectedText!,
-										);
+										await navigator.clipboard.writeText(selected);
 										setCopied(true);
 										setTimeout(() => setCopied(false), 1500);
 									} catch {

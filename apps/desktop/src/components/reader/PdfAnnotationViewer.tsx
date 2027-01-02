@@ -2,6 +2,7 @@
 // Licensed under the AGPL-3.0 license.
 // See LICENSE file in the project root for full license information.
 
+import { KeyboardRowAction } from "@/components/ui/keyboard-row-action";
 import { activateClickOnKey } from "@/lib/accessibility";
 import {
 	AreaHighlight,
@@ -234,7 +235,11 @@ export function PdfAnnotationViewer({
 	// would create empty Highlight components and corrupt AnnotationColorStyles'
 	// sequential index mapping.
 	const highlightsForViewer = useMemo(
-		() => annotations.filter((a) => a.type !== "ink"),
+		() => {
+			// Explicit layout-layer version: the third-party viewer compares array identity.
+			void highlightBump;
+			return annotations.filter((a) => a.type !== "ink");
+		},
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 		[annotations, highlightBump],
 	);
@@ -376,7 +381,7 @@ export function PdfAnnotationViewer({
 	// We depend on storePdfDocument so this effect re-runs once the PDF has
 	// been fully loaded and PdfHighlighter has rendered the scroll container.
 	useEffect(() => {
-		if (!storePdfDocument) return;
+		if (!storePdfDocument || !pdfBlobUrl) return;
 
 		const scope = containerRef.current ?? document;
 
@@ -488,19 +493,19 @@ export function PdfAnnotationViewer({
 		(async () => {
 			try {
 				let data: Uint8Array;
-				if (hasPdfUrl) {
-					const tempPath = await commands.fetchRemotePdf(pdfUrl!);
+				if (pdfUrl) {
+					const tempPath = await commands.fetchRemotePdf(pdfUrl);
 					data = await readFile(tempPath);
-				} else if (pdfFilename) {
+				} else if (paperId && pdfFilename) {
 					const filePath = await commands.getPaperFilePath(
-						paperId!,
+						paperId,
 						pdfFilename,
 					);
 					data = await readFile(filePath);
-				} else {
-					const pdfPath = await commands.getPaperPdfPath(paperId!);
+				} else if (paperId) {
+					const pdfPath = await commands.getPaperPdfPath(paperId);
 					data = await readFile(pdfPath);
-				}
+				} else return;
 				if (!cancelled) {
 					loadedDigest.current = crypto.subtle
 						.digest("SHA-256", data as unknown as BufferSource)
@@ -668,7 +673,7 @@ export function PdfAnnotationViewer({
 	// Zoom is centred on the pointer position for a natural feel.
 	useEffect(() => {
 		const el = containerRef.current;
-		if (!el || error) return;
+		if (!el || error || !pdfBlobUrl) return;
 
 		// New PDF loaded — reset baseScale so it's recaptured from pdf.js "auto"
 		baseScaleRef.current = 0;
@@ -1011,7 +1016,7 @@ export function PdfAnnotationViewer({
 	// so setCurrentPage can use debounced jump detection for smooth scrolling.
 	// Only marks the source page; all history logic lives in setCurrentPage.
 	useEffect(() => {
-		if (isolated) return;
+		if (isolated || !pdfBlobUrl) return;
 		const container = containerRef.current;
 		if (!container) return;
 
@@ -1587,7 +1592,6 @@ export function PdfAnnotationViewer({
 
 								return (
 									<div
-										tabIndex={0}
 										onKeyDown={activateClickOnKey}
 										key={index}
 										className={isGhostHighlight ? "ghost-highlight" : undefined}
@@ -1629,6 +1633,12 @@ export function PdfAnnotationViewer({
 											}
 										}}
 									>
+										<KeyboardRowAction
+											label={
+												(highlight as ZoroHighlight).selectedText ||
+												t("annotation.highlight")
+											}
+										/>
 										{component}
 									</div>
 								);
