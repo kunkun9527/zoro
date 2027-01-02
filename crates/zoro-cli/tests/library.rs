@@ -177,9 +177,20 @@ fn test_real_cli_with_live_connector_and_sqlite() {
         0
     );
     assert_eq!(run(&root.0, &["status"])["paper_count"], 0);
+    // Local library writes must retain the same output and not wake desktop.
+    let before_local = notifications.load(Ordering::Relaxed);
+    run(&root.0, &["--local", "collections", "create", "LocalOnly"]);
+    assert_eq!(notifications.load(Ordering::Relaxed), before_local);
+    assert!(run(&root.0, &["collections", "list"])
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|v| v["name"] == "LocalOnly"));
     stop.store(true, Ordering::Relaxed);
     server.join().unwrap();
     assert!(notifications.load(Ordering::Relaxed) >= 10);
+    // 10 external mutations and one explicit Open; reads and --local are silent.
+    assert_eq!(notifications.load(Ordering::Relaxed), 11);
     // The connector is optional: offline library writes still succeed.
     run(&root.0, &["collections", "create", "Offline"]);
 }

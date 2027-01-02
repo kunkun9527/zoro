@@ -235,9 +235,18 @@ async fn main() {
     }
 }
 
-async fn run(cli: Cli, data_dir: std::path::PathBuf) -> Result<(), Box<dyn std::error::Error>> {
-    let json = cli.json;
+type CommandResult = Result<Effect, Box<dyn std::error::Error>>;
 
+/// Successful commands declare their observable effect. The caller is the sole
+/// writer of optional desktop refresh notifications; reads and failures never
+/// wake the desktop, and explicit navigation remains distinct.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Effect {
+    ReadOnly,
+    LibraryChanged,
+}
+
+async fn run(cli: Cli, data_dir: std::path::PathBuf) -> Result<(), Box<dyn std::error::Error>> {
     // Installation is independent of the library's availability.
     match &cli.command {
         Commands::InstallCli => return commands::install_cli::install_cli(),
@@ -245,93 +254,51 @@ async fn run(cli: Cli, data_dir: std::path::PathBuf) -> Result<(), Box<dyn std::
         _ => {}
     }
     let backend = backend::connect(&data_dir)?;
-    let mut changed = false;
+    let effect = dispatch(cli.command, &backend, &data_dir, cli.json).await?;
+    if effect == Effect::LibraryChanged && !cli.local {
+        let _ = backend::notify_desktop(&data_dir, None).await;
+    }
+    Ok(())
+}
 
-    match cli.command {
+async fn dispatch(
+    command: Commands,
+    backend: &backend::local::LocalBackend,
+    data_dir: &std::path::Path,
+    json: bool,
+) -> CommandResult {
+    use Effect::{LibraryChanged, ReadOnly};
+    match command {
         Commands::Search { query, limit } => {
-            commands::papers::search(&backend, &query, limit, json)?;
+            commands::papers::search(backend, &query, limit, json).map(|()| ReadOnly)
         }
         Commands::List {
             collection,
             tag,
             status,
             limit,
-        } => {
-            commands::papers::list(
-                &backend,
-                collection.as_deref(),
-                tag.as_deref(),
-                status.as_deref(),
-                limit,
-                json,
-            )?;
-        }
-        Commands::Get { paper } => {
-            commands::papers::get(&backend, &paper, json)?;
-        }
+        } => commands::papers::list(
+            backend,
+            collection.as_deref(),
+            tag.as_deref(),
+            status.as_deref(),
+            limit,
+            json,
+        )
+        .map(|()| ReadOnly),
+        Commands::Get { paper } => commands::papers::get(backend, &paper, json).map(|()| ReadOnly),
         Commands::Add { source } => {
-            commands::papers::add(&backend, &source, json)?;
-            changed = true;
+            commands::papers::add(backend, &source, json).map(|()| LibraryChanged)
         }
-        Commands::Open { paper } => {
-            let paper = backend.get_paper(&paper)?;
-            if !backend::notify_desktop(&data_dir, Some(&paper.id)).await {
-                return Err(
-                    "Zoro desktop is not available for this library; start it and retry open."
-                        .into(),
-                );
-            }
-            output::print_success_msg(&format!("Opened {}", paper.title), json);
-        }
+        Commands::Open { paper } => open_paper(backend, data_dir, &paper, json).await,
         Commands::Delete { paper } => {
-            commands::papers::delete(&backend, &paper, json)?;
-            changed = true;
+            commands::papers::delete(backend, &paper, json).map(|()| LibraryChanged)
         }
-        Commands::Collections { action } => match action {
-            CollectionCommands::List => {
-                commands::collections::list(&backend, json)?;
-            }
-            CollectionCommands::Create { name, description } => {
-                commands::collections::create(&backend, &name, description.as_deref(), json)?;
-                changed = true;
-            }
-            CollectionCommands::Add { paper, collection } => {
-                commands::collections::add_paper(&backend, &paper, &collection, json)?;
-                changed = true;
-            }
-            CollectionCommands::Remove { paper, collection } => {
-                commands::collections::remove_paper(&backend, &paper, &collection, json)?;
-                changed = true;
-            }
-        },
-        Commands::Tags { action } => match action {
-            TagCommands::List => {
-                commands::tags::list(&backend, json)?;
-            }
-            TagCommands::Add { paper, tag } => {
-                commands::tags::add(&backend, &paper, &tag, json)?;
-                changed = true;
-            }
-            TagCommands::Remove { paper, tag } => {
-                commands::tags::remove(&backend, &paper, &tag, json)?;
-                changed = true;
-            }
-        },
-        Commands::Notes { action } => match action {
-            NoteCommands::List { paper } => {
-                commands::notes::list(&backend, &paper, json)?;
-            }
-            NoteCommands::Add { paper, content } => {
-                commands::notes::add(&backend, &paper, &content, json)?;
-                changed = true;
-            }
-            NoteCommands::Delete { note_id } => {
-                commands::notes::delete(&backend, &note_id, json)?;
-                changed = true;
-            }
-        },
+        Commands::Collections { action } => execute_collection(action, backend, json),
+        Commands::Tags { action } => execute_tag(action, backend, json),
+        Commands::Notes { action } => execute_note(action, backend, json),
         Commands::Export { paper, format } => {
-            commands::export::export(&backend, &paper, &format)?;
+            commands::export::export(backend, &paper, &format).map(|()| ReadOnly)
         }
         Commands::Evidence {
             paper,
@@ -342,32 +309,98 @@ async fn run(cli: Cli, data_dir: std::path::PathBuf) -> Result<(), Box<dyn std::
         } => {
             let report = backend.evidence(&paper, attachment.as_deref(), &query, page, limit)?;
             println!("{}", serde_json::to_string_pretty(&report)?);
+            Ok(ReadOnly)
         }
-        Commands::Compare { action } => match action {
-            CompareCommands::List => {
-                println!("{}", serde_json::to_string_pretty(&backend.comparisons()?)?)
-            }
-            CompareCommands::Save { file } => {
-                let comparison: zoro_core::evidence::Comparison =
-                    serde_json::from_str(&std::fs::read_to_string(file)?)?;
-                backend.save_comparison(&comparison)?;
-                output::print_success_msg(&format!("Saved comparison {}", comparison.id), json);
-                changed = true;
-            }
-        },
-        Commands::Status => {
-            commands::status::status(&backend, json)?;
-        }
-        Commands::InstallCli => {
-            commands::install_cli::install_cli()?;
-        }
-        Commands::UninstallCli => {
-            commands::install_cli::uninstall_cli()?;
-        }
+        Commands::Compare { action } => execute_comparison(action, backend, json),
+        Commands::Status => commands::status::status(backend, json).map(|()| ReadOnly),
+        Commands::InstallCli => commands::install_cli::install_cli().map(|()| ReadOnly),
+        Commands::UninstallCli => commands::install_cli::uninstall_cli().map(|()| ReadOnly),
     }
+}
 
-    if changed && !cli.local {
-        let _ = backend::notify_desktop(&data_dir, None).await;
+async fn open_paper(
+    backend: &dyn Backend,
+    data_dir: &std::path::Path,
+    paper: &str,
+    json: bool,
+) -> CommandResult {
+    let paper = backend.get_paper(paper)?;
+    if !backend::notify_desktop(data_dir, Some(&paper.id)).await {
+        return Err(
+            "Zoro desktop is not available for this library; start it and retry open.".into(),
+        );
     }
-    Ok(())
+    output::print_success_msg(&format!("Opened {}", paper.title), json);
+    Ok(Effect::ReadOnly)
+}
+
+fn execute_collection(
+    action: CollectionCommands,
+    backend: &dyn Backend,
+    json: bool,
+) -> CommandResult {
+    use Effect::{LibraryChanged, ReadOnly};
+    match action {
+        CollectionCommands::List => commands::collections::list(backend, json).map(|()| ReadOnly),
+        CollectionCommands::Create { name, description } => {
+            commands::collections::create(backend, &name, description.as_deref(), json)
+                .map(|()| LibraryChanged)
+        }
+        CollectionCommands::Add { paper, collection } => {
+            commands::collections::add_paper(backend, &paper, &collection, json)
+                .map(|()| LibraryChanged)
+        }
+        CollectionCommands::Remove { paper, collection } => {
+            commands::collections::remove_paper(backend, &paper, &collection, json)
+                .map(|()| LibraryChanged)
+        }
+    }
+}
+
+fn execute_tag(action: TagCommands, backend: &dyn Backend, json: bool) -> CommandResult {
+    use Effect::{LibraryChanged, ReadOnly};
+    match action {
+        TagCommands::List => commands::tags::list(backend, json).map(|()| ReadOnly),
+        TagCommands::Add { paper, tag } => {
+            commands::tags::add(backend, &paper, &tag, json).map(|()| LibraryChanged)
+        }
+        TagCommands::Remove { paper, tag } => {
+            commands::tags::remove(backend, &paper, &tag, json).map(|()| LibraryChanged)
+        }
+    }
+}
+
+fn execute_note(action: NoteCommands, backend: &dyn Backend, json: bool) -> CommandResult {
+    use Effect::{LibraryChanged, ReadOnly};
+    match action {
+        NoteCommands::List { paper } => {
+            commands::notes::list(backend, &paper, json).map(|()| ReadOnly)
+        }
+        NoteCommands::Add { paper, content } => {
+            commands::notes::add(backend, &paper, &content, json).map(|()| LibraryChanged)
+        }
+        NoteCommands::Delete { note_id } => {
+            commands::notes::delete(backend, &note_id, json).map(|()| LibraryChanged)
+        }
+    }
+}
+
+fn execute_comparison(
+    action: CompareCommands,
+    backend: &backend::local::LocalBackend,
+    json: bool,
+) -> CommandResult {
+    match action {
+        CompareCommands::List => {
+            println!("{}", serde_json::to_string_pretty(&backend.comparisons()?)?);
+            Ok(Effect::ReadOnly)
+        }
+        CompareCommands::Save { file } => {
+            let comparison: zoro_core::evidence::Comparison =
+                serde_json::from_str(&std::fs::read_to_string(file)?)?;
+            backend.save_comparison(&comparison)?;
+            output::print_success_msg(&format!("Saved comparison {}", comparison.id), json);
+            Ok(Effect::LibraryChanged)
+        }
+    }
 }
