@@ -14,6 +14,10 @@ import { emptyModelOverrides } from "@/lib/desktopPreferences";
 import { logger } from "@/lib/logger";
 import { RevisionFence } from "@/lib/revisionFence";
 import { FieldRevisions, providerDisplayName } from "@/lib/settingsDraft";
+import {
+	buildProviderPayload,
+	parseProxyModelIds,
+} from "@/lib/settingsProviders";
 import { confirmAction } from "@/lib/utils";
 import { usePluginStore } from "@/plugins/pluginStore";
 import { useLabStore } from "@/stores/labStore";
@@ -1116,19 +1120,6 @@ export function useSettingsModel() {
 			const save = async () => {
 				setAiSaving(true);
 				try {
-					// All user-configured providers (exclude internal lab providers and __main__)
-					const userProviders = aiProviders.filter(
-						(p) =>
-							p.id !== "__main__" &&
-							p.id !== "__acp_proxy__" &&
-							!p.id.startsWith("__lab_"),
-					);
-
-					// __main__ provider holds the primary (fallback) base_url and api_key.
-					// The backend's resolve_for_model() will override these when the global
-					// default model belongs to a different provider.
-					const mainP = aiProviders.find((p) => p.id === "__main__");
-
 					// Fetch lab proxy models from /v1/models endpoint (same as regular providers)
 					let labProxyModels: string[] = [];
 					if (labEnabled && labProxyStatus?.running) {
@@ -1139,12 +1130,7 @@ export function useSettingsModel() {
 								{},
 							);
 							if (resp.status >= 200 && resp.status < 300) {
-								const json = JSON.parse(resp.body);
-								if (Array.isArray(json.data)) {
-									labProxyModels = json.data
-										.map((m: { id?: string }) => m.id ?? "")
-										.filter(Boolean);
-								}
+								labProxyModels = parseProxyModelIds(resp.body);
 							}
 						} catch (fetchErr) {
 							logger.warn(
@@ -1157,10 +1143,13 @@ export function useSettingsModel() {
 
 					await commands.updateAiConfig({
 						provider: "",
-						baseUrl: mainP?.baseUrl || "",
-						apiKey: mainP
-							? pendingProviderKeys[mainP.id] || undefined
-							: undefined,
+						...buildProviderPayload(
+							aiProviders,
+							pendingProviderKeys,
+							labEnabled && labProxyStatus?.running
+								? { port: labProxyStatus.port, models: labProxyModels }
+								: undefined,
+						),
 						model: globalDefaultModel || "",
 						nativeLang:
 							aiNativeLang === "__custom__" ? customNativeLang : aiNativeLang,
@@ -1174,48 +1163,6 @@ export function useSettingsModel() {
 							abstractSystem: promptAbstractSystem,
 							abstractUser: promptAbstractUser,
 						},
-						providers: [
-							// Persist __main__ provider's models list so it survives
-							// global default model changes (the models array is independent
-							// of config.ai.model which only stores the global default).
-							...(mainP
-								? [
-										{
-											id: mainP.id,
-											name: mainP.name,
-											baseUrl: mainP.baseUrl,
-											apiKey: pendingProviderKeys[mainP.id] || undefined,
-											models: mainP.models,
-											format: mainP.format,
-											headers: mainP.headers,
-										},
-									]
-								: []),
-							// All user-configured providers (treated equally)
-							...userProviders.map((p) => ({
-								id: p.id,
-								name: p.name,
-								baseUrl: p.baseUrl,
-								apiKey: pendingProviderKeys[p.id] || undefined,
-								models: p.models,
-								format: p.format,
-								headers: p.headers,
-							})),
-							// Auto-inject lab proxy provider (when lab is enabled and proxy is running)
-							...(labEnabled &&
-							labProxyStatus?.running &&
-							labProxyModels.length > 0
-								? [
-										{
-											id: "__lab_proxy__",
-											name: "Lab LLM Proxy 🧑‍🔬",
-											baseUrl: `http://127.0.0.1:${labProxyStatus.port}/v1`,
-											apiKey: "",
-											models: labProxyModels,
-										},
-									]
-								: []),
-						],
 						taskModelDefaults: {
 							quickTranslation: taskQuickModel,
 							normalTranslation: taskNormalModel,

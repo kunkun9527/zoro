@@ -40,3 +40,48 @@ test("malformed optional provider URL retains the editable value rather than bre
 	);
 	assert.equal(providerDisplayName("openai", "invalid"), "OpenAI");
 });
+
+test("provider payload keeps the primary model list and omits unchanged keys, excludes stale virtual providers and accepts valid model IDs beside malformed ones", async () => {
+	const { buildProviderPayload, parseProxyModelIds } = await import(
+		"../src/lib/settingsProviders.ts"
+	);
+	const provider = (id) => ({
+		id,
+		name: id,
+		baseUrl: "https://example.invalid",
+		apiKeySet: true,
+		models: ["m"],
+		format: "openai",
+		headers: { a: "b" },
+	});
+	const values = [
+		provider("normal"),
+		provider("__lab_stale"),
+		provider("__main__"),
+		provider("__acp_proxy__"),
+	];
+	const models = parseProxyModelIds(
+		'{"data":[{"id":"valid"},null,{"id":3},{"id":""},{"id":"second"}]}',
+	);
+	assert.deepEqual(models, ["valid", "second"]);
+	const result = buildProviderPayload(
+		values,
+		{ normal: "new-key" },
+		{ port: 123, models },
+	);
+	assert.deepEqual(
+		result.providers.map((p) => p.id),
+		["__main__", "normal", "__lab_proxy__"],
+	);
+	assert.equal(result.apiKey, undefined);
+	assert.equal(result.providers[0].apiKey, undefined);
+	assert.equal(result.providers[1].apiKey, "new-key");
+	assert.deepEqual(result.providers[0].models, ["m"]);
+	assert.deepEqual(result.providers[2].models, ["valid", "second"]);
+	assert.equal(buildProviderPayload(values, {}).providers.length, 2);
+	assert.equal(
+		buildProviderPayload(values, { __main__: "explicit" }).apiKey,
+		"explicit",
+	);
+	assert.deepEqual(parseProxyModelIds("{}"), []);
+});
