@@ -5,6 +5,7 @@
 use crate::AppState;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, State};
+use zoro_core::ai_config_patch::UpdateAiConfigInput;
 use zoro_db::queries::attachments;
 
 #[derive(Debug, Serialize)]
@@ -445,133 +446,7 @@ pub async fn update_ai_config(
         .lock()
         .map_err(|e| format!("Config lock error: {}", e))?;
 
-    if let Some(provider) = input.provider {
-        config.ai.provider = provider;
-    }
-    if let Some(base_url) = input.base_url {
-        config.ai.base_url = base_url;
-    }
-    if let Some(api_key) = input.api_key {
-        if !api_key.is_empty() {
-            config.ai.api_key = api_key;
-        }
-    }
-    if let Some(model) = input.model {
-        config.ai.model = model;
-    }
-    if let Some(auto_translate) = input.auto_translate {
-        config.ai.auto_translate = auto_translate;
-    }
-    if let Some(native_lang) = input.native_lang {
-        config.general.native_lang = native_lang;
-    }
-    if let Some(concurrency) = input.html_concurrency {
-        config.ai.html_concurrency = concurrency.max(1);
-    }
-    if let Some(prompts) = input.translation_prompts {
-        if let Some(v) = prompts.title_system {
-            config.ai.translation_prompts.title_system = v;
-        }
-        if let Some(v) = prompts.title_user {
-            config.ai.translation_prompts.title_user = v;
-        }
-        if let Some(v) = prompts.abstract_system {
-            config.ai.translation_prompts.abstract_system = v;
-        }
-        if let Some(v) = prompts.abstract_user {
-            config.ai.translation_prompts.abstract_user = v;
-        }
-        if let Some(v) = prompts.html_system {
-            config.ai.translation_prompts.html_system = v;
-        }
-        if let Some(v) = prompts.html_user {
-            config.ai.translation_prompts.html_user = v;
-        }
-    }
-    if let Some(glossary_enabled) = input.glossary_enabled {
-        config.ai.glossary_enabled = glossary_enabled;
-    }
-    if let Some(threshold) = input.glossary_threshold {
-        config.ai.glossary_threshold = threshold.max(1);
-    }
-    if let Some(pdf) = input.pdf_translation {
-        if let Some(v) = pdf.enabled {
-            config.ai.pdf_translation.enabled = v;
-        }
-        if let Some(v) = pdf.babeldoc_command {
-            config.ai.pdf_translation.babeldoc_command = v;
-        }
-        if let Some(v) = pdf.use_ai_config {
-            config.ai.pdf_translation.use_ai_config = v;
-        }
-        if let Some(v) = pdf.custom_api_key {
-            if !v.is_empty() {
-                config.ai.pdf_translation.custom_api_key = v;
-            }
-        }
-        if let Some(v) = pdf.custom_base_url {
-            config.ai.pdf_translation.custom_base_url = v;
-        }
-        if let Some(v) = pdf.custom_model {
-            config.ai.pdf_translation.custom_model = v;
-        }
-        if let Some(v) = pdf.qps {
-            config.ai.pdf_translation.qps = v.max(1);
-        }
-        if let Some(v) = pdf.extra_args {
-            config.ai.pdf_translation.extra_args = v;
-            config.ai.pdf_translation.extra_argv = None;
-        }
-        if let Some(argv) = pdf.extra_argv {
-            config.ai.pdf_translation.extra_argv = Some(argv);
-        }
-    }
-    if let Some(tmd) = input.task_model_defaults {
-        if let Some(v) = tmd.quick_translation {
-            config.ai.task_model_defaults.quick_translation = v;
-        }
-        if let Some(v) = tmd.normal_translation {
-            config.ai.task_model_defaults.normal_translation = v;
-        }
-        if let Some(v) = tmd.heavy_translation {
-            config.ai.task_model_defaults.heavy_translation = v;
-        }
-        if let Some(v) = tmd.glossary_extraction {
-            config.ai.task_model_defaults.glossary_extraction = v;
-        }
-    }
-    if let Some(new_providers) = input.providers {
-        config.ai.providers = new_providers
-            .into_iter()
-            // Filter out virtual ACP proxy provider – it is injected at runtime
-            // by get_ai_config and must never be persisted to the config file.
-            .filter(|p| p.id != "__acp_proxy__")
-            .map(|p| {
-                // Preserve existing api_key if no new one is provided
-                let existing = config.ai.providers.iter().find(|ep| ep.id == p.id);
-                let existing_key = existing.map(|ep| ep.api_key.clone()).unwrap_or_default();
-                let existing_headers = existing.map(|ep| ep.headers.clone()).unwrap_or_default();
-                zoro_core::models::AiProvider {
-                    id: p.id,
-                    name: p.name,
-                    base_url: p.base_url,
-                    api_key: match p.api_key {
-                        Some(k) if !k.is_empty() => k,
-                        _ => existing_key,
-                    },
-                    models: p.models,
-                    format: match p.format.as_deref() {
-                        Some("gemini") => zoro_core::models::ApiFormat::Gemini,
-                        Some("anthropic") => zoro_core::models::ApiFormat::Anthropic,
-                        _ => zoro_core::models::ApiFormat::OpenAI,
-                    },
-                    headers: p.headers.unwrap_or(existing_headers),
-                }
-            })
-            .collect();
-    }
-
-    config.ai.trim_identifiers();
+    input.apply(&mut config);
     crate::storage::config::save_config(&state.data_dir, &config)
         .map_err(|e| format!("Failed to save config: {}", e))?;
 
@@ -602,74 +477,6 @@ pub async fn get_provider_api_key(
     }
 
     Ok(String::new())
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct UpdateAiConfigInput {
-    pub provider: Option<String>,
-    pub base_url: Option<String>,
-    pub api_key: Option<String>,
-    pub model: Option<String>,
-    pub auto_translate: Option<bool>,
-    pub native_lang: Option<String>,
-    pub translation_prompts: Option<UpdateTranslationPromptsInput>,
-    pub html_concurrency: Option<usize>,
-    pub pdf_translation: Option<UpdatePdfTranslationInput>,
-    pub glossary_enabled: Option<bool>,
-    pub glossary_threshold: Option<u32>,
-    pub providers: Option<Vec<UpdateAiProviderInput>>,
-    pub task_model_defaults: Option<UpdateTaskModelDefaultsInput>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct UpdateTaskModelDefaultsInput {
-    pub quick_translation: Option<String>,
-    pub normal_translation: Option<String>,
-    pub heavy_translation: Option<String>,
-    pub glossary_extraction: Option<String>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct UpdateAiProviderInput {
-    pub id: String,
-    pub name: String,
-    pub base_url: String,
-    #[serde(default)]
-    pub api_key: Option<String>,
-    #[serde(default)]
-    pub models: Vec<String>,
-    #[serde(default)]
-    pub format: Option<String>,
-    #[serde(default)]
-    pub headers: Option<std::collections::HashMap<String, String>>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct UpdatePdfTranslationInput {
-    pub enabled: Option<bool>,
-    pub babeldoc_command: Option<String>,
-    pub use_ai_config: Option<bool>,
-    pub custom_api_key: Option<String>,
-    pub custom_base_url: Option<String>,
-    pub custom_model: Option<String>,
-    pub qps: Option<u32>,
-    pub extra_args: Option<String>,
-    pub extra_argv: Option<Vec<String>>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct UpdateTranslationPromptsInput {
-    pub title_system: Option<String>,
-    pub title_user: Option<String>,
-    pub abstract_system: Option<String>,
-    pub abstract_user: Option<String>,
-    pub html_system: Option<String>,
-    pub html_user: Option<String>,
 }
 
 /// Test the AI connection by sending a simple request.
