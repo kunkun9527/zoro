@@ -95,7 +95,6 @@ pub fn write_metadata(
 }
 
 /// Read metadata.json from a paper directory.
-#[allow(dead_code)]
 pub fn read_metadata(paper_dir: &Path) -> Result<PaperMetadata, Box<dyn std::error::Error>> {
     let metadata_path = paper_dir.join("metadata.json");
     let json = fs::read_to_string(metadata_path)?;
@@ -113,7 +112,6 @@ pub fn delete_paper_dir(papers_dir: &Path, slug: &str) -> Result<(), std::io::Er
 }
 
 /// List all paper directories.
-#[allow(dead_code)]
 pub fn list_paper_dirs(papers_dir: &Path) -> Result<Vec<String>, std::io::Error> {
     let mut slugs = Vec::new();
     if papers_dir.exists() {
