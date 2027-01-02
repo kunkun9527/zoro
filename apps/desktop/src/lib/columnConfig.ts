@@ -2,8 +2,6 @@
 // Licensed under the AGPL-3.0 license.
 // See LICENSE file in the project root for full license information.
 
-import type { PaperResponse } from "@/lib/commands";
-
 // --- Column definition (static, never changes) ---
 
 export interface ColumnDef {
@@ -260,77 +258,5 @@ export function saveColumnState(state: ColumnState[]): void {
 		localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
 	} catch {
 		// Silently ignore storage errors
-	}
-}
-
-// --- Cell value extractors ---
-
-/** Extract a display-ready string value from a paper for a given column */
-export function getCellValue(columnId: string, paper: PaperResponse): string {
-	switch (columnId) {
-		case "title":
-			return paper.title;
-		case "shortTitle":
-			return paper.short_title ?? "";
-		case "authors": {
-			const first = paper.authors[0]?.name ?? "";
-			return paper.authors.length > 1 ? `${first} et al.` : first;
-		}
-		case "year":
-			return paper.published_date
-				? String(new Date(paper.published_date).getFullYear())
-				: "";
-		case "source":
-			return paper.source ?? "";
-		case "readStatus":
-			return paper.read_status;
-		case "addedDate":
-			return new Date(paper.added_date).toLocaleString(undefined, {
-				year: "numeric",
-				month: "short",
-				day: "numeric",
-				hour: "2-digit",
-				minute: "2-digit",
-			});
-		case "modifiedDate":
-			return new Date(paper.modified_date).toLocaleString(undefined, {
-				year: "numeric",
-				month: "short",
-				day: "numeric",
-				hour: "2-digit",
-				minute: "2-digit",
-			});
-		case "doi":
-			return paper.doi ?? "";
-		case "arxivId":
-			return paper.arxiv_id ?? "";
-		case "journal":
-			return paper.journal ?? "";
-		case "volume":
-			return paper.volume ?? "";
-		case "issue":
-			return paper.issue ?? "";
-		case "pages":
-			return paper.pages ?? "";
-		case "publisher":
-			return paper.publisher ?? "";
-		case "entryType":
-			return paper.entry_type ?? "";
-		case "rating":
-			return paper.rating != null ? String(paper.rating) : "";
-		case "tags":
-			return paper.tags.map((t) => t.name).join(", ");
-		case "attachments":
-			return paper.attachments.length > 0
-				? String(paper.attachments.length)
-				: "";
-		case "pdfStatus":
-			return ""; // Rendered as icon, not text
-		case "abstract":
-			return paper.abstract_text ?? "";
-		case "url":
-			return paper.url ?? "";
-		default:
-			return "";
 	}
 }

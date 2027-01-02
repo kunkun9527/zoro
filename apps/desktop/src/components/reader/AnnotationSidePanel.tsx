@@ -6,6 +6,7 @@ import { KeyboardRowAction } from "@/components/ui/keyboard-row-action";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { activateClickOnKey } from "@/lib/accessibility";
 import { focusMountedField } from "@/lib/accessibility";
+import { isHtmlAnnotation as hasHtmlFormat } from "@/lib/htmlAnnotation";
 import { cn } from "@/lib/utils";
 import { useAnnotationStore } from "@/stores/annotationStore";
 import type { AnnotationType, ZoroHighlight } from "@/stores/annotationStore";
@@ -56,8 +57,7 @@ interface AnnotationSidePanelProps {
 }
 
 function isHtmlAnnotation(ann: ZoroHighlight): boolean {
-	const pos = ann.position as unknown as Record<string, unknown>;
-	return pos?.format === "html" || ann.pageNumber === 0;
+	return hasHtmlFormat(ann.position) || ann.pageNumber === 0;
 }
 
 function extractLangLabel(filename: string): string {
