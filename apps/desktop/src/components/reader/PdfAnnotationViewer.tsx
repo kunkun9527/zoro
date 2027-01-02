@@ -183,7 +183,7 @@ function runFlashSequence(parts: HTMLElement[], isUnderline: boolean) {
 	}));
 
 	const applyFlash = (on: boolean) => {
-		parts.forEach((p) => {
+		for (const p of parts) {
 			p.dataset.zcFlashing = "true";
 			p.style.setProperty("transition", "none", "important");
 			if (isUnderline) {
@@ -202,7 +202,7 @@ function runFlashSequence(parts: HTMLElement[], isUnderline: boolean) {
 					"important",
 				);
 			}
-		});
+		}
 	};
 
 	const restore = () => {
@@ -1543,15 +1543,13 @@ export function PdfAnnotationViewer({
 						onCite={() => {
 							void makeAnchor("excerpt")
 								.then((resolved) => {
-									useNoteStore
-										.getState()
-										.setCitationClipboard({
-											format: "pdf",
-											selectedText: content.text ?? "",
-											position: JSON.stringify(position),
-											pageNumber: resolved.anchor.page,
-											anchor: resolved.anchor,
-										});
+									useNoteStore.getState().setCitationClipboard({
+										format: "pdf",
+										selectedText: content.text ?? "",
+										position: JSON.stringify(position),
+										pageNumber: resolved.anchor.page,
+										anchor: resolved.anchor,
+									});
 									useResearchStore.getState().setNotice(resolved.reason);
 									dismiss();
 								})

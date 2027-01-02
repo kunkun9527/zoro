@@ -29,12 +29,12 @@ export function detectArxiv(url: string, doc: Document): DetectionResult {
 		".authors a, meta[name='citation_author']",
 	);
 	const authors: string[] = [];
-	authorElements.forEach((el) => {
+	for (const el of authorElements) {
 		const name = el.getAttribute("content") || el.textContent?.trim();
 		if (name && !authors.includes(name)) {
 			authors.push(name);
 		}
-	});
+	}
 
 	const abstractEl = doc.querySelector(".abstract");
 	const abstract_text = abstractEl

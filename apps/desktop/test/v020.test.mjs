@@ -92,3 +92,25 @@ test("translation picker prioritizes checked local PDFs, never unavailable attac
 		[checked.filename, unchecked.filename],
 	);
 });
+
+test("all nine desktop locales have identical leaf keys", () => {
+	const dir = new URL("../src/locales/", import.meta.url);
+	function keys(value, prefix = "") {
+		return Object.entries(value)
+			.flatMap(([key, item]) =>
+				item !== null && typeof item === "object"
+					? keys(item, `${prefix}${key}.`)
+					: [`${prefix}${key}`],
+			)
+			.sort();
+	}
+	const expected = keys(
+		JSON.parse(readFileSync(new URL("en.json", dir), "utf8")),
+	);
+	for (const file of readdirSync(dir).filter((f) => f.endsWith(".json")))
+		assert.deepEqual(
+			keys(JSON.parse(readFileSync(new URL(file, dir), "utf8"))),
+			expected,
+			file,
+		);
+});

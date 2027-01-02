@@ -925,6 +925,7 @@
 		"saveToZoro": "Сохранить в Zoro",
 		"saving": "Сохранение...",
 		"savedToZoro": "Сохранено в Zoro!",
+		"savedWithoutHtml": "Статья сохранена в Zoro. HTML не сохранён.",
 		"more": "+{{count}} ещё"
 	},
 	"fileDropZone": {
@@ -1207,7 +1208,15 @@
 		"bookmarkUrl": "URL",
 		"closeTab": "Закрыть вкладку",
 		"resetBookmarks": "Сбросить закладки",
-		"copyPaperPdf": "Скопировать PDF статьи в буфер обмена"
+		"copyPaperPdf": "Скопировать PDF статьи в буфер обмена",
+		"paperLinks": "Ссылки статьи",
+		"addLink": "Добавить ссылку",
+		"editLink": "Изменить ссылку",
+		"deleteLink": "Удалить ссылку",
+		"saveToPaper": "Сохранить в ссылки статьи",
+		"linkUrl": "URL",
+		"linkTitle": "Название",
+		"noLinks": "Пока нет ссылок"
 	},
 	"research": {
 		"refinedDescription": "Приоритет качества: рассуждение и проверка, если поддерживаются.",

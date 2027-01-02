@@ -21,6 +21,7 @@ const translations: Translations = {
 		saveToZoro: "Save to Zoro",
 		saving: "Saving...",
 		savedToZoro: "Saved to Zoro!",
+		savedWithoutHtml: "Paper saved to Zoro. HTML not saved.",
 		more: "+{{count}} more",
 	},
 	"zh-CN": {
@@ -33,6 +34,7 @@ const translations: Translations = {
 		saveToZoro: "保存到 Zoro",
 		saving: "正在保存...",
 		savedToZoro: "已保存到 Zoro!",
+		savedWithoutHtml: "论文已保存到 Zoro，HTML 未保存。",
 		more: "+{{count}} 更多",
 	},
 	ja: {
@@ -46,6 +48,7 @@ const translations: Translations = {
 		saveToZoro: "Zoro に保存",
 		saving: "保存中...",
 		savedToZoro: "Zoro に保存しました！",
+		savedWithoutHtml: "論文を Zoro に保存しました。HTML は保存されていません。",
 		more: "+{{count}} 件",
 	},
 	ko: {
@@ -59,6 +62,7 @@ const translations: Translations = {
 		saveToZoro: "Zoro에 저장",
 		saving: "저장 중...",
 		savedToZoro: "Zoro에 저장됨!",
+		savedWithoutHtml: "논문을 Zoro에 저장했습니다. HTML은 저장되지 않았습니다.",
 		more: "+{{count}}개 더",
 	},
 	es: {
@@ -72,6 +76,7 @@ const translations: Translations = {
 		saveToZoro: "Guardar en Zoro",
 		saving: "Guardando...",
 		savedToZoro: "¡Guardado en Zoro!",
+		savedWithoutHtml: "Artículo guardado en Zoro. HTML no guardado.",
 		more: "+{{count}} más",
 	},
 	fr: {
@@ -85,6 +90,7 @@ const translations: Translations = {
 		saveToZoro: "Enregistrer dans Zoro",
 		saving: "Enregistrement...",
 		savedToZoro: "Enregistré dans Zoro !",
+		savedWithoutHtml: "Article enregistré dans Zoro. HTML non enregistré.",
 		more: "+{{count}} de plus",
 	},
 	de: {
@@ -98,6 +104,7 @@ const translations: Translations = {
 		saveToZoro: "In Zoro speichern",
 		saving: "Speichern...",
 		savedToZoro: "In Zoro gespeichert!",
+		savedWithoutHtml: "Artikel in Zoro gespeichert. HTML nicht gespeichert.",
 		more: "+{{count}} weitere",
 	},
 	pt: {
@@ -111,6 +118,7 @@ const translations: Translations = {
 		saveToZoro: "Salvar no Zoro",
 		saving: "Salvando...",
 		savedToZoro: "Salvo no Zoro!",
+		savedWithoutHtml: "Artigo salvo no Zoro. HTML não salvo.",
 		more: "+{{count}} mais",
 	},
 	ru: {
@@ -124,6 +132,7 @@ const translations: Translations = {
 		saveToZoro: "Сохранить в Zoro",
 		saving: "Сохранение...",
 		savedToZoro: "Сохранено в Zoro!",
+		savedWithoutHtml: "Статья сохранена в Zoro. HTML не сохранён.",
 		more: "+{{count}} ещё",
 	},
 };

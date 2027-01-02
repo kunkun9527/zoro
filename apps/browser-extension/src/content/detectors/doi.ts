@@ -30,10 +30,10 @@ export function detectDoi(url: string, doc: Document): DetectionResult {
 		'meta[name="citation_author"], meta[name="DC.creator"]',
 	);
 	const authors: string[] = [];
-	authorMetas.forEach((el) => {
+	for (const el of authorMetas) {
 		const name = el.getAttribute("content");
 		if (name) authors.push(name);
-	});
+	}
 
 	const abstract_text =
 		doc

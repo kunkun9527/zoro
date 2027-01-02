@@ -16,10 +16,10 @@ export function detectGeneric(url: string, doc: Document): DetectionResult {
 
 	const authorMetas = doc.querySelectorAll('meta[name="citation_author"]');
 	const authors: string[] = [];
-	authorMetas.forEach((el) => {
+	for (const el of authorMetas) {
 		const name = el.getAttribute("content");
 		if (name) authors.push(name);
-	});
+	}
 
 	const doi =
 		doc.querySelector('meta[name="citation_doi"]')?.getAttribute("content") ||

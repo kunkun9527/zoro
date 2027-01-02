@@ -925,6 +925,7 @@
 		"saveToZoro": "In Zoro speichern",
 		"saving": "Wird gespeichert...",
 		"savedToZoro": "In Zoro gespeichert!",
+		"savedWithoutHtml": "Artikel in Zoro gespeichert. HTML nicht gespeichert.",
 		"more": "+{{count}} weitere"
 	},
 	"fileDropZone": {
@@ -1207,7 +1208,15 @@
 		"bookmarkUrl": "URL",
 		"closeTab": "Tab schließen",
 		"resetBookmarks": "Lesezeichen zurücksetzen",
-		"copyPaperPdf": "Paper-PDF in die Zwischenablage kopieren"
+		"copyPaperPdf": "Paper-PDF in die Zwischenablage kopieren",
+		"paperLinks": "Artikel-Links",
+		"addLink": "Link hinzufügen",
+		"editLink": "Link bearbeiten",
+		"deleteLink": "Link löschen",
+		"saveToPaper": "In Artikel-Links speichern",
+		"linkUrl": "URL",
+		"linkTitle": "Titel",
+		"noLinks": "Noch keine Links"
 	},
 	"research": {
 		"refinedDescription": "Qualität zuerst: Reasoning und Prüfung, sofern unterstützt.",

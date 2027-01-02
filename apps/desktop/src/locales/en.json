@@ -925,6 +925,7 @@
 		"saveToZoro": "Save to Zoro",
 		"saving": "Saving...",
 		"savedToZoro": "Saved to Zoro!",
+		"savedWithoutHtml": "Paper saved to Zoro. HTML not saved.",
 		"more": "+{{count}} more"
 	},
 	"fileDropZone": {

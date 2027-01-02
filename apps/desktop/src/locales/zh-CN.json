@@ -925,6 +925,7 @@
 		"saveToZoro": "保存到 Zoro",
 		"saving": "保存中...",
 		"savedToZoro": "已保存到 Zoro！",
+		"savedWithoutHtml": "论文已保存到 Zoro，HTML 未保存。",
 		"more": "还有 {{count}} 人"
 	},
 	"fileDropZone": {

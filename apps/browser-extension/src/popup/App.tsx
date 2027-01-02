@@ -4,7 +4,12 @@
 
 import { useEffect, useState } from "react";
 import { ping, saveHtml, saveItem } from "../lib/api";
-import type { PaperMetadata } from "../lib/types";
+import {
+	type DetectedPaper,
+	parseDetectedPaper,
+	parsePageHtml,
+	saveDetectedPaper,
+} from "../lib/capture";
 import { initLang, t } from "./i18n";
 
 type Status = "idle" | "detected" | "saving" | "saved" | "error";
@@ -12,65 +17,59 @@ type Status = "idle" | "detected" | "saving" | "saved" | "error";
 export default function App() {
 	const [connected, setConnected] = useState<boolean | null>(null);
 	const [status, setStatus] = useState<Status>("idle");
-	const [metadata, setMetadata] = useState<PaperMetadata | null>(null);
+	const [selection, setSelection] = useState<DetectedPaper | null>(null);
+	const metadata = selection?.metadata ?? null;
 	const [message, setMessage] = useState("");
 	const [saveHtmlToo, setSaveHtmlToo] = useState(true);
 	const [langReady, setLangReady] = useState(false);
 
 	useEffect(() => {
-		// Initialize language
-		initLang().then(() => setLangReady(true));
-
-		// Check connection
-		ping().then(setConnected);
-
-		// Get detected paper from current tab
-		chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
-			const tab = tabs[0];
-			if (!tab?.id) return;
-
-			chrome.tabs.sendMessage(
-				tab.id,
-				{ type: "GET_PAPER_METADATA" },
-				(response) => {
-					if (chrome.runtime.lastError) {
-						// Content script not injected on this page
-						return;
-					}
-					if (response?.detected && response.metadata) {
-						setMetadata(response.metadata);
-						setStatus("detected");
-					}
-				},
-			);
+		let current = true;
+		void initLang().then(() => {
+			if (current) setLangReady(true);
 		});
+		void ping().then((value) => {
+			if (current) setConnected(value);
+		});
+		void (async () => {
+			try {
+				const [tab] = await chrome.tabs.query({
+					active: true,
+					currentWindow: true,
+				});
+				if (tab?.id === undefined) return;
+				const response: unknown = await chrome.tabs.sendMessage(tab.id, {
+					type: "GET_PAPER_METADATA",
+				});
+				const detected = parseDetectedPaper(response, tab.id, tab.url);
+				if (current && detected) {
+					setSelection(detected);
+					setStatus("detected");
+				}
+			} catch {
+				// No content script on this page; keep the normal empty popup.
+			}
+		})();
+		return () => {
+			current = false;
+		};
 	}, []);
 
 	const handleSave = async () => {
-		if (!metadata) return;
+		if (!selection || status === "saving") return;
 		setStatus("saving");
 		try {
-			const result = await saveItem(metadata);
+			const { result, html } = await saveDetectedPaper(selection, saveHtmlToo, {
+				saveItem,
+				readHtml: async (tabId) =>
+					parsePageHtml(
+						await chrome.tabs.sendMessage(tabId, { type: "GET_PAGE_HTML" }),
+					),
+				saveHtml,
+			});
 			if (result.success) {
 				setStatus("saved");
-				setMessage(t("savedToZoro"));
-
-				// Optionally save HTML content
-				if (saveHtmlToo && result.paper_id) {
-					chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
-						const tab = tabs[0];
-						if (!tab?.id) return;
-						chrome.tabs.sendMessage(
-							tab.id,
-							{ type: "GET_PAGE_HTML" },
-							async (response) => {
-								if (response?.html) {
-									await saveHtml(result.paper_id!, response.html);
-								}
-							},
-						);
-					});
-				}
+				setMessage(t(html === "skipped" ? "savedWithoutHtml" : "savedToZoro"));
 			} else {
 				setStatus("error");
 				setMessage(result.message);
@@ -205,6 +204,7 @@ export default function App() {
 					{/* Save button */}
 					{status === "detected" && (
 						<button
+							type="button"
 							onClick={handleSave}
 							disabled={!connected}
 							style={{
@@ -226,6 +226,7 @@ export default function App() {
 
 					{status === "saving" && (
 						<button
+							type="button"
 							disabled
 							style={{
 								width: "100%",

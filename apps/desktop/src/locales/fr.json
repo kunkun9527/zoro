@@ -925,6 +925,7 @@
 		"saveToZoro": "Enregistrer dans Zoro",
 		"saving": "Enregistrement...",
 		"savedToZoro": "Enregistré dans Zoro !",
+		"savedWithoutHtml": "Article enregistré dans Zoro. HTML non enregistré.",
 		"more": "+{{count}} de plus"
 	},
 	"fileDropZone": {
@@ -1207,7 +1208,15 @@
 		"bookmarkUrl": "URL",
 		"closeTab": "Fermer l'onglet",
 		"resetBookmarks": "Réinitialiser les signets",
-		"copyPaperPdf": "Copier le PDF de l'article dans le presse-papiers"
+		"copyPaperPdf": "Copier le PDF de l'article dans le presse-papiers",
+		"paperLinks": "Liens de l’article",
+		"addLink": "Ajouter un lien",
+		"editLink": "Modifier le lien",
+		"deleteLink": "Supprimer le lien",
+		"saveToPaper": "Enregistrer dans les liens de l’article",
+		"linkUrl": "URL",
+		"linkTitle": "Titre",
+		"noLinks": "Aucun lien pour le moment"
 	},
 	"research": {
 		"refinedDescription": "Priorité à la qualité, raisonnement et révision si disponibles.",

@@ -2,6 +2,7 @@
 // Licensed under the AGPL-3.0 license.
 // See LICENSE file in the project root for full license information.
 
+import { messageType } from "../lib/capture";
 import type { DetectionResult } from "../lib/types";
 import { detectArxiv } from "./detectors/arxiv";
 import { detectDoi } from "./detectors/doi";
@@ -36,14 +37,14 @@ if (result.detected && result.metadata) {
 
 // Listen for requests from popup
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
-	if (message.type === "GET_PAPER_METADATA") {
+	if (messageType(message) === "GET_PAPER_METADATA") {
 		const result = detectPaper();
-		sendResponse(result);
+		sendResponse({ ...result, pageUrl: window.location.href });
 	}
-	if (message.type === "GET_PAGE_HTML") {
+	if (messageType(message) === "GET_PAGE_HTML") {
 		// Get the full page HTML for saving
 		const html = document.documentElement.outerHTML;
-		sendResponse({ html });
+		sendResponse({ html, pageUrl: window.location.href });
 	}
-	return true; // Keep message channel open for async response
+	return false; // All responses are synchronous.
 });

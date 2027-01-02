@@ -2,6 +2,7 @@
 // Licensed under the AGPL-3.0 license.
 // See LICENSE file in the project root for full license information.
 
+import { messageType, parsePaperMetadata, readRecord } from "../lib/capture";
 import type { PaperMetadata } from "../lib/types";
 import { checkConnection } from "./connector";
 
@@ -13,25 +14,28 @@ checkConnection();
 
 // Listen for paper detection from content scripts
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
-	if (message.type === "PAPER_DETECTED" && sender.tab?.id) {
-		detectedPapers.set(sender.tab.id, message.metadata);
+	const tabId = sender.tab?.id;
+	if (messageType(message) === "PAPER_DETECTED" && tabId !== undefined) {
+		const metadata = parsePaperMetadata(readRecord(message)?.metadata);
+		if (!metadata) return false;
+		detectedPapers.set(tabId, metadata);
 
 		// Update badge to show paper detected
 		chrome.action.setBadgeText({
-			tabId: sender.tab.id,
+			tabId,
 			text: "1",
 		});
 		chrome.action.setBadgeBackgroundColor({
-			tabId: sender.tab.id,
+			tabId,
 			color: "#3b82f6",
 		});
 	}
 
-	if (message.type === "GET_DETECTED_PAPER" && sender.tab?.id) {
-		sendResponse(detectedPapers.get(sender.tab.id) || null);
+	if (messageType(message) === "GET_DETECTED_PAPER" && tabId !== undefined) {
+		sendResponse(detectedPapers.get(tabId) || null);
 	}
 
-	return true;
+	return false;
 });
 
 // Clean up when tab is closed
