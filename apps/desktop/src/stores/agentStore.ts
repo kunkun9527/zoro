@@ -2,6 +2,19 @@
 // Licensed under the AGPL-3.0 license.
 // See LICENSE file in the project root for full license information.
 
+import {
+	type ChatMessage,
+	addMessageToTree,
+	buildContextSummary,
+	chatTitle,
+	findDeepestLeaf,
+	findLastIndex,
+	getActiveBranchFromRoots,
+	getPathToRoot,
+	restoreConversation,
+	treeToFlat,
+} from "@/lib/conversationTree";
+export type { ChatMessage } from "@/lib/conversationTree";
 import * as commands from "@/lib/commands";
 import type {
 	AgentInfoResponse,
@@ -17,24 +30,6 @@ import { listen } from "@tauri-apps/api/event";
 import { create } from "zustand";
 
 export const CHAT_AGENT_NAME = "__chat__";
-
-export interface ChatMessage {
-	id: string;
-	role: "user" | "agent" | "thought" | "tool" | "plan" | "error" | "separator";
-	text: string;
-	images?: { base64Data: string; mimeType: string }[];
-	toolCallId?: string;
-	toolTitle?: string;
-	toolStatus?: string;
-	toolArguments?: string;
-	toolResult?: string;
-	needsConfirmation?: boolean;
-	planEntries?: { content: string; status: string }[];
-	timestamp: number;
-	// Tree structure fields for conversation branching
-	parentId: string | null;
-	childrenIds: string[];
-}
 
 interface AgentUpdate {
 	kind: string;
@@ -145,178 +140,11 @@ function generateChatId(): string {
 	return `chat-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
-function chatTitle(messages: ChatMessage[]): string {
-	const first = messages.find((m) => m.role === "user");
-	if (!first) return "New chat";
-	const text = first.text.trim();
-	return text.length > 60 ? `${text.slice(0, 57)}...` : text;
-}
-
 function scheduleSave(get: () => AgentState) {
 	if (saveTimer) clearTimeout(saveTimer);
 	saveTimer = setTimeout(() => {
 		get().saveCurrentChat();
 	}, 1500);
-}
-
-function findLastIndex<T>(arr: T[], predicate: (item: T) => boolean): number {
-	for (let i = arr.length - 1; i >= 0; i--) {
-		if (predicate(arr[i])) return i;
-	}
-	return -1;
-}
-
-function buildContextSummary(messages: ChatMessage[]): string | null {
-	const relevant = messages.filter(
-		(m) => m.role === "user" || m.role === "agent",
-	);
-	if (relevant.length === 0) return null;
-	return relevant
-		.map((m) => {
-			const role = m.role === "user" ? "User" : "Assistant";
-			return `${role}: ${m.text}`;
-		})
-		.join("\n");
-}
-
-// ── Tree helper functions ────────────────────────────────────────────────────
-
-/**
- * Walk from a given message up to the root, returning the path in root→leaf order.
- */
-function getPathToRoot(
-	messageMap: Record<string, ChatMessage>,
-	leafId: string,
-): ChatMessage[] {
-	const path: ChatMessage[] = [];
-	let currentId: string | null = leafId;
-	while (currentId && messageMap[currentId]) {
-		path.unshift(messageMap[currentId]);
-		currentId = messageMap[currentId].parentId;
-	}
-	return path;
-}
-
-/**
- * Walk from root down following the "active" child at each level (last child = active).
- * This gives us the currently visible conversation branch.
- */
-function getActiveBranchFromRoots(
-	messageMap: Record<string, ChatMessage>,
-	rootIds: string[],
-	activeLeafId: string | null,
-): ChatMessage[] {
-	if (activeLeafId && messageMap[activeLeafId]) {
-		return getPathToRoot(messageMap, activeLeafId);
-	}
-	// Fallback: follow last child from last root
-	if (rootIds.length === 0) return [];
-	const branch: ChatMessage[] = [];
-	let currentId: string | null = rootIds[rootIds.length - 1];
-	while (currentId && messageMap[currentId]) {
-		const node: ChatMessage = messageMap[currentId];
-		branch.push(node);
-		if (node.childrenIds.length === 0) break;
-		currentId = node.childrenIds[node.childrenIds.length - 1];
-	}
-	return branch;
-}
-
-/**
- * Add a new message to the tree, linking it as a child of parentId.
- * Returns the updated messageMap and rootMessageIds.
- */
-function addMessageToTree(
-	messageMap: Record<string, ChatMessage>,
-	rootIds: string[],
-	msg: ChatMessage,
-): { messageMap: Record<string, ChatMessage>; rootMessageIds: string[] } {
-	const newMap = { ...messageMap, [msg.id]: msg };
-	let newRootIds = rootIds;
-
-	if (msg.parentId && newMap[msg.parentId]) {
-		const parent = newMap[msg.parentId];
-		if (!parent.childrenIds.includes(msg.id)) {
-			newMap[msg.parentId] = {
-				...parent,
-				childrenIds: [...parent.childrenIds, msg.id],
-			};
-		}
-	} else if (!msg.parentId) {
-		newRootIds = [...rootIds, msg.id];
-	}
-
-	return { messageMap: newMap, rootMessageIds: newRootIds };
-}
-
-/**
- * Convert a flat messages array (legacy format) into tree structure.
- * Each message becomes a child of the previous one (linear chain).
- */
-function flatToTree(flatMessages: ChatMessage[]): {
-	messageMap: Record<string, ChatMessage>;
-	rootMessageIds: string[];
-	activeLeafId: string | null;
-} {
-	const messageMap: Record<string, ChatMessage> = {};
-	const rootMessageIds: string[] = [];
-	let prevId: string | null = null;
-
-	for (const msg of flatMessages) {
-		const treeMsg: ChatMessage = {
-			...msg,
-			parentId: msg.parentId ?? prevId,
-			childrenIds: msg.childrenIds ?? [],
-		};
-		messageMap[treeMsg.id] = treeMsg;
-
-		if (!treeMsg.parentId) {
-			rootMessageIds.push(treeMsg.id);
-		} else if (messageMap[treeMsg.parentId]) {
-			const parent = messageMap[treeMsg.parentId];
-			if (!parent.childrenIds.includes(treeMsg.id)) {
-				parent.childrenIds = [...parent.childrenIds, treeMsg.id];
-			}
-		}
-
-		prevId = treeMsg.id;
-	}
-
-	const activeLeafId =
-		flatMessages.length > 0 ? flatMessages[flatMessages.length - 1].id : null;
-
-	return { messageMap, rootMessageIds, activeLeafId };
-}
-
-/**
- * Serialize tree into flat array (active branch first, then remaining messages).
- * This ensures backward compatibility when saving.
- */
-function treeToFlat(
-	messageMap: Record<string, ChatMessage>,
-	_rootIds: string[],
-	_activeLeafId: string | null,
-): ChatMessage[] {
-	// First, get all messages preserving tree fields
-	const allMessages = Object.values(messageMap);
-	// Sort by timestamp for stable ordering
-	allMessages.sort((a, b) => a.timestamp - b.timestamp);
-	return allMessages;
-}
-
-/**
- * Find the deepest leaf node starting from a given message, following the last child.
- */
-function findDeepestLeaf(
-	messageMap: Record<string, ChatMessage>,
-	startId: string,
-): string {
-	let currentId = startId;
-	while (messageMap[currentId]?.childrenIds.length > 0) {
-		const children = messageMap[currentId].childrenIds;
-		currentId = children[children.length - 1];
-	}
-	return currentId;
 }
 
 export const useAgentStore = create<AgentState>((set, get) => ({
@@ -1161,47 +989,13 @@ export const useAgentStore = create<AgentState>((set, get) => ({
 			if (!chatNavigation.isCurrent(epoch)) return;
 			const rawMessages = session.messages as unknown as ChatMessage[];
 
-			// Detect if messages already have tree fields or are legacy flat format
-			const hasTreeFields = rawMessages.some(
-				(m) => m.parentId !== undefined || m.childrenIds !== undefined,
-			);
-
-			let messageMap: Record<string, ChatMessage>;
-			let rootMessageIds: string[];
-			let activeLeafId: string | null;
-
-			if (hasTreeFields && rawMessages.some((m) => m.childrenIds?.length > 0)) {
-				// Messages have tree structure — reconstruct from stored data
-				messageMap = {};
-				rootMessageIds = [];
-				for (const m of rawMessages) {
-					const msg: ChatMessage = {
-						...m,
-						parentId: m.parentId ?? null,
-						childrenIds: m.childrenIds ?? [],
-					};
-					messageMap[msg.id] = msg;
-					if (!msg.parentId) {
-						rootMessageIds.push(msg.id);
-					}
-				}
-				// Active leaf = deepest leaf following last children
-				if (rootMessageIds.length > 0) {
-					activeLeafId = findDeepestLeaf(
-						messageMap,
-						rootMessageIds[rootMessageIds.length - 1],
-					);
-				} else {
-					activeLeafId = null;
-				}
-			} else {
-				// Legacy flat format — convert to tree
-				const tree = flatToTree(rawMessages);
-				messageMap = tree.messageMap;
-				rootMessageIds = tree.rootMessageIds;
-				activeLeafId = tree.activeLeafId;
-			}
-
+			const { messageMap, rootMessageIds, activeLeafId, repairs } =
+				restoreConversation(rawMessages);
+			if (repairs > 0)
+				logger.warn(
+					"agent",
+					`Recovered saved conversation with ${repairs} invalid or repeated links`,
+				);
 			set({
 				activeChatId: chatId,
 				activeAgentName: session.agentName,
