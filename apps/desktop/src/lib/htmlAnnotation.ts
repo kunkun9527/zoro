@@ -3,6 +3,7 @@
 // See LICENSE file in the project root for full license information.
 
 import type { InkStroke } from "@/stores/annotationStore";
+import { findQuoteOffset } from "./htmlQuoteAnchor.ts";
 
 // Position format for HTML text annotations (highlight, underline, note)
 export interface HtmlTextPosition {
@@ -206,6 +207,7 @@ mark.zr-annotation[data-annotation-type="underline"] {
 
   // ═══════════════════ Text search fallback ═══════════════════
 
+  var findQuoteOffset = (${findQuoteOffset.toString()});
   function findTextInDocument(quote, prefix, suffix) {
     var walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
     var textNodes = [];
@@ -221,20 +223,8 @@ mark.zr-annotation[data-annotation-type="underline"] {
 
     var searchStart = 0;
     while (true) {
-      var idx = fullText.indexOf(quote, searchStart);
+      var idx = findQuoteOffset(fullText, quote, prefix || '', suffix || '', searchStart);
       if (idx === -1) break;
-
-      var prefixOk = true, suffixOk = true;
-      if (prefix) {
-        var actual = fullText.slice(Math.max(0, idx - prefix.length), idx);
-        prefixOk = actual.indexOf(prefix) !== -1 || prefix.indexOf(actual) !== -1;
-      }
-      if (suffix) {
-        var actual = fullText.slice(idx + quote.length, idx + quote.length + suffix.length);
-        suffixOk = actual.indexOf(suffix) !== -1 || suffix.indexOf(actual) !== -1;
-      }
-
-      if (prefixOk && suffixOk) {
         var rangeStart = idx, rangeEnd = idx + quote.length;
         var startInfo = null, endInfo = null;
         for (var j = 0; j < nodeMap.length; j++) {
@@ -254,7 +244,6 @@ mark.zr-annotation[data-annotation-type="underline"] {
             return range;
           } catch(e) {}
         }
-      }
       searchStart = idx + 1;
     }
     return null;

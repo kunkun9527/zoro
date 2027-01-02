@@ -7,13 +7,20 @@ import { HighlightPopup } from "@/components/reader/HighlightPopup";
 import { ResearchSelection } from "@/components/research/ResearchSelection";
 import * as commands from "@/lib/commands";
 import { getHtmlAnnotationScript } from "@/lib/htmlAnnotation";
+import {
+	buildTypographyCss,
+	htmlDirectoryPath,
+} from "@/lib/htmlReaderTypography";
 import { isReaderMessage } from "@/lib/revisionFence";
 import { useAnnotationStore } from "@/stores/annotationStore";
-import type { AnnotationType, ZoroHighlight } from "@/stores/annotationStore";
+import type {
+	AnnotationType,
+	HtmlHeadingItem,
+	ZoroHighlight,
+} from "@/stores/annotationStore";
 import { useNoteStore } from "@/stores/noteStore";
 import { useTranslationStore } from "@/stores/translationStore";
 import { useIsDarkMode, useUiStore } from "@/stores/uiStore";
-import type { HtmlReaderTypography } from "@/stores/uiStore";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { writeText as tauriWriteText } from "@tauri-apps/plugin-clipboard-manager";
@@ -21,51 +28,6 @@ import { readFile } from "@tauri-apps/plugin-fs";
 import { Globe, Loader2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-
-function getTypographyFontFamily(typo: HtmlReaderTypography): string {
-	switch (typo.fontFamily) {
-		case "serif":
-			return 'Georgia, "Times New Roman", serif';
-		case "sans-serif":
-			return '"Inter", "Segoe UI", system-ui, sans-serif';
-		case "cjk":
-			return '"Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif';
-		case "custom":
-			return typo.customFontFamily || "inherit";
-		default:
-			return "";
-	}
-}
-
-function buildTypographyCss(typo: HtmlReaderTypography): string {
-	const rules: string[] = [];
-	const ff = getTypographyFontFamily(typo);
-	if (ff) {
-		rules.push(`font-family: ${ff} !important;`);
-	}
-	if (typo.fontSize !== 16) {
-		rules.push(`font-size: ${typo.fontSize}px !important;`);
-	}
-	if (typo.lineHeight !== 1.6) {
-		rules.push(`line-height: ${typo.lineHeight} !important;`);
-	}
-	if (typo.fontWeight !== 400) {
-		rules.push(`font-weight: ${typo.fontWeight} !important;`);
-	}
-	if (rules.length === 0 && typo.maxWidth === 800) return "";
-
-	let css = "";
-	if (rules.length > 0) {
-		css += `body, body * { ${rules.join(" ")} }\n`;
-		// Preserve monospace for code blocks
-		css +=
-			"pre, code, kbd, samp, .ltx_listing, pre *, code * { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace !important; }\n";
-	}
-	if (typo.maxWidth > 0) {
-		css += `body > .ltx_page_main, body > main, body > article, body > .content, body { max-width: ${typo.maxWidth}px !important; margin-left: auto !important; margin-right: auto !important; }\n`;
-	}
-	return css;
-}
 
 export function HtmlReader({
 	paperId,
@@ -207,8 +169,9 @@ export function HtmlReader({
 	// so the outline panel shows the correct headings for this tab.
 	useEffect(() => {
 		if (isActive && localHtmlHeadingsRef.current.length > 0) {
-			// biome-ignore format: import() type assertion must stay on one line for TS
-			useAnnotationStore.getState().setHtmlHeadings(localHtmlHeadingsRef.current as import("@/stores/annotationStore").HtmlHeadingItem[]);
+			useAnnotationStore
+				.getState()
+				.setHtmlHeadings(localHtmlHeadingsRef.current as HtmlHeadingItem[]);
 		}
 	}, [isActive]);
 
@@ -721,7 +684,7 @@ export function HtmlReader({
 				if (cancelled) return;
 				const text = new TextDecoder().decode(data);
 				// Extract directory path for resolving relative image paths
-				const dirPath = htmlPath.substring(0, htmlPath.lastIndexOf("/") + 1);
+				const dirPath = htmlDirectoryPath(htmlPath);
 				setHtmlBasePath(dirPath);
 				setHtmlContent(text);
 			} catch (e) {
