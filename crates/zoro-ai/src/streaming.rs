@@ -743,6 +743,35 @@ mod streaming_transport_tests {
         assert_eq!(result.finish_reason, "tool_calls");
     }
 
+    #[test]
+    fn sparse_openai_tool_indexes_preserve_order_and_distinct_arguments() {
+        let mut state = Completion::default();
+        for line in [
+            r#"data: {"choices":[{"delta":{"tool_calls":[{"index":9,"id":"second","function":{"name":"write","arguments":"{"}}]}}]}"#,
+            r#"data: {"choices":[{"delta":{"tool_calls":[{"index":2,"id":"first","function":{"name":"read","arguments":"{}"}},{"index":9,"function":{"arguments":"}"}}]}}]}"#,
+        ] {
+            assert!(!consume_openai(line, &mut state, &|_| {}).unwrap());
+        }
+        let tools = state.finish().tool_calls;
+        assert_eq!(tools.len(), 2);
+        assert_eq!(
+            (
+                &*tools[0].id,
+                &*tools[0].function_name,
+                &*tools[0].arguments
+            ),
+            ("first", "read", "{}")
+        );
+        assert_eq!(
+            (
+                &*tools[1].id,
+                &*tools[1].function_name,
+                &*tools[1].arguments
+            ),
+            ("second", "write", "{}")
+        );
+    }
+
     #[tokio::test]
     async fn openai_real_transport_keeps_sparse_tool_identity_and_unterminated_finish() {
         let (client,server)=fixture(ApiFormat::OpenAI,concat!(
