@@ -3,6 +3,7 @@
 // See LICENSE file in the project root for full license information.
 
 import { findZoomAnchor, restoreZoomAnchor } from "./pdfZoomGeometry.ts";
+import { hasViewerLayout } from "./visibleScaleScheduler.ts";
 
 interface RefValue<T> {
 	current: T;
@@ -308,7 +309,7 @@ export function attachPdfZoom(
 	const unsubZoom = isolated
 		? () => {}
 		: zoomStore.subscribe((state, prevState) => {
-				if (isCommitting) return; // skip internal updates from commitZoom
+				if (isCommitting || !hasViewerLayout(getScrollContainer())) return; // never scale hidden retained viewers
 				if (state.zoomLevel !== prevState.zoomLevel) {
 					const newZoom = state.zoomLevel;
 					targetZoom = newZoom;

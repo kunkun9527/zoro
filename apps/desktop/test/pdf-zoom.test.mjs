@@ -21,6 +21,9 @@ test("rapid PDF wheel zoom and teardown own every delayed page-tracking reset", 
 		querySelectorAll: () => [],
 	};
 	const viewport = {
+		isConnected: true,
+		clientWidth: 500,
+		clientHeight: 400,
 		scrollTop: 20,
 		scrollLeft: 0,
 		getBoundingClientRect: () => ({ left: 0, top: 0 }),
@@ -70,6 +73,10 @@ test("rapid PDF wheel zoom and teardown own every delayed page-tracking reset", 
 	try {
 		update(1.25);
 		assert.equal(jsViewer.currentScale, 1.25);
+		viewport.clientWidth = 0;
+		update(2);
+		assert.equal(jsViewer.currentScale, 1.25);
+		viewport.clientWidth = 500;
 		update(1.25);
 		for (const [name, data] of [
 			["gesturestart", {}],
@@ -145,4 +152,33 @@ test("zoom geometry preserves a pointer's page fraction across fixed inter-page 
 		scrollLeft: 110,
 	});
 	assert.equal(findZoomAnchor([first, second], 0, 9999), null);
+});
+
+test("a retained hidden PDF tab never runs queued scale work until layout returns", async (t) => {
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	const { hasViewerLayout, scheduleVisibleScale } = await import(
+		"../src/components/reader/pdf-viewer/visibleScaleScheduler.ts"
+	);
+	const container = { isConnected: true, clientWidth: 500, clientHeight: 400 };
+	let writes = 0;
+	const schedule = scheduleVisibleScale(
+		() => hasViewerLayout(container),
+		() => {
+			writes++;
+		},
+	);
+	schedule();
+	container.clientWidth = 0;
+	t.mock.timers.tick(500);
+	assert.equal(writes, 0);
+	container.clientWidth = 500;
+	schedule();
+	schedule();
+	t.mock.timers.tick(500);
+	assert.equal(writes, 1);
+	schedule();
+	schedule.cancel();
+	t.mock.timers.tick(500);
+	assert.equal(writes, 1);
+	assert.equal(hasViewerLayout(null), false);
 });

@@ -180,6 +180,16 @@ def main():
             page.get_by_role("button",name="Open translation").click()
             page.wait_for_function("proof.commands.some(x=>x.cmd==='get_paper_file_path'&&x.args.filename==='paper.zh_fixture.pdf')")
             result["translationNoticeExactFile"]=True
+            # Both original and translated readers stay mounted. Hiding both
+            # must not allow queued resize auto-scale to call PDF.js scroll
+            # with a missing offsetParent.
+            page.locator(".page canvas:visible").first.wait_for()
+            page.keyboard.press("Control+k")
+            page.locator("#zoro-command-input").fill("settings")
+            page.keyboard.press("Enter")
+            page.wait_for_selector(".zoro-settings-shell",state="visible")
+            page.wait_for_timeout(1200)
+            result["hiddenReaderResizeErrors"]=list(result["consoleErrors"])
             page.keyboard.press("Control+k")
             page.locator("#zoro-command-input").fill("dark")
             page.keyboard.press("Enter")

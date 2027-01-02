@@ -4,12 +4,8 @@
 
 import { KeyboardRowAction } from "@/components/ui/keyboard-row-action";
 import { activateClickOnKey } from "@/lib/accessibility";
-import {
-	AreaHighlight,
-	Highlight,
-	PdfHighlighter,
-	Popup,
-} from "react-pdf-highlighter";
+import { AreaHighlight, Highlight, Popup } from "react-pdf-highlighter";
+import { VisiblePdfHighlighter } from "./pdf-viewer/VisiblePdfHighlighter";
 import { attachPdfZoom } from "./pdf-viewer/pdfZoom";
 import "./pdf-annotation.css";
 import "pdfjs-dist/web/pdf_viewer.css";
@@ -103,7 +99,7 @@ export function PdfAnnotationViewer({
 	const markerRef = useRef<HTMLElement | null>(null);
 	const pendingEvidence = useResearchStore((s) => s.pending);
 	const containerRef = useRef<HTMLDivElement>(null);
-	const pdfHighlighterRef = useRef<PdfHighlighter<ZoroHighlight>>(null);
+	const pdfHighlighterRef = useRef<VisiblePdfHighlighter<ZoroHighlight>>(null);
 	// The pdf.js scale value when pdfScaleValue="auto" is applied (i.e. "fit width").
 	// We treat zoomLevel=1 as this base scale, so actual pdf.js currentScale = baseScale * zoomLevel.
 	const baseScaleRef = useRef<number>(0);
@@ -254,7 +250,7 @@ export function PdfAnnotationViewer({
 
 	// Register a DOM-based scroll-to-highlight function.
 	useEffect(() => {
-		if (isolated && !scrollToHighlightRef) return;
+		if ((isolated && !scrollToHighlightRef) || (!isolated && !isActive)) return;
 
 		const scrollFn = (highlight: ZoroHighlight) => {
 			const scope = containerRef.current ?? document;
@@ -337,11 +333,11 @@ export function PdfAnnotationViewer({
 		return () => {
 			storeSetScrollToHighlight(null);
 		};
-	}, [isolated, storeSetScrollToHighlight, scrollToHighlightRef]);
+	}, [isolated, isActive, storeSetScrollToHighlight, scrollToHighlightRef]);
 
 	// Register scroll-to-page function
 	useEffect(() => {
-		if (isolated) return;
+		if (isolated || !isActive) return;
 
 		const scrollToPage = (pageNumber: number) => {
 			// Prefer the pdf.js viewer's native API for reliable page navigation.
@@ -376,7 +372,7 @@ export function PdfAnnotationViewer({
 
 		storeSetScrollToPage(scrollToPage);
 		return () => storeSetScrollToPage(null);
-	}, [isolated, storeSetScrollToPage]);
+	}, [isolated, isActive, storeSetScrollToPage]);
 
 	// Track current page from scroll position.
 	// We depend on storePdfDocument so this effect re-runs once the PDF has
@@ -1150,9 +1146,11 @@ export function PdfAnnotationViewer({
 					// LocalPdfLoader publishes the loaded document after commit.
 
 					return (
-						<PdfHighlighter<ZoroHighlight>
+						<VisiblePdfHighlighter<ZoroHighlight>
 							ref={
-								pdfHighlighterRef as React.Ref<PdfHighlighter<ZoroHighlight>>
+								pdfHighlighterRef as React.Ref<
+									VisiblePdfHighlighter<ZoroHighlight>
+								>
 							}
 							pdfDocument={pdfDocument}
 							pdfScaleValue={pdfScaleValue}
