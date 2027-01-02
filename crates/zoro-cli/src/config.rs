@@ -44,6 +44,24 @@ fn from_default_home(home: &std::path::Path) -> PathBuf {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn test_new_library_config_persists_desktop_defaults() {
+        let root =
+            std::env::temp_dir().join(format!("zoro-desktop-defaults-{}", uuid::Uuid::new_v4()));
+        zoro_storage::init_data_dir(&root).unwrap();
+        let path = root.join("config.toml");
+        let initial = std::fs::read_to_string(&path).unwrap();
+        let config: zoro_core::models::AppConfig = toml::from_str(&initial).unwrap();
+        assert!(config.general.log_to_file);
+        assert!(!config.general.close_to_tray);
+        assert_eq!(config.general.log_retention_days, 7);
+        let old = initial.replace("log_to_file = true", "log_to_file = false");
+        std::fs::write(&path, &old).unwrap();
+        zoro_storage::init_data_dir(&root).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), old);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn test_default_library_matches_desktop_redirect() {
         let home = std::env::temp_dir().join(format!("zoro-cli-home-{}", uuid::Uuid::new_v4()));
         let default = home.join(".zoro");

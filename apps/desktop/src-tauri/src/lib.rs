@@ -74,7 +74,7 @@ pub fn run() {
     let fmt_layer = tracing_subscriber::fmt::layer().with_target(true);
 
     // Optionally add a file appender layer.
-    // We peek at the config early to decide; the full config is loaded later in setup().
+    // One startup snapshot also scopes the single-instance lock, connector and DB.
     let data_dir_early = dirs_data_dir();
     let early_config = storage::config::load_config(&data_dir_early);
     let log_dir = data_dir_early.join("logs");
@@ -147,7 +147,7 @@ pub fn run() {
                 let _ = main_window.set_decorations(false);
             }
 
-            let data_dir = dirs_data_dir();
+            let data_dir = data_dir_early.clone();
             tracing::info!("Data directory: {:?}", data_dir);
 
             // Initialize storage directories
@@ -163,8 +163,8 @@ pub fn run() {
             // Build initial library-index.json
             storage::sync::rebuild_library_index(&db, &data_dir);
 
-            // Load config
-            let config = storage::config::load_config(&data_dir);
+            // The same config snapshot determines connector ownership and startup settings.
+            let config = early_config.clone();
             let zotero_compat_enabled = config.connector.zotero_compat_enabled;
             let zotero_compat_port = config.connector.zotero_compat_port;
             let native_port = config.connector.port;

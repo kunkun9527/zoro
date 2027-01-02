@@ -23,6 +23,8 @@ pub fn init_data_dir(data_dir: &Path) -> Result<(), std::io::Error> {
         let default_config = r#"[general]
 data_dir = "~/.zoro"
 language = "en"
+close_to_tray = false
+log_to_file = true
 
 [connector]
 port = 23120

@@ -351,7 +351,7 @@ impl FocusRequest {
 pub fn focus_existing(port: u16, data_dir: &std::path::Path) -> bool {
     use std::io::{Read, Write};
     use std::net::{Ipv4Addr, SocketAddr, TcpStream};
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
     let Ok(data_dir) = data_dir.canonicalize() else {
         return false;
     };
@@ -363,6 +363,7 @@ pub fn focus_existing(port: u16, data_dir: &std::path::Path) -> bool {
         return false;
     };
     let timeout = Duration::from_millis(500);
+    let deadline = Instant::now() + timeout;
     let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
     let Ok(mut stream) = TcpStream::connect_timeout(&addr, timeout) else {
         return false;
@@ -384,6 +385,10 @@ pub fn focus_existing(port: u16, data_dir: &std::path::Path) -> bool {
     let mut answer = Vec::new();
     let mut buf = [0; 1024];
     while answer.len() < 8192 {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() || stream.set_read_timeout(Some(remaining)).is_err() {
+            return false;
+        }
         let Ok(n) = stream.read(&mut buf) else {
             return false;
         };
