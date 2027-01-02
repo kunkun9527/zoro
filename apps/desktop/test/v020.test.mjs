@@ -91,6 +91,13 @@ test("translation picker prioritizes checked local PDFs, never unavailable attac
 		).map((x) => x.filename),
 		[checked.filename, unchecked.filename],
 	);
+	assert.deepEqual(
+		translationsForPdf(
+			[original, unchecked, checked, remote, html],
+			"attachments/paper.pdf",
+		).map((x) => x.filename),
+		[checked.filename, unchecked.filename],
+	);
 });
 
 test("all nine desktop locales have identical leaf keys", () => {
