@@ -36,11 +36,21 @@ export function PaperCardGrid() {
 	const selectPaperRange = useLibraryStore((s) => s.selectPaperRange);
 	const openTab = useTabStore((s) => s.openTab);
 	const translateWindow = useVisibleTranslations("paper", ["title"]);
-	const onWindowChange = useCallback((indices:number[]) => translateWindow(indices.flatMap((i) => {
-		const p = papers[i]; return p && p.entry_type !== "note" ? [p.id] : [];
-	})), [papers, translateWindow]);
-	const getPaperKey = useCallback((paper:PaperResponse) => paper.id, []);
-	const selectedIds = useMemo(() => Array.from(selectedPaperIds), [selectedPaperIds]);
+	const onWindowChange = useCallback(
+		(indices: number[]) =>
+			translateWindow(
+				indices.flatMap((i) => {
+					const p = papers[i];
+					return p && p.entry_type !== "note" ? [p.id] : [];
+				}),
+			),
+		[papers, translateWindow],
+	);
+	const getPaperKey = useCallback((paper: PaperResponse) => paper.id, []);
+	const selectedIds = useMemo(
+		() => Array.from(selectedPaperIds),
+		[selectedPaperIds],
+	);
 
 	const hasSelection = selectedPaperIds.size > 0;
 
@@ -56,7 +66,9 @@ export function PaperCardGrid() {
 		}),
 		[selectAllPapers],
 	);
-	useKeybindings("library", librarySelectHandlers, { enabled: activeTabId === "home" });
+	useKeybindings("library", librarySelectHandlers, {
+		enabled: activeTabId === "home",
+	});
 
 	// Escape to clear selection (not a configurable shortcut)
 	useEffect(() => {
@@ -94,10 +106,22 @@ export function PaperCardGrid() {
 		],
 	);
 
-
 	return (
-		<ScrollArea className="h-full" ref={gridRef} viewportRef={viewportRef} tabIndex={-1}>
-            <VirtualGrid items={papers} getKey={getPaperKey} scrollRef={viewportRef} minimum={280} gap={12} estimate={200} onWindowChange={onWindowChange} renderItem={(paper) => {
+		<ScrollArea
+			className="h-full"
+			ref={gridRef}
+			viewportRef={viewportRef}
+			tabIndex={-1}
+		>
+			<VirtualGrid
+				items={papers}
+				getKey={getPaperKey}
+				scrollRef={viewportRef}
+				minimum={280}
+				gap={12}
+				estimate={200}
+				onWindowChange={onWindowChange}
+				renderItem={(paper) => {
 					const isChecked = selectedPaperIds.has(paper.id);
 
 					const cardContent = (
@@ -150,7 +174,8 @@ export function PaperCardGrid() {
 							{wrappedCard}
 						</div>
 					);
-				}} />
+				}}
+			/>
 		</ScrollArea>
 	);
 }
@@ -200,7 +225,7 @@ function PaperCard({
 		<div
 			data-paper-id={paper.id}
 			className={cn(
-				"cursor-pointer rounded-lg border bg-card p-4 transition-all hover:shadow-md hover:border-primary/30 select-none",
+				"cursor-pointer rounded-lg border bg-card p-4 transition-colors hover:border-primary/40 select-none zoro-paper-card",
 				selected && "ring-2 ring-primary border-primary/50 shadow-md",
 				checked && "ring-2 ring-primary/60 bg-primary/5",
 				isNote && "border-primary/20",

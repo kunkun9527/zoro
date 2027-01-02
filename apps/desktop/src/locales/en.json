@@ -1322,5 +1322,30 @@
 		"error_conditions": "Error / measurement conditions",
 		"addRow": "Add evidence row",
 		"openZotero": "Open in Zotero"
+	},
+	"desktop": {
+		"open": "Open Zoro",
+		"quit": "Quit Zoro",
+		"translating": "Zoro · {{count}} PDF translation task(s)",
+		"hideContinue": "Hide and continue translating",
+		"keepOpen": "Keep Zoro open",
+		"forceExit": "Force quit",
+		"cancel": "Cancel",
+		"exitWarning": "PDF translations are still running. Quitting interrupts them.",
+		"closeToTray": "Hide to system tray when closing the window",
+		"closeToTrayDesc": "Minimize still uses the taskbar. Reopen Zoro from its tray icon.",
+		"resetModels": "Clear all model overrides",
+		"resetModelsDesc": "Quick, normal, heavy, glossary, review and term extraction models will follow the global default.",
+		"advancedMode": "Advanced mode",
+		"advancedOn": "Show advanced mode",
+		"advancedOff": "Hide advanced mode",
+		"commandPalette": "Command palette",
+		"paletteSearch": "Find papers, actions, or themes…",
+		"cycleTheme": "Cycle theme",
+		"translateCurrent": "Translate current paper",
+		"noCommands": "No matching commands or papers",
+		"translationComplete": "PDF translation completed",
+		"openTranslation": "Open translation",
+		"dismiss": "Dismiss"
 	}
 }

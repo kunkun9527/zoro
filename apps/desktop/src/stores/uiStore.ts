@@ -9,7 +9,9 @@ import {
 	loadColumnState,
 	saveColumnState,
 } from "@/lib/columnConfig";
+import { type Theme, readTheme, resolveTheme } from "@/lib/desktopPreferences";
 import i18n from "@/lib/i18n";
+export type { Theme } from "@/lib/desktopPreferences";
 import type { SupportedLanguage } from "@/lib/i18n";
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useState } from "react";
@@ -19,7 +21,6 @@ const ONBOARDING_KEY = "zoro-onboarding-completed";
 
 type View = "library" | "feed" | "papers-cool" | "plugins";
 type ListMode = "list" | "card";
-export type Theme = "light" | "dark" | "system";
 export type CitationPreviewMode = "auto" | "text" | "image" | "off";
 export type BilingualLayout = "interleaved" | "side-by-side";
 
@@ -95,16 +96,13 @@ export function applyUiScale(scale: number): void {
 
 export function applyTheme(theme: Theme): void {
 	const root = document.documentElement;
-	if (theme === "dark") {
-		root.classList.add("dark");
-	} else if (theme === "light") {
-		root.classList.remove("dark");
-	} else {
-		const prefersDark = window.matchMedia(
-			"(prefers-color-scheme: dark)",
-		).matches;
-		root.classList.toggle("dark", prefersDark);
-	}
+	const resolved = resolveTheme(
+		theme,
+		window.matchMedia("(prefers-color-scheme: dark)").matches,
+	);
+	root.classList.toggle("dark", resolved === "dark");
+	root.style.colorScheme = resolved;
+	root.dataset.theme = theme;
 }
 
 export function useIsDarkMode(): boolean {
@@ -154,6 +152,8 @@ interface UiState {
 
 	// Persisted preferences
 	theme: Theme;
+	advancedSettings: boolean;
+	commandPaletteOpen: boolean;
 	confirmBeforeDelete: boolean;
 	defaultView: View;
 	defaultListMode: ListMode;
@@ -198,6 +198,8 @@ interface UiState {
 
 	// Persisted preference actions
 	setTheme: (theme: Theme) => void;
+	setAdvancedSettings: (value: boolean) => void;
+	setCommandPaletteOpen: (open: boolean) => void;
 	setConfirmBeforeDelete: (v: boolean) => void;
 	setDefaultView: (view: View) => void;
 	setDefaultListMode: (mode: ListMode) => void;
@@ -297,7 +299,9 @@ export const useUiStore = create<UiState>((set, get) => ({
 
 	showOnboarding: localStorage.getItem(ONBOARDING_KEY) !== "true",
 
-	theme: loadSetting<Theme>("zoro-theme", "system"),
+	theme: readTheme(localStorage),
+	advancedSettings: loadSetting<boolean>("zoro-advanced-settings", false),
+	commandPaletteOpen: false,
 	confirmBeforeDelete: loadSetting<boolean>("zoro-confirm-delete", true),
 	defaultView: savedDefaultView,
 	defaultListMode: savedDefaultListMode,
@@ -351,6 +355,11 @@ export const useUiStore = create<UiState>((set, get) => ({
 		saveSetting("zoro-theme", theme);
 		applyTheme(theme);
 		set({ theme });
+	},
+	setCommandPaletteOpen: (open) => set({ commandPaletteOpen: open }),
+	setAdvancedSettings: (value) => {
+		saveSetting("zoro-advanced-settings", value);
+		set({ advancedSettings: value });
 	},
 	setConfirmBeforeDelete: (v) => {
 		saveSetting("zoro-confirm-delete", v);

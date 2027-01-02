@@ -1314,5 +1314,30 @@
 		"error_conditions": "Error / measurement conditions",
 		"addRow": "Add evidence row",
 		"openZotero": "Open in Zotero"
+	},
+	"desktop": {
+		"open": "Zoro öffnen",
+		"quit": "Zoro beenden",
+		"translating": "Zoro · {{count}} laufende PDF-Übersetzungen",
+		"hideContinue": "Ausblenden und weiter übersetzen",
+		"keepOpen": "Zoro geöffnet lassen",
+		"forceExit": "Beenden erzwingen",
+		"cancel": "Abbrechen",
+		"exitWarning": "PDF-Übersetzungen laufen noch. Beenden unterbricht sie.",
+		"closeToTray": "Beim Schließen in den Infobereich ausblenden",
+		"closeToTrayDesc": "Minimieren nutzt weiterhin die Taskleiste. Zoro lässt sich über das Infobereich-Symbol öffnen.",
+		"resetModels": "Alle Modellüberschreibungen löschen",
+		"resetModelsDesc": "Schnell, normal, intensiv, Glossar, Prüfung und Begriffsextraktion verwenden wieder das globale Standardmodell.",
+		"advancedMode": "Erweiterter Modus",
+		"advancedOn": "Erweiterten Modus anzeigen",
+		"advancedOff": "Erweiterten Modus ausblenden",
+		"commandPalette": "Befehlspalette",
+		"paletteSearch": "Artikel, Aktionen oder Themen suchen…",
+		"cycleTheme": "Design wechseln",
+		"translateCurrent": "Aktuellen Artikel übersetzen",
+		"noCommands": "Keine passenden Befehle oder Artikel",
+		"translationComplete": "PDF-Übersetzung abgeschlossen",
+		"openTranslation": "Übersetzung öffnen",
+		"dismiss": "Schließen"
 	}
 }

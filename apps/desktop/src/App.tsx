@@ -3,6 +3,7 @@
 // See LICENSE file in the project root for full license information.
 
 import { BackgroundTaskPanel } from "@/components/BackgroundTaskPanel";
+import { CommandPalette } from "@/components/CommandPalette";
 import { LogPanel } from "@/components/LogPanel";
 import { OnboardingOverlay } from "@/components/OnboardingOverlay";
 import { AgentPanel } from "@/components/agent/AgentPanel";
@@ -53,6 +54,7 @@ export default function App() {
 	const loadAllEnabled = usePluginStore((s) => s.loadAllEnabled);
 	const tabs = useTabStore((s) => s.tabs);
 	const activeTabId = useTabStore((s) => s.activeTabId);
+	const paletteOpen = useUiStore((s) => s.commandPaletteOpen);
 	const metadataSearchPaperId = useUiStore((s) => s.metadataSearchPaperId);
 
 	// Global keyboard shortcuts
@@ -153,6 +155,11 @@ export default function App() {
 		body: string;
 	} | null>(null);
 	const [updateInstalling, setUpdateInstalling] = useState(false);
+	const [pdfNotice, setPdfNotice] = useState<{
+		paperId: string;
+		paperTitle: string;
+		outputFilename: string;
+	} | null>(null);
 
 	// Check for updates on startup (if auto-check is enabled)
 	useEffect(() => {
@@ -214,9 +221,7 @@ export default function App() {
 		}
 		// Sync native menu language with UI language on startup
 		const lang = useUiStore.getState().language;
-		if (lang !== "en") {
-			invoke("set_menu_language", { lang }).catch(() => {});
-		}
+		invoke("set_menu_language", { lang }).catch(() => {});
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [
 		fetchPapers,
@@ -255,14 +260,12 @@ export default function App() {
 			"cli-open-paper",
 			(event) => {
 				const { id, title, hasPdf } = event.payload;
-				useTabStore
-					.getState()
-					.openTab({
-						type: "reader",
-						paperId: id,
-						title,
-						readerMode: hasPdf ? "pdf" : "html",
-					});
+				useTabStore.getState().openTab({
+					type: "reader",
+					paperId: id,
+					title,
+					readerMode: hasPdf ? "pdf" : "html",
+				});
 			},
 		);
 		const unlistenUpdated = listen("paper-updated", () => {
@@ -270,8 +273,13 @@ export default function App() {
 		});
 		// When a PDF translation completes, refresh paper data so the new
 		// attachment appears in the library list and reader toolbars.
-		const unlistenPdfComplete = listen("pdf-translation-complete", () => {
+		const unlistenPdfComplete = listen<{
+			paperId: string;
+			paperTitle: string;
+			outputFilename: string;
+		}>("pdf-translation-complete", (event) => {
 			fetchPapers();
+			setPdfNotice(event.payload);
 		});
 		// When the background filesystem scanner detects changes (e.g. AI agent
 		// wrote a file, manual copy, etc.), refresh the library view.
@@ -389,7 +397,7 @@ export default function App() {
 							<Webview
 								url={tab.url ?? ""}
 								feedItem={tab.feedItem}
-								isActive={activeTabId === tab.id}
+								isActive={activeTabId === tab.id && !paletteOpen}
 							/>
 						</div>
 					);
@@ -398,6 +406,46 @@ export default function App() {
 
 			<FileDropZone />
 			<BackgroundTaskPanel />
+			<CommandPalette />
+			{pdfNotice && (
+				<aside className="zoro-pdf-notice" aria-live="polite">
+					<div className="min-w-0">
+						<div className="text-sm font-medium">
+							{t("desktop.translationComplete")}
+						</div>
+						<div
+							className="truncate text-xs text-muted-foreground"
+							title={pdfNotice.paperTitle}
+						>
+							{pdfNotice.paperTitle}
+						</div>
+					</div>
+					<button
+						className="text-xs font-medium text-primary hover:underline shrink-0"
+						type="button"
+						onClick={() => {
+							useTabStore.getState().openTab({
+								type: "reader",
+								paperId: pdfNotice.paperId,
+								title: pdfNotice.paperTitle,
+								readerMode: "pdf",
+								pdfFilename: pdfNotice.outputFilename,
+							});
+							setPdfNotice(null);
+						}}
+					>
+						{t("desktop.openTranslation")}
+					</button>
+					<button
+						className="text-xs text-muted-foreground shrink-0"
+						type="button"
+						onClick={() => setPdfNotice(null)}
+						aria-label={t("desktop.dismiss")}
+					>
+						×
+					</button>
+				</aside>
+			)}
 			{metadataSearchPaperId && <MetadataSearchDialog />}
 			{debugMode && <LogPanel />}
 			{showOnboarding && (

@@ -1314,5 +1314,30 @@
 		"error_conditions": "Error / measurement conditions",
 		"addRow": "Add evidence row",
 		"openZotero": "Open in Zotero"
+	},
+	"desktop": {
+		"open": "Открыть Zoro",
+		"quit": "Выйти из Zoro",
+		"translating": "Zoro · выполняется перевод PDF: {{count}}",
+		"hideContinue": "Скрыть и продолжить перевод",
+		"keepOpen": "Оставить Zoro открытым",
+		"forceExit": "Принудительно выйти",
+		"cancel": "Отмена",
+		"exitWarning": "Перевод PDF ещё выполняется. Выход прервёт перевод.",
+		"closeToTray": "Скрывать в системный трей при закрытии окна",
+		"closeToTrayDesc": "Сворачивание по-прежнему использует панель задач. Откройте Zoro значком в трее.",
+		"resetModels": "Сбросить все переопределения моделей",
+		"resetModelsDesc": "Быстрый, обычный, углублённый перевод, глоссарий, проверка и извлечение терминов будут использовать общую модель.",
+		"advancedMode": "Расширенный режим",
+		"advancedOn": "Показать расширенный режим",
+		"advancedOff": "Скрыть расширенный режим",
+		"commandPalette": "Палитра команд",
+		"paletteSearch": "Поиск статей, действий или тем…",
+		"cycleTheme": "Переключить тему",
+		"translateCurrent": "Перевести текущую статью",
+		"noCommands": "Подходящих команд или статей нет",
+		"translationComplete": "Перевод PDF завершён",
+		"openTranslation": "Открыть перевод",
+		"dismiss": "Закрыть"
 	}
 }

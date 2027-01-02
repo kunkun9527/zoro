@@ -2,8 +2,9 @@
 // Licensed under the AGPL-3.0 license.
 // See LICENSE file in the project root for full license information.
 
+import { readTheme } from "@/lib/desktopPreferences";
 import { applyTheme, applyUiScale } from "@/stores/uiStore";
-import type { Theme } from "@/stores/uiStore";
+import { useUiStore } from "@/stores/uiStore";
 import React from "react";
 import ReactDOM from "react-dom/client";
 import App from "./App";
@@ -11,16 +12,7 @@ import "@/lib/i18n";
 import "@/styles/globals.css";
 
 // Apply persisted theme before first paint to avoid flash
-const savedTheme = (() => {
-	try {
-		const raw = localStorage.getItem("zoro-theme");
-		if (raw) return JSON.parse(raw) as Theme;
-	} catch {
-		// ignore
-	}
-	return "system" as Theme;
-})();
-applyTheme(savedTheme);
+applyTheme(readTheme(localStorage));
 
 // Apply persisted UI scale before first paint
 const savedUiScale = (() => {
@@ -40,8 +32,7 @@ if (savedUiScale !== 1) {
 window
 	.matchMedia("(prefers-color-scheme: dark)")
 	.addEventListener("change", () => {
-		const current = localStorage.getItem("zoro-theme");
-		if (!current || JSON.parse(current) === "system") {
+		if (useUiStore.getState().theme === "system") {
 			applyTheme("system");
 		}
 	});

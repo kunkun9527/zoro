@@ -800,7 +800,7 @@ function ReaderToolbar({
 	];
 
 	return (
-		<header className="flex h-12 items-center gap-2 border-b px-3 shrink-0">
+		<header className="zoro-reader-toolbar flex h-12 items-center gap-2 border-b px-3 shrink-0">
 			{/* Toggle left sidebar */}
 			<button
 				type="button"

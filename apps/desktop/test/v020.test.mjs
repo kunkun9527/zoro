@@ -31,6 +31,9 @@ test("all nine locales contain quality and collapsed advanced-mode labels",()=>{
     assert.equal(v.settings.navMcpServer,undefined);
   }
   const src=readFileSync(new URL("../src/components/research/ResearchSettings.tsx",import.meta.url),"utf8");
-  assert.match(src,/<details className=/);
-  assert.doesNotMatch(src,/<details[^>]*\bopen[=\s>]/);
+  assert.match(src,/<AdvancedDetails className=/);
+  assert.doesNotMatch(src,/<AdvancedDetails[^>]*\bopen[=\s>]/);
+  const controls=readFileSync(new URL("../src/components/ui/desktop-controls.tsx",import.meta.url),"utf8");
+  assert.match(controls,/<details\s+open=\{expanded\}/);
+  assert.match(readFileSync(new URL("../src/stores/uiStore.ts",import.meta.url),"utf8"), /advancedSettings:\s*loadSetting<boolean>\("zoro-advanced-settings",\s*false\)/);
 });

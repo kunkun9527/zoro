@@ -106,7 +106,7 @@ export function Sidebar() {
 	};
 
 	return (
-		<div className="flex h-full flex-col bg-muted/30 select-none">
+		<div className="flex h-full flex-col bg-sidebar select-none">
 			{/* Header */}
 			<div className="flex h-14 items-center gap-2 border-b px-4">
 				<BookOpen className="h-5 w-5 text-primary" />
@@ -114,7 +114,7 @@ export function Sidebar() {
 			</div>
 
 			<ScrollArea className="flex-1">
-				<div className="px-1 py-2">
+				<div className="px-2 py-2">
 					{/* ===== My Library ===== */}
 					<ContextMenu>
 						<ContextMenuTrigger asChild>

@@ -1,3 +1,4 @@
+import { useUiStore } from "@/stores/uiStore";
 // Copyright (c) 2026 Ruihang Li and the Zoro Team
 // Licensed under the AGPL-3.0 license.
 // See LICENSE file in the project root for full license information.
@@ -44,7 +45,13 @@ interface BrowserPanelProps {
 	paperId?: string;
 }
 
-export function BrowserPanel({ storageKey, isActive, paperId }: BrowserPanelProps) {
+export function BrowserPanel({
+	storageKey,
+	isActive: panelActive,
+	paperId,
+}: BrowserPanelProps) {
+	const paletteOpen = useUiStore((s) => s.commandPaletteOpen);
+	const isActive = panelActive && !paletteOpen;
 	const { t } = useTranslation();
 	const isDark = useIsDarkMode();
 	const lsKey = `zoro-browser-tabs-${storageKey}`;
@@ -168,7 +175,8 @@ export function BrowserPanel({ storageKey, isActive, paperId }: BrowserPanelProp
 						if (getLabel(tab.id) === label) {
 							const newTitle = title || tab.title;
 							const newFavicon = favicon || tab.favicon;
-							if (tab.title === newTitle && tab.favicon === newFavicon) return tab;
+							if (tab.title === newTitle && tab.favicon === newFavicon)
+								return tab;
 							return { ...tab, title: newTitle, favicon: newFavicon };
 						}
 						return tab;
@@ -217,31 +225,34 @@ export function BrowserPanel({ storageKey, isActive, paperId }: BrowserPanelProp
 		}
 
 		// Panel is active — hide all webviews first (clean slate), then show the active one
-		commands.hideAllBrowserWebviews().then(() => {
-			// Guard: panel might have become inactive while awaiting
-			if (!isActiveRef.current) return;
+		commands
+			.hideAllBrowserWebviews()
+			.then(() => {
+				// Guard: panel might have become inactive while awaiting
+				if (!isActiveRef.current) return;
 
-			const latestTabs = tabsRef.current;
-			for (const tab of latestTabs) {
-				const label = getLabel(tab.id);
-				if (tab.id === activeTabId && createdWebviews.current.has(label)) {
-					const container = containerRefs.current.get(tab.id);
-					const rect = container?.getBoundingClientRect();
-					if (rect && rect.width > 0 && rect.height > 0) {
-						commands.showBrowserWebview(label).catch(() => {});
-						commands
-							.resizeBrowserWebview(
-								label,
-								rect.left,
-								rect.top,
-								rect.width,
-								rect.height,
-							)
-							.catch(() => {});
+				const latestTabs = tabsRef.current;
+				for (const tab of latestTabs) {
+					const label = getLabel(tab.id);
+					if (tab.id === activeTabId && createdWebviews.current.has(label)) {
+						const container = containerRefs.current.get(tab.id);
+						const rect = container?.getBoundingClientRect();
+						if (rect && rect.width > 0 && rect.height > 0) {
+							commands.showBrowserWebview(label).catch(() => {});
+							commands
+								.resizeBrowserWebview(
+									label,
+									rect.left,
+									rect.top,
+									rect.width,
+									rect.height,
+								)
+								.catch(() => {});
+						}
 					}
 				}
-			}
-		}).catch(() => {});
+			})
+			.catch(() => {});
 	}, [isActive, activeTabId, getLabel]);
 
 	// Re-sync webview position on window resize (ResizeObserver misses position-only changes)
@@ -327,13 +338,7 @@ export function BrowserPanel({ storageKey, isActive, paperId }: BrowserPanelProp
 					const r = container.getBoundingClientRect();
 					if (r.width > 0 && r.height > 0) {
 						commands
-							.resizeBrowserWebview(
-								label,
-								r.left,
-								r.top,
-								r.width,
-								r.height,
-							)
+							.resizeBrowserWebview(label, r.left, r.top, r.width, r.height)
 							.catch(() => {});
 					}
 				});
@@ -368,12 +373,22 @@ export function BrowserPanel({ storageKey, isActive, paperId }: BrowserPanelProp
 		(url?: string) => {
 			const id = `bt-${Date.now()}`;
 			if (url) {
-				const newTab: BrowserTab = { id, url, title: extractTitle(url), favicon: "" };
+				const newTab: BrowserTab = {
+					id,
+					url,
+					title: extractTitle(url),
+					favicon: "",
+				};
 				setTabs((prev) => [...prev, newTab]);
 				setActiveTabId(id);
 			} else {
 				// Show new tab page (no URL)
-				const newTab: BrowserTab = { id, url: "", title: t("browser.newTab"), favicon: "" };
+				const newTab: BrowserTab = {
+					id,
+					url: "",
+					title: t("browser.newTab"),
+					favicon: "",
+				};
 				setTabs((prev) => [...prev, newTab]);
 				setActiveTabId(id);
 			}
@@ -419,12 +434,9 @@ export function BrowserPanel({ storageKey, isActive, paperId }: BrowserPanelProp
 	);
 
 	// Switch to a tab
-	const switchTab = useCallback(
-		(tabId: string) => {
-			setActiveTabId(tabId);
-		},
-		[],
-	);
+	const switchTab = useCallback((tabId: string) => {
+		setActiveTabId(tabId);
+	}, []);
 
 	// Close a tab
 	const closeTab = useCallback(
@@ -434,8 +446,7 @@ export function BrowserPanel({ storageKey, isActive, paperId }: BrowserPanelProp
 				const newTabs = prev.filter((t) => t.id !== tabId);
 				if (activeTabId === tabId) {
 					const idx = prev.findIndex((t) => t.id === tabId);
-					const nextActive =
-						newTabs[Math.min(idx, newTabs.length - 1)] ?? null;
+					const nextActive = newTabs[Math.min(idx, newTabs.length - 1)] ?? null;
 					setActiveTabId(nextActive?.id ?? null);
 				}
 				return newTabs;
@@ -651,10 +662,7 @@ export function BrowserPanel({ storageKey, isActive, paperId }: BrowserPanelProp
 						<Button
 							variant="ghost"
 							size="icon"
-							className={cn(
-								"h-6 w-6 shrink-0",
-								savedLink && "text-primary",
-							)}
+							className={cn("h-6 w-6 shrink-0", savedLink && "text-primary")}
 							onClick={async () => {
 								if (savedLink) {
 									await removeLink(savedLink.id);

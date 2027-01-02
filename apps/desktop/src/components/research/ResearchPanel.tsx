@@ -1,4 +1,5 @@
 import { Button } from "@/components/ui/button";
+import { DesktopSelect } from "@/components/ui/desktop-controls";
 import { VirtualRows } from "@/components/ui/virtual-rows";
 // Copyright (c) 2026 Ruihang Li and the Zoro Team
 // Licensed under the AGPL-3.0 license.
@@ -291,7 +292,7 @@ export function ResearchPanel({ paperId }: { paperId: string }) {
 				)}
 				<h4 className="font-semibold">{t("research.pending")}</h4>
 				{!!data?.pending.length && (
-					<select
+					<DesktopSelect
 						aria-label={t("research.scope")}
 						className="w-full rounded border bg-background p-1"
 						value={scope}
@@ -305,7 +306,7 @@ export function ResearchPanel({ paperId }: { paperId: string }) {
 								{p.name}
 							</option>
 						))}
-					</select>
+					</DesktopSelect>
 				)}
 				{data && (
 					<VirtualRows
@@ -416,7 +417,7 @@ export function ResearchPanel({ paperId }: { paperId: string }) {
 			</section>
 			<section className="space-y-1 border-t pt-2">
 				<h3 className="font-semibold">{t("research.compare")}</h3>
-				<select
+				<DesktopSelect
 					aria-label={t("research.compare")}
 					className="w-full rounded border bg-background p-1"
 					value={comparisonId}
@@ -428,7 +429,7 @@ export function ResearchPanel({ paperId }: { paperId: string }) {
 							{c.title}
 						</option>
 					))}
-				</select>
+				</DesktopSelect>
 				{!comparisonId && (
 					<input
 						aria-label={t("research.comparisonTitle")}

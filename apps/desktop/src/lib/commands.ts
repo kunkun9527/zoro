@@ -1816,3 +1816,17 @@ export const zoteroOpenItem = (
 ) => invoke<void>("zotero_open_item", { paperId, libraryId, itemKey });
 export const researchRefineSelection = (paperId: string, text: string) =>
 	invoke<string>("research_refine_selection", { paperId, text });
+
+export const getCloseToTray = () => invoke<boolean>("get_close_to_tray");
+export const setCloseToTray = (enabled: boolean) =>
+	invoke<void>("set_close_to_tray", { enabled });
+export const clearModelOverrides = () => invoke<void>("clear_model_overrides");
+
+export interface PalettePaper {
+	id: string;
+	title: string;
+	pdf_downloaded: boolean;
+	html_downloaded: boolean;
+}
+export const palettePapers = (query: string) =>
+	invoke<PalettePaper[]>("palette_papers", { query });

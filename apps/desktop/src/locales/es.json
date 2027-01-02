@@ -1314,5 +1314,30 @@
 		"error_conditions": "Error / measurement conditions",
 		"addRow": "Add evidence row",
 		"openZotero": "Open in Zotero"
+	},
+	"desktop": {
+		"open": "Abrir Zoro",
+		"quit": "Salir de Zoro",
+		"translating": "Zoro · {{count}} traducciones PDF en curso",
+		"hideContinue": "Ocultar y continuar traduciendo",
+		"keepOpen": "Mantener Zoro abierto",
+		"forceExit": "Forzar salida",
+		"cancel": "Cancelar",
+		"exitWarning": "Hay traducciones PDF en curso. Salir las interrumpe.",
+		"closeToTray": "Ocultar en la bandeja del sistema al cerrar",
+		"closeToTrayDesc": "Minimizar sigue usando la barra de tareas. Abra Zoro desde el icono de la bandeja.",
+		"resetModels": "Borrar todas las preferencias de modelo",
+		"resetModelsDesc": "Los modelos rápido, normal, intensivo, de glosario, revisión y extracción de términos seguirán el modelo global.",
+		"advancedMode": "Modo avanzado",
+		"advancedOn": "Mostrar modo avanzado",
+		"advancedOff": "Ocultar modo avanzado",
+		"commandPalette": "Paleta de comandos",
+		"paletteSearch": "Buscar artículos, acciones o temas…",
+		"cycleTheme": "Cambiar tema",
+		"translateCurrent": "Traducir artículo actual",
+		"noCommands": "No hay comandos ni artículos coincidentes",
+		"translationComplete": "Traducción PDF completada",
+		"openTranslation": "Abrir traducción",
+		"dismiss": "Cerrar"
 	}
 }

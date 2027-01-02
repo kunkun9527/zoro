@@ -1,4 +1,5 @@
 import { Button } from "@/components/ui/button";
+import { DesktopSelect, Switch } from "@/components/ui/desktop-controls";
 // Copyright (c) 2026 Ruihang Li and the Zoro Team
 // Licensed under the AGPL-3.0 license.
 // See LICENSE file in the project root for full license information.
@@ -79,7 +80,7 @@ export function ZoteroSyncSettings() {
 		}
 	};
 	return (
-		<section className="space-y-2 rounded-md border p-3 text-xs">
+		<section className="zoro-settings-card space-y-2 rounded-md border p-3 text-xs">
 			<h3 className="text-sm font-semibold">{t("research.zoteroSync")}</h3>
 			<p className="text-muted-foreground">{t("research.zoteroDesc")}</p>
 			<label>
@@ -122,9 +123,10 @@ export function ZoteroSyncSettings() {
 			</div>
 			{libraries.length > 0 && (
 				<>
-					<label>
+					<label htmlFor="zoro-zoterosyncsettings-control-1">
 						{t("research.library")}
-						<select
+						<DesktopSelect
+							id="zoro-zoterosyncsettings-control-1"
 							value={library ?? ""}
 							disabled={busy}
 							onChange={(e) => {
@@ -138,11 +140,12 @@ export function ZoteroSyncSettings() {
 									{l.name}
 								</option>
 							))}
-						</select>
+						</DesktopSelect>
 					</label>
-					<label>
+					<label htmlFor="zoro-zoterosyncsettings-control-2">
 						{t("research.collection")}
-						<select
+						<DesktopSelect
+							id="zoro-zoterosyncsettings-control-2"
 							value={collection}
 							disabled={busy}
 							onChange={(e) => setCollection(e.target.value)}
@@ -154,13 +157,16 @@ export function ZoteroSyncSettings() {
 									{c.name}
 								</option>
 							))}
-						</select>
+						</DesktopSelect>
 					</label>
 				</>
 			)}
-			<label className="flex items-center gap-2">
-				<input
-					type="checkbox"
+			<label
+				className="flex items-center gap-2"
+				htmlFor="zoro-zoterosyncsettings-control-3"
+			>
+				<Switch
+					id="zoro-zoterosyncsettings-control-3"
 					checked={linked}
 					disabled={busy}
 					onChange={(e) => setLinked(e.target.checked)}

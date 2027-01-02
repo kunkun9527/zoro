@@ -1,4 +1,9 @@
 import { Button } from "@/components/ui/button";
+import {
+	AdvancedDetails,
+	DesktopSelect,
+	Switch,
+} from "@/components/ui/desktop-controls";
 import { VirtualRows } from "@/components/ui/virtual-rows";
 // Copyright (c) 2026 Ruihang Li and the Zoro Team
 // Licensed under the AGPL-3.0 license.
@@ -109,16 +114,20 @@ export function ResearchSettings({
 			setTarget("");
 		});
 	return (
-		<section className="space-y-3 rounded-md border p-3">
+		<section className="zoro-settings-card space-y-3 rounded-md border p-3">
 			<h3 className="text-sm font-semibold">{t("research.workflow")}</h3>
 			<p className="text-xs text-muted-foreground">
 				{t("research.workflowDesc")}
 			</p>
 			{prefs && (
 				<div className="grid gap-2 text-xs">
-					<label className="flex items-center justify-between gap-2">
+					<label
+						className="flex items-center justify-between gap-2"
+						htmlFor="zoro-researchsettings-control-1"
+					>
 						{t("research.quality")}
-						<select
+						<DesktopSelect
+							id="zoro-researchsettings-control-1"
 							value={prefs.quality}
 							onChange={(e) =>
 								setPrefs({ ...prefs, quality: e.target.value as QualityMode })
@@ -130,7 +139,7 @@ export function ResearchSettings({
 									{t(`research.${m}`)}
 								</option>
 							))}
-						</select>
+						</DesktopSelect>
 					</label>
 					<p className="text-muted-foreground">
 						{t(`research.${prefs.quality}Description`)}
@@ -145,9 +154,13 @@ export function ResearchSettings({
 				</div>
 			)}
 			<h4 className="text-xs font-semibold">{t("research.profiles")}</h4>
-			<label className="block text-xs">
+			<label
+				className="block text-xs"
+				htmlFor="zoro-researchsettings-control-2"
+			>
 				{t("research.scope")}
-				<select
+				<DesktopSelect
+					id="zoro-researchsettings-control-2"
 					value={scope}
 					disabled={busy}
 					onChange={(e) => changeScope(e.target.value)}
@@ -163,7 +176,7 @@ export function ResearchSettings({
 									: p.name}
 						</option>
 					))}
-				</select>
+				</DesktopSelect>
 			</label>
 			<h4 className="text-xs font-semibold">
 				{t("research.terms")} ({data?.lang})
@@ -184,7 +197,7 @@ export function ResearchSettings({
 					value={target}
 					onChange={(e) => setTarget(e.target.value)}
 				/>
-				<select
+				<DesktopSelect
 					aria-label={t("research.strategy")}
 					value={strategy}
 					onChange={(e) => setStrategy(e.target.value as TermStrategy)}
@@ -195,7 +208,7 @@ export function ResearchSettings({
 							{t(`research.${s}`)}
 						</option>
 					))}
-				</select>
+				</DesktopSelect>
 				<Button
 					size="sm"
 					disabled={
@@ -259,10 +272,7 @@ export function ResearchSettings({
 					/>
 				)}
 			</div>
-			<details className="rounded-md border p-3">
-				<summary className="cursor-pointer text-sm font-medium">
-					{t("settings.translationAdvanced")}
-				</summary>
+			<AdvancedDetails className="rounded-md border p-3">
 				<div className="mt-3 space-y-3">
 					{prefs && (
 						<div className="grid gap-2 text-xs">
@@ -270,15 +280,19 @@ export function ResearchSettings({
 								{t("research.reviewModel")}
 								<input
 									className="block w-full rounded border bg-background p-1"
+									placeholder={t("settings.useGlobalDefault")}
 									value={prefs.review_model}
 									onChange={(e) =>
 										setPrefs({ ...prefs, review_model: e.target.value })
 									}
 								/>
 							</label>
-							<label className="flex items-center gap-2">
-								<input
-									type="checkbox"
+							<label
+								className="flex items-center gap-2"
+								htmlFor="zoro-researchsettings-control-3"
+							>
+								<Switch
+									id="zoro-researchsettings-control-3"
 									checked={prefs.refine_core_only}
 									onChange={(e) =>
 										setPrefs({ ...prefs, refine_core_only: e.target.checked })
@@ -286,9 +300,12 @@ export function ResearchSettings({
 								/>
 								{t("research.coreOnly")}
 							</label>
-							<label className="flex items-center gap-2">
-								<input
-									type="checkbox"
+							<label
+								className="flex items-center gap-2"
+								htmlFor="zoro-researchsettings-control-4"
+							>
+								<Switch
+									id="zoro-researchsettings-control-4"
 									checked={prefs.preflight_pdf}
 									onChange={(e) =>
 										setPrefs({ ...prefs, preflight_pdf: e.target.checked })
@@ -300,6 +317,7 @@ export function ResearchSettings({
 								{t("research.termModel")}
 								<input
 									className="block w-full rounded border bg-background p-1"
+									placeholder={t("settings.useGlobalDefault")}
 									value={prefs.term_extraction_model}
 									onChange={(e) =>
 										setPrefs({
@@ -309,9 +327,12 @@ export function ResearchSettings({
 									}
 								/>
 							</label>
-							<label className="flex items-center gap-2">
-								<input
-									type="checkbox"
+							<label
+								className="flex items-center gap-2"
+								htmlFor="zoro-researchsettings-control-5"
+							>
+								<Switch
+									id="zoro-researchsettings-control-5"
 									checked={prefs.save_auto_extracted_glossary}
 									onChange={(e) =>
 										setPrefs({
@@ -421,7 +442,7 @@ export function ResearchSettings({
 							</label>
 							<p>{t("research.bindDesc")}</p>
 							<div className="flex gap-2">
-								<select
+								<DesktopSelect
 									aria-label={t("research.bind")}
 									value={binding}
 									onChange={(e) => setBinding(e.target.value)}
@@ -441,7 +462,7 @@ export function ResearchSettings({
 											{t("research.tag")}: {tag.name}
 										</option>
 									))}
-								</select>
+								</DesktopSelect>
 								<Button
 									size="sm"
 									disabled={!binding || busy}
@@ -489,16 +510,17 @@ export function ResearchSettings({
 						</div>
 					)}
 					<div className="space-y-1 text-xs">
-						<label>
+						<label htmlFor="zoro-researchsettings-control-6">
 							{t("research.format")}{" "}
-							<select
+							<DesktopSelect
+								id="zoro-researchsettings-control-6"
 								value={format}
 								onChange={(e) => setFormat(e.target.value)}
 								className="rounded border bg-background p-1"
 							>
 								<option value="csv">CSV</option>
 								<option value="yaml">YAML</option>
-							</select>
+							</DesktopSelect>
 						</label>
 						<input
 							type="file"
@@ -589,7 +611,7 @@ export function ResearchSettings({
 
 					{advancedContent}
 				</div>
-			</details>
+			</AdvancedDetails>
 			{status && (
 				<p aria-live="polite" className="text-xs break-words">
 					{status}

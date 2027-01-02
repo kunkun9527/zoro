@@ -1322,5 +1322,30 @@
 		"error_conditions": "误差 / 测量条件",
 		"addRow": "添加证据行",
 		"openZotero": "在 Zotero 中打开"
+	},
+	"desktop": {
+		"open": "打开 Zoro",
+		"quit": "彻底退出",
+		"translating": "Zoro · {{count}} 个 PDF 翻译任务进行中",
+		"hideContinue": "隐藏到托盘继续翻译",
+		"keepOpen": "保持 Zoro 打开",
+		"forceExit": "强制退出",
+		"cancel": "取消",
+		"exitWarning": "仍有 PDF 翻译任务正在运行，退出会中断翻译。",
+		"closeToTray": "关闭窗口时隐藏到系统托盘",
+		"closeToTrayDesc": "最小化仍进入任务栏。点击托盘图标即可唤出 Zoro。",
+		"resetModels": "清空全部覆盖（恢复跟随默认模型）",
+		"resetModelsDesc": "快速、常规、重度、术语表、审校与术语提取模型均跟随全局默认模型。",
+		"advancedMode": "高级模式",
+		"advancedOn": "启用高级模式",
+		"advancedOff": "关闭高级模式",
+		"commandPalette": "命令面板",
+		"paletteSearch": "搜索论文、操作或主题…",
+		"cycleTheme": "切换主题",
+		"translateCurrent": "翻译当前论文",
+		"noCommands": "未找到匹配的命令或论文",
+		"translationComplete": "PDF 翻译已完成",
+		"openTranslation": "打开译文",
+		"dismiss": "关闭提示"
 	}
 }

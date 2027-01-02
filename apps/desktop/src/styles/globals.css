@@ -10,48 +10,59 @@
 
 @layer base {
 	:root {
-		--background: 0 0% 100%;
-		--foreground: 0 0% 3.9%;
+		--background: 45 33% 98%;
+		--sidebar: 36 15% 93%;
+		--foreground: 28 12% 17%;
 		--card: 0 0% 100%;
-		--card-foreground: 0 0% 3.9%;
-		--popover: 0 0% 100%;
-		--popover-foreground: 0 0% 3.9%;
-		--primary: 221 83% 53%;
-		--primary-foreground: 210 40% 98%;
-		--secondary: 210 40% 96%;
-		--secondary-foreground: 222.2 47.4% 11.2%;
-		--muted: 210 40% 96%;
-		--muted-foreground: 215.4 16.3% 46.9%;
-		--accent: 210 40% 96%;
-		--accent-foreground: 222.2 47.4% 11.2%;
-		--destructive: 0 84.2% 60.2%;
-		--destructive-foreground: 210 40% 98%;
-		--border: 214.3 31.8% 91.4%;
-		--input: 214.3 31.8% 91.4%;
-		--ring: 221 83% 53%;
-		--radius: 0.5rem;
+		--card-foreground: 28 12% 17%;
+		--popover: 42 24% 99%;
+		--popover-foreground: 28 12% 17%;
+		--primary: 212 67% 40%;
+		--primary-foreground: 0 0% 100%;
+		--secondary: 36 13% 92%;
+		--secondary-foreground: 28 12% 22%;
+		--muted: 36 13% 93%;
+		--muted-foreground: 29 8% 40%;
+		--accent: 210 30% 92%;
+		--accent-foreground: 212 60% 29%;
+		--destructive: 0 70% 42%;
+		--destructive-foreground: 0 0% 100%;
+		--border: 35 12% 86%;
+		--input: 35 12% 82%;
+		--ring: 212 67% 40%;
+		--radius: 0.65rem;
+		--shadow-surface: 0 1px 2px rgb(38 29 18 / 5%), 0 4px 12px
+			rgb(38 29 18 / 3%);
+		--shadow-overlay: 0 2px 8px rgb(20 17 14 / 9%), 0 18px 48px
+			rgb(20 17 14 / 18%);
+		--scroll-thumb: rgb(44 39 32 / 18%);
+		--scroll-hover: rgb(44 39 32 / 38%);
 	}
-
 	.dark {
-		--background: 222 47% 11%;
-		--foreground: 210 40% 98%;
-		--card: 222 47% 11%;
-		--card-foreground: 210 40% 98%;
-		--popover: 222 47% 11%;
-		--popover-foreground: 210 40% 98%;
-		--primary: 217 91% 60%;
-		--primary-foreground: 222 47% 11%;
-		--secondary: 217 33% 17%;
-		--secondary-foreground: 210 40% 98%;
-		--muted: 217 33% 17%;
-		--muted-foreground: 215 20% 65%;
-		--accent: 217 33% 17%;
-		--accent-foreground: 210 40% 98%;
-		--destructive: 0 63% 31%;
-		--destructive-foreground: 210 40% 98%;
-		--border: 217 33% 17%;
-		--input: 217 33% 17%;
-		--ring: 224 76% 48%;
+		--background: 0 0% 11%;
+		--sidebar: 0 0% 14%;
+		--foreground: 40 8% 91%;
+		--card: 0 0% 16%;
+		--card-foreground: 40 8% 91%;
+		--popover: 0 0% 18%;
+		--popover-foreground: 40 8% 91%;
+		--primary: 213 86% 73%;
+		--primary-foreground: 216 38% 15%;
+		--secondary: 0 0% 21%;
+		--secondary-foreground: 0 0% 89%;
+		--muted: 0 0% 18%;
+		--muted-foreground: 0 0% 67%;
+		--accent: 216 19% 24%;
+		--accent-foreground: 213 86% 82%;
+		--destructive: 0 58% 39%;
+		--destructive-foreground: 0 0% 100%;
+		--border: 0 0% 25%;
+		--input: 0 0% 30%;
+		--ring: 213 86% 70%;
+		--shadow-surface: 0 1px 2px rgb(0 0 0 / 25%), 0 4px 12px rgb(0 0 0 / 15%);
+		--shadow-overlay: 0 2px 8px rgb(0 0 0 / 28%), 0 18px 48px rgb(0 0 0 / 45%);
+		--scroll-thumb: rgb(255 255 255 / 16%);
+		--scroll-hover: rgb(255 255 255 / 34%);
 	}
 }
 
@@ -67,8 +78,12 @@
 	}
 	body {
 		@apply bg-background text-foreground;
-		font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
+		font-family: -apple-system, BlinkMacSystemFont, "Segoe UI Variable",
+			"Segoe UI", "PingFang SC", "Microsoft YaHei UI", "Noto Sans CJK SC",
 			sans-serif;
+		-webkit-font-smoothing: antialiased;
+		-moz-osx-font-smoothing: grayscale;
+		font-variant-numeric: tabular-nums;
 	}
 }
 
@@ -145,4 +160,280 @@
 /* Smooth transition for drop target highlighting */
 .drop-target-transition {
 	transition: background-color 150ms ease, box-shadow 150ms ease;
+}
+
+/* Desktop materials and contained controls; PDF canvas/text metrics are untouched. */
+@layer components {
+	.zoro-settings-card {
+		border: 1px solid hsl(var(--border));
+		border-radius: var(--radius);
+		background: hsl(var(--card));
+		box-shadow: var(--shadow-surface);
+		min-width: 0;
+	}
+	.zoro-switch {
+		appearance: none;
+		-webkit-appearance: none;
+		position: relative;
+		width: 32px;
+		height: 19px;
+		flex-shrink: 0;
+		border: 1px solid hsl(var(--input));
+		border-radius: 999px !important;
+		background: hsl(var(--secondary));
+		cursor: pointer;
+		transition: background-color 140ms ease;
+	}
+	.zoro-switch::before {
+		content: "";
+		position: absolute;
+		width: 13px;
+		height: 13px;
+		top: 2px;
+		left: 2px;
+		border-radius: 50%;
+		background: white;
+		box-shadow: 0 1px 3px rgb(0 0 0 / 25%);
+		transition: transform 140ms ease;
+	}
+	.zoro-switch:checked {
+		background: hsl(var(--primary));
+		border-color: hsl(var(--primary));
+	}
+	.zoro-switch:checked::before {
+		transform: translateX(13px);
+	}
+	.zoro-switch:disabled {
+		opacity: 0.5;
+		cursor: not-allowed;
+	}
+	.zoro-select {
+		display: inline-flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.5rem;
+		min-height: 30px;
+		min-width: 0;
+		max-width: 100%;
+		background: hsl(var(--card)) !important;
+		border: 1px solid hsl(var(--input));
+		border-radius: 7px;
+		padding-inline: 0.55rem;
+		box-shadow: 0 1px 1px rgb(0 0 0 / 4%);
+		transition: border-color 140ms ease, background-color 140ms ease;
+	}
+	.zoro-select:hover {
+		border-color: hsl(var(--ring) / 0.55);
+	}
+	.zoro-select:disabled {
+		opacity: 0.55;
+		cursor: not-allowed;
+	}
+	.zoro-select-menu {
+		z-index: 120;
+		min-width: var(--radix-select-trigger-width);
+		max-width: min(36rem, calc(100vw - 16px));
+		max-height: var(--radix-select-content-available-height);
+		overflow: hidden;
+		color: hsl(var(--popover-foreground));
+		background: hsl(var(--popover));
+		border: 1px solid hsl(var(--border));
+		border-radius: 9px;
+		box-shadow: var(--shadow-overlay);
+	}
+	.zoro-select-option {
+		display: flex;
+		justify-content: space-between;
+		align-items: center;
+		gap: 0.6rem;
+		padding: 6px 9px;
+		border-radius: 5px;
+		font-size: 0.82rem;
+		outline: none;
+		cursor: pointer;
+	}
+	.zoro-select-option[data-highlighted] {
+		background: hsl(var(--accent));
+		color: hsl(var(--accent-foreground));
+	}
+	.zoro-select-option[data-disabled] {
+		opacity: 0.5;
+		cursor: not-allowed;
+	}
+	.zoro-segmented {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 2px;
+		padding: 3px;
+		border: 1px solid hsl(var(--border));
+		border-radius: 9px;
+		background: hsl(var(--muted));
+		width: fit-content;
+		max-width: 100%;
+	}
+	.zoro-segmented button {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		gap: 5px;
+		padding: 5px 9px;
+		border-radius: 6px;
+		font-size: .75rem;
+		color: hsl(var(--muted-foreground));
+		transition: color 140ms ease, background-color 140ms ease;
+	}
+	.zoro-segmented button[aria-pressed="true"] {
+		background: hsl(var(--card));
+		color: hsl(var(--primary));
+		box-shadow: var(--shadow-surface);
+		font-weight: 600;
+	}
+	.zoro-settings-shell
+		:is(
+			input:not([type]),
+			input[type="text"],
+			input[type="url"],
+			input[type="password"],
+			input[type="number"],
+			textarea
+		),
+	.zoro-settings-card
+		:is(
+			input:not([type]),
+			input[type="text"],
+			input[type="url"],
+			input[type="password"],
+			input[type="number"],
+			textarea
+		) {
+		background: hsl(var(--card));
+		border: 1px solid hsl(var(--input));
+		border-radius: 7px;
+		min-width: 0;
+		transition: border-color 140ms ease, box-shadow 140ms ease;
+	}
+	.zoro-settings-shell :is(input, textarea):focus-visible,
+	.zoro-settings-card :is(input, textarea):focus-visible,
+	.zoro-select:focus-visible,
+	.zoro-switch:focus-visible,
+	.zoro-segmented button:focus-visible,
+	.zoro-icon-action:focus-visible {
+		outline: 2px solid hsl(var(--ring) / 0.7);
+		outline-offset: 2px;
+	}
+	.zoro-icon-action {
+		display: inline-grid;
+		place-items: center;
+		width: 30px;
+		height: 30px;
+		border-radius: 7px;
+		color: hsl(var(--muted-foreground));
+		transition: color 140ms ease, background-color 140ms ease;
+	}
+	.zoro-icon-action:hover {
+		color: hsl(var(--foreground));
+		background: hsl(var(--accent));
+	}
+	.zoro-active-tab {
+		margin: 3px 2px 2px;
+		height: calc(100% - 5px);
+		border-radius: 7px;
+		box-shadow: var(--shadow-surface);
+		border: 1px solid hsl(var(--border) / 0.75);
+	}
+	.zoro-reader-toolbar {
+		background: hsl(var(--card) / 0.91);
+		backdrop-filter: blur(9px);
+		box-shadow: 0 1px 5px rgb(0 0 0 / 3%);
+	}
+	.zoro-palette-overlay {
+		position: fixed;
+		inset: 0;
+		z-index: 110;
+		background: rgb(12 12 12 / 30%);
+		backdrop-filter: blur(3px);
+	}
+	.zoro-palette {
+		position: fixed;
+		z-index: 111;
+		left: 50%;
+		top: 17%;
+		transform: translateX(-50%);
+		width: min(560px, calc(100vw - 32px));
+		max-height: 80vh;
+		overflow: hidden;
+		background: hsl(var(--popover) / 0.97);
+		color: hsl(var(--popover-foreground));
+		border: 1px solid hsl(var(--border));
+		border-radius: 14px;
+		box-shadow: var(--shadow-overlay);
+	}
+	.zoro-palette-option {
+		display: flex;
+		align-items: center;
+		gap: 10px;
+		width: 100%;
+		min-width: 0;
+		border-radius: 7px;
+		padding: 9px 10px;
+		font-size: .875rem;
+	}
+	.zoro-palette-option.is-selected {
+		background: hsl(var(--accent));
+		color: hsl(var(--accent-foreground));
+	}
+	.zoro-pdf-notice {
+		position: fixed;
+		right: 16px;
+		bottom: 16px;
+		z-index: 90;
+		display: flex;
+		align-items: center;
+		gap: 12px;
+		width: min(390px, calc(100vw - 32px));
+		padding: 12px;
+		border-radius: 10px;
+		border: 1px solid hsl(var(--border));
+		background: hsl(var(--card));
+		box-shadow: var(--shadow-overlay);
+	}
+}
+* {
+	scrollbar-width: thin;
+	scrollbar-color: var(--scroll-thumb) transparent;
+}
+*::-webkit-scrollbar {
+	width: 7px;
+	height: 7px;
+}
+*::-webkit-scrollbar-track {
+	background: transparent;
+}
+*::-webkit-scrollbar-thumb {
+	background: var(--scroll-thumb);
+	border-radius: 8px;
+	border: 1px solid transparent;
+	background-clip: padding-box;
+}
+*:hover {
+	scrollbar-color: var(--scroll-hover) transparent;
+}
+*::-webkit-scrollbar-thumb:hover {
+	background-color: var(--scroll-hover);
+}
+.scrollbar-none {
+	scrollbar-width: none;
+}
+@media (prefers-reduced-motion: reduce) {
+	.zoro-switch,
+	.zoro-switch::before,
+	.zoro-select,
+	.zoro-icon-action,
+	.zoro-segmented button {
+		transition: none;
+	}
+}
+
+.zoro-paper-card {
+	box-shadow: var(--shadow-surface);
 }

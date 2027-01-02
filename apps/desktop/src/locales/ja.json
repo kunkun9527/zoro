@@ -1314,5 +1314,30 @@
 		"error_conditions": "Error / measurement conditions",
 		"addRow": "Add evidence row",
 		"openZotero": "Open in Zotero"
+	},
+	"desktop": {
+		"open": "Zoro を開く",
+		"quit": "Zoro を終了",
+		"translating": "Zoro · PDF 翻訳 {{count}} 件実行中",
+		"hideContinue": "トレイに隠して翻訳を続行",
+		"keepOpen": "Zoro を開いたままにする",
+		"forceExit": "強制終了",
+		"cancel": "キャンセル",
+		"exitWarning": "PDF 翻訳が実行中です。終了すると翻訳が中断されます。",
+		"closeToTray": "ウィンドウを閉じるとシステムトレイに格納",
+		"closeToTrayDesc": "最小化はタスクバーに行われます。トレイアイコンから Zoro を開けます。",
+		"resetModels": "すべてのモデル上書きをクリア",
+		"resetModelsDesc": "高速・標準・高品質・用語集・校閲・用語抽出のモデルは既定モデルに従います。",
+		"advancedMode": "詳細モード",
+		"advancedOn": "詳細モードを表示",
+		"advancedOff": "詳細モードを非表示",
+		"commandPalette": "コマンドパレット",
+		"paletteSearch": "論文・操作・テーマを検索…",
+		"cycleTheme": "テーマを切り替え",
+		"translateCurrent": "現在の論文を翻訳",
+		"noCommands": "一致するコマンドや論文がありません",
+		"translationComplete": "PDF 翻訳が完了しました",
+		"openTranslation": "翻訳を開く",
+		"dismiss": "閉じる"
 	}
 }
