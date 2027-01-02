@@ -30,7 +30,7 @@ test("fuzzy palette selects exact and abbreviated actions, excludes unrelated it
 });
 test("advanced model reset clears all four task overrides and preserves all six labels",()=>{
   assert.deepEqual(emptyModelOverrides(),{quickTranslation:"",normalTranslation:"",heavyTranslation:"",glossaryExtraction:""});
-  const settings=readFileSync(new URL("../src/routes/settings.tsx",import.meta.url),"utf8");
+  const settings=readFileSync(new URL("../src/routes/settings/AiGeneralSettings.tsx",import.meta.url),"utf8");
   const research=readFileSync(new URL("../src/components/research/ResearchSettings.tsx",import.meta.url),"utf8");
   const store=readFileSync(new URL("../src/stores/uiStore.ts",import.meta.url),"utf8");
   assert.match(store,/advancedSettings:\s*loadSetting<boolean>\("zoro-advanced-settings",\s*false\)/);
