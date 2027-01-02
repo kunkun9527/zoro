@@ -470,16 +470,7 @@ async fn forward_gemini(
     }
 
     if req.stream {
-        // Convert Gemini SSE stream to OpenAI SSE stream
-        let model_name = req.model.clone();
-        let stream = resp.bytes_stream().map(move |chunk| match chunk {
-            Ok(bytes) => {
-                let text = String::from_utf8_lossy(&bytes);
-                let converted = convert_gemini_sse_to_openai(&text, &model_name);
-                Ok::<_, std::io::Error>(axum::body::Bytes::from(converted))
-            }
-            Err(e) => Err(std::io::Error::other(e.to_string())),
-        });
+        let stream = transcode_sse(resp, req.model.clone(), SseProtocol::Gemini);
 
         Ok(Response::builder()
             .status(StatusCode::OK)
@@ -539,14 +530,7 @@ async fn forward_anthropic(
     // Convert tool definitions from OpenAI format to Anthropic format
     if let Some(tools) = req.rest.get("tools") {
         if let Some(tools_arr) = tools.as_array() {
-            let anthropic_tools: Vec<serde_json::Value> = tools_arr.iter().filter_map(|tool| {
-                let func = tool.get("function")?;
-                Some(serde_json::json!({
-                    "name": func.get("name")?,
-                    "description": func.get("description").unwrap_or(&serde_json::Value::Null),
-                    "input_schema": func.get("parameters").unwrap_or(&serde_json::json!({"type": "object", "properties": {}})),
-                }))
-            }).collect();
+            let anthropic_tools = zoro_core::stream_protocol::anthropic_tool_definitions(tools_arr);
             if !anthropic_tools.is_empty() {
                 body["tools"] = serde_json::json!(anthropic_tools);
             }
@@ -574,18 +558,13 @@ async fn forward_anthropic(
     }
 
     if req.stream {
-        // Stream: convert Anthropic SSE events to OpenAI SSE format
-        let stream = upstream_resp.bytes_stream();
-        let model = req.model.clone();
-        let mapped = stream.map(move |chunk_result| match chunk_result {
-            Ok(bytes) => {
-                let text = String::from_utf8_lossy(&bytes);
-                let converted = convert_anthropic_sse_to_openai(&text, &model);
-                Ok::<_, std::io::Error>(axum::body::Bytes::from(converted))
-            }
-            Err(e) => Err(std::io::Error::other(e)),
-        });
-        let body = Body::from_stream(mapped);
+        let body = Body::from_stream(transcode_sse(
+            upstream_resp,
+            req.model.clone(),
+            SseProtocol::Anthropic {
+                event: String::new(),
+            },
+        ));
         Ok(Response::builder()
             .status(StatusCode::OK)
             .header("Content-Type", "text/event-stream")
@@ -688,83 +667,113 @@ fn convert_anthropic_response_to_openai(raw: &str, model: &str) -> String {
     .to_string()
 }
 
-/// Convert Anthropic SSE events to OpenAI SSE format (line-by-line).
-fn convert_anthropic_sse_to_openai(chunk: &str, model: &str) -> String {
-    let mut output = String::new();
-    let mut current_event = String::new();
-
-    for line in chunk.split('\n') {
-        let line = line.trim_end();
-
-        if let Some(event_type) = line.strip_prefix("event: ") {
-            current_event = event_type.trim().to_string();
-            continue;
-        }
-
-        if let Some(data) = line.strip_prefix("data: ") {
-            let data = data.trim();
-            if data.is_empty() {
-                continue;
-            }
-
-            let parsed: serde_json::Value = match serde_json::from_str(data) {
-                Ok(v) => v,
-                Err(_) => continue,
-            };
-
-            match current_event.as_str() {
-                "content_block_delta" => {
-                    if let Some(delta) = parsed.get("delta") {
-                        if delta.get("type").and_then(|t| t.as_str()) == Some("text_delta") {
-                            if let Some(text) = delta.get("text").and_then(|t| t.as_str()) {
-                                let openai_chunk = serde_json::json!({
-                                    "id": format!("chatcmpl-{}", uuid_simple()),
-                                    "object": "chat.completion.chunk",
-                                    "model": model,
-                                    "choices": [{
-                                        "index": 0,
-                                        "delta": { "content": text },
-                                        "finish_reason": null,
-                                    }],
-                                });
-                                output.push_str(&format!("data: {}\n\n", openai_chunk));
-                            }
-                        }
-                    }
-                }
-                "message_delta" => {
-                    if let Some(delta) = parsed.get("delta") {
-                        if let Some(stop_reason) = delta.get("stop_reason").and_then(|r| r.as_str())
-                        {
-                            let finish_reason = match stop_reason {
-                                "end_turn" => "stop",
-                                "tool_use" => "tool_calls",
-                                "max_tokens" => "length",
-                                _ => "stop",
-                            };
-                            let openai_chunk = serde_json::json!({
-                                "id": format!("chatcmpl-{}", uuid_simple()),
-                                "object": "chat.completion.chunk",
-                                "model": model,
-                                "choices": [{
-                                    "index": 0,
-                                    "delta": {},
-                                    "finish_reason": finish_reason,
-                                }],
-                            });
-                            output.push_str(&format!("data: {}\n\n", openai_chunk));
-                        }
-                    }
-                }
-                "message_stop" => {
-                    output.push_str("data: [DONE]\n\n");
-                }
-                _ => {}
-            }
+/// Each HTTP stream owns its framing and event-type state. No request-
+/// independent global state, no lossy decode of arbitrary transport chunks.
+enum SseProtocol {
+    Anthropic { event: String },
+    Gemini,
+}
+struct SseConverter {
+    protocol: SseProtocol,
+    model: String,
+    pending: Vec<u8>,
+}
+impl SseConverter {
+    fn new(protocol: SseProtocol, model: String) -> Self {
+        Self {
+            protocol,
+            model,
+            pending: Vec::new(),
         }
     }
+    fn feed(&mut self, chunk: &[u8]) -> String {
+        self.pending.extend_from_slice(chunk);
+        let mut output = String::new();
+        while let Some(line) = zoro_core::stream_protocol::take_sse_line(&mut self.pending) {
+            match &mut self.protocol {
+                SseProtocol::Anthropic { event } => {
+                    output.push_str(&anthropic_sse_line(&line, &self.model, event))
+                }
+                SseProtocol::Gemini => output.push_str(&gemini_sse_line(&line, &self.model)),
+            }
+        }
+        output
+    }
+}
+fn transcode_sse(
+    response: reqwest::Response,
+    model: String,
+    protocol: SseProtocol,
+) -> impl futures::Stream<Item = Result<axum::body::Bytes, std::io::Error>> {
+    let mut converter = SseConverter::new(protocol, model);
+    // Flush a final valid line even if the peer omitted the last newline.
+    response
+        .bytes_stream()
+        .chain(futures::stream::once(async {
+            Ok(axum::body::Bytes::from_static(b"\n"))
+        }))
+        .filter_map(move |chunk| {
+            let result = match chunk {
+                Ok(bytes) => {
+                    let converted = converter.feed(&bytes);
+                    (!converted.is_empty()).then(|| Ok(axum::body::Bytes::from(converted)))
+                }
+                Err(error) => Some(Err(std::io::Error::other(error))),
+            };
+            futures::future::ready(result)
+        })
+}
 
-    output
+fn sse_chunk(
+    model: &str,
+    id_prefix: &str,
+    delta: serde_json::Value,
+    reason: Option<&str>,
+) -> String {
+    let chunk = serde_json::json!({"id":format!("{id_prefix}{}",uuid_simple()),"object":"chat.completion.chunk","model":model,
+        "choices":[{"index":0,"delta":delta,"finish_reason":reason}]});
+    format!("data: {chunk}\n\n")
+}
+fn anthropic_sse_line(line: &str, model: &str, event: &mut String) -> String {
+    if let Some(event_type) = line.strip_prefix("event: ") {
+        *event = event_type.trim().to_string();
+        return String::new();
+    }
+    let Some(data) = line.strip_prefix("data: ").map(str::trim) else {
+        return String::new();
+    };
+    let Ok(parsed) = serde_json::from_str::<serde_json::Value>(data) else {
+        return String::new();
+    };
+    match event.as_str() {
+        "content_block_delta" => {
+            let delta = &parsed["delta"];
+            if delta["type"].as_str() == Some("text_delta") {
+                if let Some(text) = delta["text"].as_str() {
+                    return sse_chunk(
+                        model,
+                        "chatcmpl-",
+                        serde_json::json!({"content":text}),
+                        None,
+                    );
+                }
+            }
+            String::new()
+        }
+        "message_delta" => {
+            let Some(reason) = parsed["delta"]["stop_reason"].as_str() else {
+                return String::new();
+            };
+            let finish = match reason {
+                "tool_use" => "tool_calls",
+                "max_tokens" => "length",
+                _ => "stop",
+            };
+            sse_chunk(model, "chatcmpl-", serde_json::json!({}), Some(finish))
+        }
+        "message_stop" => "data: [DONE]\n\n".into(),
+        _ => String::new(),
+    }
 }
 
 // ── Gemini format converters ─────────────────────────────────────────────────
@@ -821,55 +830,25 @@ fn convert_gemini_response_to_openai(body: &str, model: &str) -> String {
     serde_json::to_string(&openai_resp).unwrap_or_default()
 }
 
-fn convert_gemini_sse_to_openai(sse_text: &str, model: &str) -> String {
-    let mut output = String::new();
-
-    for line in sse_text.lines() {
-        let data = match line.strip_prefix("data: ") {
-            Some(d) => d.trim(),
-            None => continue,
-        };
-
-        if data == "[DONE]" {
-            output.push_str("data: [DONE]\n\n");
-            continue;
-        }
-
-        let parsed: serde_json::Value = match serde_json::from_str(data) {
-            Ok(v) => v,
-            Err(_) => continue,
-        };
-
-        let text = parsed
-            .get("candidates")
-            .and_then(|c| c.get(0))
-            .and_then(|c| c.get("content"))
-            .and_then(|c| c.get("parts"))
-            .and_then(|p| p.get(0))
-            .and_then(|p| p.get("text"))
-            .and_then(|t| t.as_str())
-            .unwrap_or("");
-
-        let chunk = serde_json::json!({
-            "id": format!("chatcmpl-gemini-{}", uuid_simple()),
-            "object": "chat.completion.chunk",
-            "model": model,
-            "choices": [{
-                "index": 0,
-                "delta": {
-                    "content": text,
-                },
-                "finish_reason": null,
-            }],
-        });
-
-        output.push_str(&format!(
-            "data: {}\n\n",
-            serde_json::to_string(&chunk).unwrap_or_default()
-        ));
+fn gemini_sse_line(line: &str, model: &str) -> String {
+    let Some(data) = line.strip_prefix("data: ").map(str::trim) else {
+        return String::new();
+    };
+    if data == "[DONE]" {
+        return "data: [DONE]\n\n".into();
     }
-
-    output
+    let Ok(parsed) = serde_json::from_str::<serde_json::Value>(data) else {
+        return String::new();
+    };
+    let text = parsed["candidates"][0]["content"]["parts"][0]["text"]
+        .as_str()
+        .unwrap_or("");
+    sse_chunk(
+        model,
+        "chatcmpl-gemini-",
+        serde_json::json!({"content":text}),
+        None,
+    )
 }
 
 fn uuid_simple() -> String {
@@ -955,5 +934,78 @@ fn proxy_error_to_response(e: ProxyError) -> Response {
                 .unwrap()
         }
         _ => error_response(StatusCode::BAD_GATEWAY, &e.to_string()),
+    }
+}
+
+#[cfg(test)]
+mod sse_boundary_tests {
+    use super::*;
+    fn deltas(sse: &str) -> (String, Vec<String>, usize) {
+        let mut text = String::new();
+        let mut reasons = Vec::new();
+        let mut done = 0;
+        for line in sse.lines().filter_map(|line| line.strip_prefix("data: ")) {
+            if line == "[DONE]" {
+                done += 1;
+                continue;
+            }
+            let value: serde_json::Value = serde_json::from_str(line).unwrap();
+            if let Some(part) = value["choices"][0]["delta"]["content"].as_str() {
+                text.push_str(part);
+            }
+            if let Some(reason) = value["choices"][0]["finish_reason"].as_str() {
+                reasons.push(reason.into());
+            }
+        }
+        (text, reasons, done)
+    }
+    #[test]
+    fn test_anthropic_transcript_survives_every_transport_split() {
+        let wire = concat!(
+            "event: content_block_delta\r\n",
+            "data: {\"delta\":{\"type\":\"text_delta\",\"text\":\"论文😀\"}}\r\n\r\n",
+            "event: message_delta\n",
+            "data: {\"delta\":{\"stop_reason\":\"end_turn\"}}\n\n",
+            "event: message_stop\n",
+            "data: {}\n\n"
+        );
+        for split in 1..=wire.len() {
+            let mut converter = SseConverter::new(
+                SseProtocol::Anthropic {
+                    event: String::new(),
+                },
+                "model".into(),
+            );
+            let output = wire
+                .as_bytes()
+                .chunks(split)
+                .map(|chunk| converter.feed(chunk))
+                .collect::<String>();
+            assert_eq!(
+                deltas(&output),
+                ("论文😀".into(), vec!["stop".into()], 1),
+                "transport split={split}"
+            );
+        }
+    }
+    #[test]
+    fn test_gemini_transcript_survives_every_transport_split() {
+        let wire = concat!(
+            "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"电路😀\"}]}}]}\n\n",
+            "data: [DONE]\n\n"
+        );
+        for split in 1..=wire.len() {
+            let mut converter = SseConverter::new(SseProtocol::Gemini, "model".into());
+            let output = wire
+                .as_bytes()
+                .chunks(split)
+                .map(|chunk| converter.feed(chunk))
+                .collect::<String>();
+            assert_eq!(
+                deltas(&output),
+                ("电路😀".into(), vec![], 1),
+                "transport split={split}"
+            );
+        }
     }
 }

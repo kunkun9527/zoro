@@ -155,17 +155,11 @@ struct HfPaper {
 #[derive(Debug, Clone, Deserialize)]
 struct HfAuthor {
     name: Option<String>,
-    #[serde(rename = "_id")]
-    #[allow(dead_code)]
-    id: Option<String>,
 }
 
 /// Organization that claimed the paper on HuggingFace.
 #[derive(Debug, Clone, Deserialize)]
 struct HfOrganization {
-    #[allow(dead_code)]
-    #[serde(rename = "_id")]
-    id: Option<String>,
     /// Short slug, e.g. "MIT"
     name: Option<String>,
     /// Full display name, e.g. "Massachusetts Institute of Technology"

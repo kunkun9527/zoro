@@ -211,6 +211,45 @@ mod tests {
     }
 
     #[test]
+    fn test_geometry_exact_monitor_boundary_and_invalid_dimension() {
+        let primary = WorkArea {
+            x: 0,
+            y: 0,
+            width: 100,
+            height: 100,
+        };
+        let secondary = WorkArea {
+            x: 100,
+            y: 0,
+            width: 100,
+            height: 100,
+        };
+        let window = Geometry {
+            x: 90,
+            y: 10,
+            width: 20,
+            height: 10,
+            maximized: false,
+        };
+        // The center y=15,x=100 belongs to the second, half-open work area.
+        assert_eq!(window.restore(&[primary, secondary], primary).x, 100);
+        let dir =
+            std::env::temp_dir().join(format!("zoro-geometry-invalid-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("window-state.json");
+        Geometry { width: 0, ..window }.save(&path).unwrap();
+        assert_eq!(Geometry::load(&path), None);
+        Geometry {
+            height: 0,
+            ..window
+        }
+        .save(&path)
+        .unwrap();
+        assert_eq!(Geometry::load(&path), None);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn test_dual_resource_reset_gets_db_before_config() {
         use std::sync::{mpsc, Arc, Mutex};
         let db = Arc::new(Mutex::new(()));

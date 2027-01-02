@@ -397,6 +397,23 @@ mod tests {
         assert!(!term_instruction(&terms, "aggregate", &seen).contains("First occurrence"));
     }
     #[test]
+    fn test_empty_terms_truncation_threshold_and_placeholder_multiplicity() {
+        assert!(!term_present("gate", ""));
+        assert!(!term_present("", ""));
+        let empty = HashSet::new();
+        let source = "x".repeat(120);
+        assert!(quality_issues(&source, &"y".repeat(12), &[], &empty).is_empty());
+        assert_eq!(
+            quality_issues(&source, &"y".repeat(11), &[], &empty),
+            ["obviously truncated translation"]
+        );
+        assert_eq!(
+            quality_issues("[MATH_0] [MATH_0]", "[MATH_0]", &[], &empty),
+            ["math placeholder multiset changed"]
+        );
+    }
+
+    #[test]
     fn test_babel_extraction_valid_rows_survive_invalid_rows() {
         let csv="source,target,tgt_lng,strategy\nVDD,VDD,zh-CN,keep\nBAD,,zh-CN,translate\nMOSFET,MOSFET,,keep\ngate,栅极,zh_CN,translate\ngate,gate,en,translate\ninvalid,row,zh-CN,unknown\n";
         let (terms, skipped) = babel_extracted_terms_from_csv(csv, "zh-CN").unwrap();

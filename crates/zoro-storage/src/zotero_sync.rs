@@ -8,7 +8,6 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     fs,
-    io::{Read, Write},
     path::{Component, Path, PathBuf},
 };
 use zoro_db::{
@@ -59,19 +58,7 @@ fn open_source(dir: &Path) -> Result<Connection> {
 fn digest(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
-pub fn file_hash(path: &Path) -> std::io::Result<String> {
-    let mut file = fs::File::open(path)?;
-    let mut hasher = Sha256::new();
-    let mut buf = [0u8; 65536];
-    loop {
-        let n = file.read(&mut buf)?;
-        if n == 0 {
-            break;
-        }
-        hasher.update(&buf[..n]);
-    }
-    Ok(format!("{:x}", hasher.finalize()))
-}
+pub use super::file_digest::file_hash;
 fn identity(conn: &Connection, dir: &Path, id: i64) -> String {
     if let Ok(group) = conn.query_row("SELECT groupID FROM groups WHERE libraryID=?1", [id], |r| {
         r.get::<_, i64>(0)
@@ -234,7 +221,7 @@ fn citekey(
                 .map(|keys| keys[0].clone())
         })
 }
-fn safe_key(key: &str) -> bool {
+pub(crate) fn safe_key(key: &str) -> bool {
     !key.is_empty()
         && key
             .chars()
@@ -317,25 +304,7 @@ fn resolve_attachment(
     }
 }
 fn copy_checked(source: &Path, dir: &Path, key: &str, hash: &str, ext: &str) -> Result<PathBuf> {
-    fs::create_dir_all(dir)?;
-    let mut file = fs::File::open(source)?;
-    let mut temp = tempfile::Builder::new()
-        .prefix(".zoro-zotero-")
-        .tempfile_in(dir)?;
-    let mut actual = Sha256::new();
-    let mut buf = [0u8; 65536];
-    loop {
-        let n = file.read(&mut buf)?;
-        if n == 0 {
-            break;
-        }
-        actual.update(&buf[..n]);
-        temp.write_all(&buf[..n])?;
-    }
-    if format!("{:x}", actual.finalize()) != hash {
-        return Err("Zotero attachment changed during copy; retry synchronization".into());
-    }
-    temp.as_file_mut().sync_all()?;
+    let temp = crate::file_digest::stage_verified_copy(source, dir, hash)?;
     let primary = dir.join(format!("zotero-{key}-{}.{}", &hash[..20], ext));
     let target = if primary.exists() {
         if !fs::symlink_metadata(&primary)?.file_type().is_symlink() && file_hash(&primary)? == hash
@@ -447,14 +416,14 @@ fn sync_attachment(
     Ok(())
 }
 
-pub fn synchronize(db: &Database, data: &Path, options: &SyncOptions) -> Result<SyncResult> {
-    let root = PathBuf::from(&options.zotero_dir).canonicalize()?;
-    let source = open_source(&root)?;
-    let library = identity(&source, &root, options.library_id);
-    let bib = bib_candidates(&root, options);
-    // Read one consistent snapshot even when Zotero is open. No write SQL or
-    // remote calls target the source database.
-    let read = source.unchecked_transaction()?;
+struct SelectedItem {
+    id: i64,
+    key: String,
+    version: i64,
+    item_type: String,
+}
+
+fn selected_items(read: &Connection, options: &SyncOptions) -> Result<Vec<SelectedItem>> {
     let mut stmt=read.prepare("WITH RECURSIVE selected(collectionID) AS (
         SELECT collectionID FROM collections WHERE libraryID=?1 AND key=?2
         UNION SELECT c.collectionID FROM collections c JOIN selected s ON c.parentCollectionID=s.collectionID WHERE c.libraryID=?1
@@ -473,172 +442,231 @@ pub fn synchronize(db: &Database, data: &Path, options: &SyncOptions) -> Result<
     }
     let items = stmt
         .query_map(params![options.library_id, options.collection_key], |r| {
-            Ok((
-                r.get::<_, i64>(0)?,
-                r.get::<_, String>(1)?,
-                r.get::<_, i64>(2)?,
-                r.get::<_, String>(3)?,
-            ))
+            Ok(SelectedItem {
+                id: r.get(0)?,
+                key: r.get(1)?,
+                version: r.get(2)?,
+                item_type: r.get(3)?,
+            })
         })?
         .collect::<std::result::Result<Vec<_>, _>>()?;
-    let mut out = SyncResult::default();
-    for (id, key, version, item_type) in items {
-        let previous_counts = (out.created, out.updated, out.attachments_copied);
-        let result = (|| -> Result<()> {
-            if !safe_key(&key) {
-                return Err("Invalid Zotero item key".into());
-            }
-            let fields = fields(&read, id)?;
-            let m = metadata(&read, id, &fields)?;
-            let hash = digest(&serde_json::to_vec(&m)?);
-            let cite = citekey(&fields, &bib);
-            let previous = links::get(&db.conn, &library, &key, "")?;
-            let tx = db.conn.unchecked_transaction()?;
-            let row = if let Some(previous) = previous.as_ref() {
-                let local = papers::get_paper(&tx, &previous.paper_id)?;
-                if previous.source_hash == hash {
-                    out.unchanged += 1;
-                } else if digest(&serde_json::to_vec(&local_metadata(&tx, &local)?)?)
-                    == previous.source_hash
-                {
-                    tx.execute("UPDATE papers SET title=?1,abstract_text=?2,doi=?3,url=?4,published_date=?5,journal=?6,modified_date=datetime('now') WHERE id=?7",params![m.title,m.abstract_text,m.doi,m.url,m.date,m.journal,local.id])?;
-                    write_authors(&tx, &local.id, &m.authors)?;
-                    out.updated += 1;
-                } else {
-                    out.skipped += 1;
-                    out.errors.push(format!("{key}: Zotero metadata changed after a local edit; retained local metadata"));
-                    // Still synchronize attachments using the existing identity.
-                }
-                papers::get_paper(&tx, &local.id)?
-            } else {
-                if let Some(doi) = &m.doi {
-                    if tx.query_row(
-                        "SELECT EXISTS(SELECT 1 FROM papers WHERE lower(doi)=lower(?1))",
-                        [doi],
-                        |r| r.get::<_, bool>(0),
-                    )? {
-                        out.doi_candidates += 1;
-                    }
-                }
-                let year = m
-                    .date
-                    .as_deref()
-                    .and_then(|d| d.get(..4))
-                    .filter(|s| s.chars().all(|c| c.is_ascii_digit()));
-                let slug = zoro_core::slug_utils::generate_paper_slug(
-                    &m.title,
-                    &format!("{library}:{key}"),
-                    year,
-                );
-                let row = papers::insert_paper(
-                    &tx,
-                    &papers::CreatePaperInput {
-                        slug: slug.clone(),
-                        title: m.title.clone(),
-                        short_title: None,
-                        abstract_text: m.abstract_text.clone(),
-                        doi: m.doi.clone(),
-                        arxiv_id: None,
-                        url: m.url.clone(),
-                        pdf_url: None,
-                        html_url: None,
-                        thumbnail_url: None,
-                        published_date: m.date.clone(),
-                        added_date: None,
-                        source: Some("zotero-sync".into()),
-                        dir_path: format!("papers/{slug}"),
-                        extra_json: None,
-                        entry_type: Some(item_type.clone()),
-                        journal: m.journal.clone(),
-                        volume: fields.get("volume").cloned(),
-                        issue: fields.get("issue").cloned(),
-                        pages: fields.get("pages").cloned(),
-                        publisher: fields.get("publisher").cloned(),
-                        issn: fields.get("ISSN").cloned(),
-                        isbn: fields.get("ISBN").cloned(),
-                    },
-                )?;
-                write_authors(&tx, &row.id, &m.authors)?;
-                super::paper_dir::create_paper_dir(&data.join("library/papers"), &row.slug)?;
-                out.created += 1;
-                row
-            };
-            // Advance metadata version only if the local metadata equals the
-            // new source; a conflict keeps the last successful source hash.
-            let committed = digest(&serde_json::to_vec(&local_metadata(&tx, &row)?)?) == hash;
-            let (stored_hash, stored_version) = if committed {
-                (hash, version)
-            } else {
-                previous
-                    .as_ref()
-                    .map(|l| (l.source_hash.clone(), l.last_synced_version))
-                    .unwrap_or((hash, version))
-            };
-            links::put(
-                &tx,
-                &links::Link {
-                    library_id: library.clone(),
-                    item_key: key.clone(),
-                    attachment_key: String::new(),
-                    paper_id: row.id.clone(),
-                    attachment_id: None,
-                    source_hash: stored_hash,
-                    last_synced_version: stored_version,
-                    citekey: cite,
-                },
-            )?;
-            tx.commit()?;
-            let mut q=read.prepare("SELECT i.key,COALESCE(i.version,0),COALESCE(a.contentType,''),COALESCE(a.path,''),a.linkMode FROM itemAttachments a JOIN items i ON i.itemID=a.itemID WHERE a.parentItemID=?1 AND i.libraryID=?2 AND NOT EXISTS(SELECT 1 FROM deletedItems d WHERE d.itemID=i.itemID)")?;
-            let rows = q.query_map(params![id, options.library_id], |r| {
-                Ok((
-                    r.get::<_, String>(0)?,
-                    r.get::<_, i64>(1)?,
-                    r.get::<_, String>(2)?,
-                    r.get::<_, String>(3)?,
-                    r.get::<_, i64>(4)?,
-                ))
-            })?;
-            for att in rows {
-                match att {
-                    Ok((att_key, ver, mime, path, mode)) => {
-                        if let Err(error) = sync_attachment(
-                            db,
-                            data,
-                            &root,
-                            options,
-                            &library,
-                            &key,
-                            &row,
-                            (&att_key, ver, &mime, &path, mode),
-                            &mut out,
-                        ) {
-                            out.skipped += 1;
-                            out.errors.push(format!("{key}/{att_key}: {error}"));
-                        }
-                    }
-                    Err(error) => {
-                        out.skipped += 1;
-                        out.errors.push(format!("{key}: {error}"));
-                    }
-                }
-            }
-            if previous_counts != (out.created, out.updated, out.attachments_copied)
-                || !data
-                    .join("library")
-                    .join(&row.dir_path)
-                    .join("metadata.json")
-                    .exists()
+    Ok(items)
+}
+
+struct SyncScope<'a> {
+    db: &'a Database,
+    data: &'a Path,
+    root: &'a Path,
+    options: &'a SyncOptions,
+    library: &'a str,
+    read: &'a Connection,
+    bib: &'a HashMap<String, Vec<String>>,
+}
+impl SyncScope<'_> {
+    fn sync_item(&self, item: &SelectedItem, out: &mut SyncResult) -> Result<()> {
+        let prev = (out.created, out.updated, out.attachments_copied);
+        let row = self.sync_metadata(item, out)?;
+        self.sync_item_attachments(item, &row, out)?;
+        if prev != (out.created, out.updated, out.attachments_copied)
+            || !self
+                .data
+                .join("library")
+                .join(&row.dir_path)
+                .join("metadata.json")
+                .exists()
+        {
+            super::sync::sync_paper_metadata(self.db, self.data, &row.id);
+        }
+        Ok(())
+    }
+    fn sync_metadata(&self, item: &SelectedItem, out: &mut SyncResult) -> Result<papers::PaperRow> {
+        let key = item.key.as_str();
+        let version = item.version;
+        if !safe_key(key) {
+            return Err("Invalid Zotero item key".into());
+        }
+        let fields = fields(self.read, item.id)?;
+        let m = metadata(self.read, item.id, &fields)?;
+        let hash = digest(&serde_json::to_vec(&m)?);
+        let cite = citekey(&fields, self.bib);
+        let previous = links::get(&self.db.conn, self.library, key, "")?;
+        let tx = self.db.conn.unchecked_transaction()?;
+        let row = if let Some(previous) = previous.as_ref() {
+            let local = papers::get_paper(&tx, &previous.paper_id)?;
+            if previous.source_hash == hash {
+                out.unchanged += 1;
+            } else if digest(&serde_json::to_vec(&local_metadata(&tx, &local)?)?)
+                == previous.source_hash
             {
-                super::sync::sync_paper_metadata(db, data, &row.id);
+                tx.execute("UPDATE papers SET title=?1,abstract_text=?2,doi=?3,url=?4,published_date=?5,journal=?6,modified_date=datetime('now') WHERE id=?7",params![m.title,m.abstract_text,m.doi,m.url,m.date,m.journal,local.id])?;
+                write_authors(&tx, &local.id, &m.authors)?;
+                out.updated += 1;
+            } else {
+                out.skipped += 1;
+                out.errors.push(format!(
+                    "{key}: Zotero metadata changed after a local edit; retained local metadata"
+                ));
+                // Still synchronize attachments using the existing identity.
             }
-            Ok(())
-        })();
-        if let Err(error) = result {
+            papers::get_paper(&tx, &local.id)?
+        } else {
+            self.create_paper(&tx, item, &m, &fields, out)?
+        };
+        // Advance metadata version only if the local metadata equals the
+        // new source; a conflict keeps the last successful source hash.
+        let committed = digest(&serde_json::to_vec(&local_metadata(&tx, &row)?)?) == hash;
+        let (stored_hash, stored_version) = if committed {
+            (hash, version)
+        } else {
+            previous
+                .as_ref()
+                .map(|l| (l.source_hash.clone(), l.last_synced_version))
+                .unwrap_or((hash, version))
+        };
+        links::put(
+            &tx,
+            &links::Link {
+                library_id: self.library.to_string(),
+                item_key: key.to_owned(),
+                attachment_key: String::new(),
+                paper_id: row.id.clone(),
+                attachment_id: None,
+                source_hash: stored_hash,
+                last_synced_version: stored_version,
+                citekey: cite,
+            },
+        )?;
+        tx.commit()?;
+        Ok(row)
+    }
+    fn create_paper(
+        &self,
+        tx: &Connection,
+        item: &SelectedItem,
+        m: &Metadata,
+        fields: &BTreeMap<String, String>,
+        out: &mut SyncResult,
+    ) -> Result<papers::PaperRow> {
+        if let Some(doi) = &m.doi {
+            if tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM papers WHERE lower(doi)=lower(?1))",
+                [doi],
+                |r| r.get::<_, bool>(0),
+            )? {
+                out.doi_candidates += 1;
+            }
+        }
+        let year = m
+            .date
+            .as_deref()
+            .and_then(|d| d.get(..4))
+            .filter(|s| s.chars().all(|c| c.is_ascii_digit()));
+        let slug = zoro_core::slug_utils::generate_paper_slug(
+            &m.title,
+            &format!("{}:{}", self.library, item.key),
+            year,
+        );
+        let row = papers::insert_paper(
+            tx,
+            &papers::CreatePaperInput {
+                slug: slug.clone(),
+                title: m.title.clone(),
+                short_title: None,
+                abstract_text: m.abstract_text.clone(),
+                doi: m.doi.clone(),
+                arxiv_id: None,
+                url: m.url.clone(),
+                pdf_url: None,
+                html_url: None,
+                thumbnail_url: None,
+                published_date: m.date.clone(),
+                added_date: None,
+                source: Some("zotero-sync".into()),
+                dir_path: format!("papers/{slug}"),
+                extra_json: None,
+                entry_type: Some(item.item_type.clone()),
+                journal: m.journal.clone(),
+                volume: fields.get("volume").cloned(),
+                issue: fields.get("issue").cloned(),
+                pages: fields.get("pages").cloned(),
+                publisher: fields.get("publisher").cloned(),
+                issn: fields.get("ISSN").cloned(),
+                isbn: fields.get("ISBN").cloned(),
+            },
+        )?;
+        write_authors(tx, &row.id, &m.authors)?;
+        super::paper_dir::create_paper_dir(&self.data.join("library/papers"), &row.slug)?;
+        out.created += 1;
+        Ok(row)
+    }
+    fn sync_item_attachments(
+        &self,
+        item: &SelectedItem,
+        row: &papers::PaperRow,
+        out: &mut SyncResult,
+    ) -> Result<()> {
+        let mut q=self.read.prepare("SELECT i.key,COALESCE(i.version,0),COALESCE(a.contentType,''),COALESCE(a.path,''),a.linkMode FROM itemAttachments a JOIN items i ON i.itemID=a.itemID WHERE a.parentItemID=?1 AND i.libraryID=?2 AND NOT EXISTS(SELECT 1 FROM deletedItems d WHERE d.itemID=i.itemID)")?;
+        let rows = q.query_map(params![item.id, self.options.library_id], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, i64>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, String>(3)?,
+                r.get::<_, i64>(4)?,
+            ))
+        })?;
+        for att in rows {
+            match att {
+                Ok((att_key, ver, mime, path, mode)) => {
+                    if let Err(error) = sync_attachment(
+                        self.db,
+                        self.data,
+                        self.root,
+                        self.options,
+                        self.library,
+                        &item.key,
+                        row,
+                        (&att_key, ver, &mime, &path, mode),
+                        out,
+                    ) {
+                        out.skipped += 1;
+                        out.errors.push(format!("{}/{att_key}: {error}", item.key));
+                    }
+                }
+                Err(error) => {
+                    out.skipped += 1;
+                    out.errors.push(format!("{}: {error}", item.key));
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+pub fn synchronize(db: &Database, data: &Path, options: &SyncOptions) -> Result<SyncResult> {
+    let root = PathBuf::from(&options.zotero_dir).canonicalize()?;
+    let source = open_source(&root)?;
+    let library = identity(&source, &root, options.library_id);
+    let bib = bib_candidates(&root, options);
+    // All metadata/attachment reads are from one independent read-only snapshot.
+    let read = source.unchecked_transaction()?;
+    let items = selected_items(&read, options)?;
+    let scope = SyncScope {
+        db,
+        data,
+        root: &root,
+        options,
+        library: &library,
+        read: &read,
+        bib: &bib,
+    };
+    let mut out = SyncResult::default();
+    for item in items {
+        if let Err(error) = scope.sync_item(&item, &mut out) {
             out.skipped += 1;
-            out.errors.push(format!("{key}: {error}"));
+            out.errors.push(format!("{}: {error}", item.key));
         }
     }
-    drop(stmt);
     read.commit()?;
     if out.skipped > 0 {
         tracing::warn!(

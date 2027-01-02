@@ -6,8 +6,13 @@ use sha2::{Digest, Sha256};
 use slug::slugify;
 
 pub fn generate_paper_slug(title: &str, identifier: &str, year: Option<&str>) -> String {
+    // Zotero/BibTeX dates are external text, not guaranteed to be four bytes
+    // or a valid year. Never let a short, multibyte or path-shaped date panic
+    // or become a directory component.
     let year_str = year
-        .map(|y| y[..4].to_string())
+        .and_then(|date| date.get(..4))
+        .filter(|prefix| prefix.bytes().all(|b| b.is_ascii_digit()))
+        .map(str::to_owned)
         .unwrap_or_else(|| chrono::Utc::now().format("%Y").to_string());
 
     let title_slug = slugify(title);
@@ -45,6 +50,22 @@ mod tests {
         );
         assert!(slug.starts_with("2017-attention-is-all-you-need-"));
         assert_eq!(slug.len(), "2017-attention-is-all-you-need-".len() + 8);
+    }
+
+    #[test]
+    fn malformed_external_date_falls_back_without_panicking_or_path_components() {
+        let expected = chrono::Utc::now().format("%Y").to_string();
+        for date in ["", "7", "约2026", "../../outside", "n.d."] {
+            let slug = generate_paper_slug("Test", "fixture", Some(date));
+            assert!(
+                slug.starts_with(&format!("{expected}-test-")),
+                "{date}: {slug}"
+            );
+            assert!(!slug.contains(['/', '\\']));
+        }
+        assert!(
+            generate_paper_slug("Test", "fixture", Some("2023-05-12")).starts_with("2023-test-")
+        );
     }
 
     #[test]

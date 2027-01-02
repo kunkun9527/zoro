@@ -66,31 +66,43 @@ fn count_ops(
             "S" | "s" | "f" | "F" | "f*" | "B" | "B*" | "b" | "b*" | "sh" => count.graphics += 1,
             "Tj" | "TJ" | "'" | "\"" => count.text += 1,
             "BI" | "INLINE IMAGE" => count.images += 1,
-            "Do" => {
-                let name = op.operands.first()?.as_name().ok()?;
-                let objects = doc.get_dict_in_dict(resources?, b"XObject").ok()?;
-                let stream = doc
-                    .dereference(objects.get(name).ok()?)
-                    .ok()?
-                    .1
-                    .as_stream()
-                    .ok()?;
-                match stream.dict.get(b"Subtype").ok()?.as_name().ok()? {
-                    b"Image" => count.images += 1,
-                    b"Form" => {
-                        let child = stream.get_plain_content_with_limit(*budget).ok()?;
-                        *budget = budget.checked_sub(child.len().max(1))?;
-                        let child_resources = doc
-                            .get_dict_in_dict(&stream.dict, b"Resources")
-                            .ok()
-                            .or(resources);
-                        count_ops(doc, &child, child_resources, count, budget, depth + 1)?;
-                    }
-                    _ => return None,
-                }
-            }
+            "Do" => count_xobject(doc, &op, resources, count, budget, depth)?,
             _ => {}
         }
+    }
+    Some(())
+}
+
+/// XObject decoding has a separate resource scope and shares only the bounded
+/// byte budget and accumulated observations with its parent page.
+fn count_xobject(
+    doc: &Document,
+    op: &lopdf::content::Operation,
+    resources: Option<&lopdf::Dictionary>,
+    count: &mut Counts,
+    budget: &mut usize,
+    depth: usize,
+) -> Option<()> {
+    let name = op.operands.first()?.as_name().ok()?;
+    let objects = doc.get_dict_in_dict(resources?, b"XObject").ok()?;
+    let stream = doc
+        .dereference(objects.get(name).ok()?)
+        .ok()?
+        .1
+        .as_stream()
+        .ok()?;
+    match stream.dict.get(b"Subtype").ok()?.as_name().ok()? {
+        b"Image" => count.images += 1,
+        b"Form" => {
+            let child = stream.get_plain_content_with_limit(*budget).ok()?;
+            *budget = budget.checked_sub(child.len().max(1))?;
+            let child_resources = doc
+                .get_dict_in_dict(&stream.dict, b"Resources")
+                .ok()
+                .or(resources);
+            count_ops(doc, &child, child_resources, count, budget, depth + 1)?;
+        }
+        _ => return None,
     }
     Some(())
 }
@@ -139,8 +151,7 @@ pub fn inspect_translation(source: &Path, candidate: &Path, language: &str) -> Q
     let (src, dst) = match (Document::load(source), Document::load(candidate)) {
         (Ok(a), Ok(b)) => (a, b),
         _ => {
-            result.verdict = Verdict::Invalid;
-            result.reasons.push("PDF parsing failed".into());
+            result.invalid("PDF parsing failed");
             return result;
         }
     };
@@ -151,112 +162,145 @@ pub fn inspect_translation(source: &Path, candidate: &Path, language: &str) -> Q
     result.source_pages = from.len();
     result.target_pages = to.len();
     if from.is_empty() || from.len() != to.len() {
-        result.verdict = Verdict::Invalid;
-        result.reasons.push("Missing or mismatched pages".into());
+        result.invalid("Missing or mismatched pages");
         return result;
     }
-    let mut references_started = false;
-    let mut totals = (0usize, 0usize);
+    let mut text = TextInspection::default();
     for ((page, a), (_, b)) in from.iter().zip(&to) {
-        match (counts(&src, *a), counts(&dst, *b)) {
-            (Some(a), Some(b)) => {
-                if (a.graphics >= 10
-                    && b.graphics * 5 < a.graphics * 2
-                    && (a.images > b.images || b.text * 4 < a.text))
-                    || (a.images + a.graphics + a.text >= 4 && b.images + b.graphics + b.text == 0)
-                {
-                    result.verdict = Verdict::Suspect;
-                    result.severe_structure_damage = true;
-                    result
-                        .reasons
-                        .push(format!("Page {page}: major loss of drawable content"));
-                }
-                if !language.is_empty() && a.text >= 4 && b.text == 0 {
-                    result.verdict = Verdict::Suspect;
-                    result.reasons.push(format!("Page {page}: source has text operators but translation has none / 译页缺失文字内容"));
-                }
-                if !language.is_empty() && a.text == 0 && a.images > 0 && b.text == 0 {
-                    if result.verdict == Verdict::VerifiedStructure {
-                        result.verdict = Verdict::Unchecked;
-                    }
-                    result.reasons.push(format!("Page {page}: scanned or graphics-only page; translation text not verified / 无可提取正文"));
-                }
-                if language.is_empty() || references_started {
-                    continue;
-                }
-                if let (Ok(original), Ok(translated)) = (
+        let (Some(a), Some(b)) = (counts(&src, *a), counts(&dst, *b)) else {
+            result.unchecked(format!("Page {page}: content statistics unavailable"));
+            continue;
+        };
+        inspect_page_counts(&mut result, *page, &a, &b, language);
+        if !language.is_empty() && !text.references_started {
+            text.inspect_page(
+                &mut result,
+                *page,
+                (&a, &b),
+                (
                     src.extract_text_with_limit(&[*page], PAGE_INSPECTION_BYTES),
                     dst.extract_text_with_limit(&[*page], PAGE_INSPECTION_BYTES),
-                ) {
-                    references_started = original.lines().any(reference_heading);
-                    if readable(&original) && readable(&translated) {
-                        totals.0 = totals.0.saturating_add(
-                            body_text(&original)
-                                .chars()
-                                .filter(|c| !c.is_whitespace())
-                                .count(),
-                        );
-                        totals.1 = totals.1.saturating_add(
-                            body_text(&translated)
-                                .chars()
-                                .filter(|c| !c.is_whitespace())
-                                .count(),
-                        );
-                    }
-                    for warning in text_warnings(&original, &translated, language) {
-                        result.verdict = Verdict::Suspect;
-                        result.reasons.push(format!("Page {page}: {warning}"));
-                    }
-                    if a.text > 0 && (!readable(&original) || !readable(&translated)) {
-                        if result.verdict == Verdict::VerifiedStructure {
-                            result.verdict = Verdict::Unchecked;
-                        }
-                        result.reasons.push(format!("Page {page}: text extraction unavailable; content not verified / 文字提取不可用"));
-                    }
-                } else if !language.is_empty() && (a.text > 0 || b.text > 0) {
-                    if result.verdict == Verdict::VerifiedStructure {
-                        result.verdict = Verdict::Unchecked;
-                    }
-                    result.reasons.push(format!("Page {page}: text extraction unavailable; content not verified / 文字提取不可用"));
-                }
-            }
-            _ => {
-                if result.verdict == Verdict::VerifiedStructure {
-                    result.verdict = Verdict::Unchecked;
-                }
-                result
-                    .reasons
-                    .push(format!("Page {page}: content statistics unavailable"));
-            }
+                ),
+                language,
+            );
         }
     }
-    if totals.0 >= 800
-        && totals.1.saturating_mul(100) < totals.0.saturating_mul(volume_threshold(language))
-        && !result
-            .reasons
-            .iter()
-            .any(|reason| reason.contains("major text loss"))
-    {
-        result.verdict = Verdict::Suspect;
-        result.reasons.push(format!(
-            "Document: major text loss ({} → {} non-whitespace characters) / 全文字符量异常骤降",
-            totals.0, totals.1
+    text.inspect_volume(&mut result, language);
+    inspect_size(&mut result, source, candidate);
+    result
+}
+
+impl Quality {
+    fn invalid(&mut self, reason: &str) {
+        self.verdict = Verdict::Invalid;
+        self.reasons.push(reason.into());
+    }
+    fn suspect(&mut self, reason: String) {
+        self.verdict = Verdict::Suspect;
+        self.reasons.push(reason);
+    }
+    // Optional checks may reduce confidence but never clear confirmed damage.
+    fn unchecked(&mut self, reason: String) {
+        if self.verdict == Verdict::VerifiedStructure {
+            self.verdict = Verdict::Unchecked;
+        }
+        self.reasons.push(reason);
+    }
+}
+
+fn major_graphical_loss(a: &Counts, b: &Counts) -> bool {
+    (a.graphics >= 10
+        && b.graphics * 5 < a.graphics * 2
+        && (a.images > b.images || b.text * 4 < a.text))
+        || (a.images + a.graphics + a.text >= 4 && b.images + b.graphics + b.text == 0)
+}
+
+fn inspect_page_counts(result: &mut Quality, page: u32, a: &Counts, b: &Counts, language: &str) {
+    if major_graphical_loss(a, b) {
+        result.severe_structure_damage = true;
+        result.suspect(format!("Page {page}: major loss of drawable content"));
+    }
+    if language.is_empty() {
+        return;
+    }
+    if a.text >= 4 && b.text == 0 {
+        result.suspect(format!(
+            "Page {page}: source has text operators but translation has none / 译页缺失文字内容"
         ));
     }
+    if a.text == 0 && a.images > 0 && b.text == 0 {
+        result.unchecked(format!("Page {page}: scanned or graphics-only page; translation text not verified / 无可提取正文"));
+    }
+}
+
+#[derive(Default)]
+struct TextInspection {
+    references_started: bool,
+    totals: (usize, usize),
+}
+impl TextInspection {
+    fn inspect_page(
+        &mut self,
+        result: &mut Quality,
+        page: u32,
+        (a, b): (&Counts, &Counts),
+        (original, translated): (Result<String, lopdf::Error>, Result<String, lopdf::Error>),
+        language: &str,
+    ) {
+        let unavailable = || {
+            format!(
+                "Page {page}: text extraction unavailable; content not verified / 文字提取不可用"
+            )
+        };
+        match (original, translated) {
+            (Ok(original), Ok(translated)) => {
+                self.references_started = original.lines().any(reference_heading);
+                if readable(&original) && readable(&translated) {
+                    self.totals.0 = self.totals.0.saturating_add(body_chars(&original));
+                    self.totals.1 = self.totals.1.saturating_add(body_chars(&translated));
+                }
+                for warning in text_warnings(&original, &translated, language) {
+                    result.suspect(format!("Page {page}: {warning}"));
+                }
+                if a.text > 0 && (!readable(&original) || !readable(&translated)) {
+                    result.unchecked(unavailable());
+                }
+            }
+            _ if a.text > 0 || b.text > 0 => result.unchecked(unavailable()),
+            _ => {}
+        }
+    }
+
+    fn inspect_volume(&self, result: &mut Quality, language: &str) {
+        let (a, b) = self.totals;
+        if a >= 800
+            && b.saturating_mul(100) < a.saturating_mul(volume_threshold(language))
+            && !result
+                .reasons
+                .iter()
+                .any(|reason| reason.contains("major text loss"))
+        {
+            result.suspect(format!("Document: major text loss ({a} → {b} non-whitespace characters) / 全文字符量异常骤降"));
+        }
+    }
+}
+fn body_chars(text: &str) -> usize {
+    body_text(text)
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .count()
+}
+
+fn inspect_size(result: &mut Quality, source: &Path, candidate: &Path) {
     if let (Ok(a), Ok(b)) = (source.metadata(), candidate.metadata()) {
-        // Flag large growth; don't conflate it with actual corruption.
         if b.len() > a.len().saturating_mul(5) && b.len().saturating_sub(a.len()) > 8 * 1024 * 1024
         {
-            if result.verdict == Verdict::VerifiedStructure {
-                result.verdict = Verdict::Unchecked;
-            }
-            result.reasons.push(format!(
+            result.unchecked(format!(
                 "Output grew more than 5x and 8 MiB; encoded FontFile bytes {} → {}",
                 result.source_font_bytes, result.target_font_bytes
             ));
         }
     }
-    result
 }
 
 fn readable(text: &str) -> bool {

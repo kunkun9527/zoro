@@ -380,7 +380,7 @@ pub async fn get_formatted_citation(
     };
 
     if style == "ris" {
-        let paper = row_to_core_paper(&row, authors);
+        let paper = zoro_storage::bibliography::to_core_paper(&row, authors);
         let text = zoro_core::ris::generate_ris(&[paper]);
         return Ok(CitationResponse {
             text,
@@ -539,54 +539,4 @@ async fn fetch_citation_from_doi(
         fetched_date: None,
         http_debug: Some(debug),
     })
-}
-
-fn row_to_core_paper(
-    row: &papers::PaperRow,
-    authors: Vec<(String, Option<String>, Option<String>)>,
-) -> zoro_core::models::Paper {
-    zoro_core::models::Paper {
-        id: row.id.clone(),
-        slug: row.slug.clone(),
-        title: row.title.clone(),
-        short_title: row.short_title.clone(),
-        authors: authors
-            .into_iter()
-            .map(|(name, aff, orcid)| zoro_core::models::Author {
-                name,
-                affiliation: aff,
-                orcid,
-            })
-            .collect(),
-        abstract_text: row.abstract_text.clone(),
-        doi: row.doi.clone(),
-        arxiv_id: row.arxiv_id.clone(),
-        url: row.url.clone(),
-        pdf_url: row.pdf_url.clone(),
-        html_url: row.html_url.clone(),
-        thumbnail_url: row.thumbnail_url.clone(),
-        published_date: row.published_date.clone(),
-        added_date: row.added_date.clone(),
-        modified_date: row.modified_date.clone(),
-        source: row.source.clone(),
-        tags: Vec::new(),
-        collections: Vec::new(),
-        attachments: Vec::new(),
-        notes: Vec::new(),
-        read_status: zoro_core::models::ReadStatus::Unread,
-        rating: row.rating.map(|r| r as u8),
-        extra: row
-            .extra_json
-            .as_deref()
-            .and_then(|s| serde_json::from_str(s).ok())
-            .unwrap_or_else(|| serde_json::json!({})),
-        entry_type: row.entry_type.clone(),
-        journal: row.journal.clone(),
-        volume: row.volume.clone(),
-        issue: row.issue.clone(),
-        pages: row.pages.clone(),
-        publisher: row.publisher.clone(),
-        issn: row.issn.clone(),
-        isbn: row.isbn.clone(),
-    }
 }

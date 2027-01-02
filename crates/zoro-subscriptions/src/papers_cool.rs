@@ -3,7 +3,7 @@
 // See LICENSE file in the project root for full license information.
 
 use crate::error::SubscriptionError;
-use scraper::{Html, Selector};
+use scraper::{ElementRef, Html, Selector};
 use serde::{Deserialize, Serialize};
 use tracing::info;
 
@@ -165,139 +165,11 @@ fn parse_papers_page(html: &str) -> Result<PapersCoolPage, SubscriptionError> {
 
     let total = parse_total(&document);
 
-    let paper_sel = sel("div.panel.paper");
-    let title_link_sel = sel("a.title-link");
-    let title_pdf_sel = sel("a.title-pdf");
-    let title_kimi_sel = sel("a.title-kimi");
-    let authors_sel = sel("p.authors");
-    let author_sel = sel("a.author");
-    let summary_sel = sel("p.summary");
-    let subjects_sel = sel("p.subjects");
-    let subject_link_sel = sel("a[class^='subject-']");
-    let date_sel = sel("p.date");
-    let date_data_sel = sel("span.date-data");
-    let sup_sel = sel("sup");
-
-    let mut papers = Vec::new();
-
-    for paper_el in document.select(&paper_sel) {
-        let external_id = paper_el.value().id().unwrap_or_default().to_string();
-
-        if external_id.is_empty() {
-            continue;
-        }
-
-        let paper_title = paper_el
-            .select(&title_link_sel)
-            .next()
-            .map(|el| el.text().collect::<String>().trim().to_string())
-            .unwrap_or_default();
-
-        let papers_cool_href = paper_el
-            .select(&title_link_sel)
-            .next()
-            .and_then(|el| el.value().attr("href"))
-            .unwrap_or_default();
-
-        let pdf_url = paper_el
-            .select(&title_pdf_sel)
-            .next()
-            .and_then(|el| el.value().attr("data"))
-            .map(String::from);
-
-        let pdf_opens = paper_el
-            .select(&title_pdf_sel)
-            .next()
-            .and_then(|el| el.select(&sup_sel).next())
-            .map(|el| {
-                el.text()
-                    .collect::<String>()
-                    .trim()
-                    .parse::<i32>()
-                    .unwrap_or(0)
-            })
-            .unwrap_or(0);
-
-        let kimi_opens = paper_el
-            .select(&title_kimi_sel)
-            .next()
-            .and_then(|el| el.select(&sup_sel).next())
-            .map(|el| {
-                el.text()
-                    .collect::<String>()
-                    .trim()
-                    .parse::<i32>()
-                    .unwrap_or(0)
-            })
-            .unwrap_or(0);
-
-        let authors: Vec<String> = paper_el
-            .select(&authors_sel)
-            .next()
-            .map(|p| {
-                p.select(&author_sel)
-                    .map(|a| a.text().collect::<String>().trim().to_string())
-                    .filter(|s| !s.is_empty())
-                    .collect()
-            })
-            .unwrap_or_default();
-
-        let abstract_text = paper_el
-            .select(&summary_sel)
-            .next()
-            .map(|el| el.text().collect::<String>().trim().to_string())
-            .filter(|s| !s.is_empty());
-
-        let categories: Vec<PapersCoolCategory> = paper_el
-            .select(&subjects_sel)
-            .next()
-            .map(|p| {
-                p.select(&subject_link_sel)
-                    .filter_map(|a| {
-                        let name = a.text().collect::<String>().trim().to_string();
-                        let href = a.value().attr("href").unwrap_or_default();
-                        extract_category_code(href).map(|code| PapersCoolCategory { code, name })
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
-
-        let published_date = paper_el
-            .select(&date_sel)
-            .next()
-            .and_then(|p| p.select(&date_data_sel).next())
-            .map(|el| el.text().collect::<String>().trim().to_string())
-            .filter(|s| !s.is_empty());
-
-        let abs_url = derive_abs_url(&external_id, &pdf_url);
-
-        let keywords: Vec<String> = paper_el
-            .value()
-            .attr("keywords")
-            .unwrap_or_default()
-            .split(',')
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty())
-            .collect();
-
-        let papers_cool_url = format!("{}{}", BASE_URL, papers_cool_href);
-
-        papers.push(PapersCoolPaper {
-            external_id,
-            title: paper_title,
-            authors,
-            abstract_text,
-            categories,
-            published_date,
-            pdf_url,
-            abs_url,
-            papers_cool_url,
-            pdf_opens,
-            kimi_opens,
-            keywords,
-        });
-    }
-
+    let selectors = PaperSelectors::new();
+    let papers = document
+        .select(&selectors.paper)
+        .filter_map(|el| selectors.parse(el))
+        .collect();
     Ok(PapersCoolPage {
         title,
         total,
@@ -305,151 +177,234 @@ fn parse_papers_page(html: &str) -> Result<PapersCoolPage, SubscriptionError> {
     })
 }
 
+// Compile constant selectors once per page, never for every result card.
+struct PaperSelectors {
+    paper: Selector,
+    title: Selector,
+    pdf: Selector,
+    kimi: Selector,
+    authors: Selector,
+    author: Selector,
+    summary: Selector,
+    subjects: Selector,
+    subject: Selector,
+    date: Selector,
+    date_data: Selector,
+    sup: Selector,
+}
+impl PaperSelectors {
+    fn new() -> Self {
+        Self {
+            paper: sel("div.panel.paper"),
+            title: sel("a.title-link"),
+            pdf: sel("a.title-pdf"),
+            kimi: sel("a.title-kimi"),
+            authors: sel("p.authors"),
+            author: sel("a.author"),
+            summary: sel("p.summary"),
+            subjects: sel("p.subjects"),
+            subject: sel("a[class^='subject-']"),
+            date: sel("p.date"),
+            date_data: sel("span.date-data"),
+            sup: sel("sup"),
+        }
+    }
+    fn parse(&self, el: ElementRef<'_>) -> Option<PapersCoolPaper> {
+        let external_id = el.value().id().filter(|s| !s.is_empty())?.to_string();
+        let title = el.select(&self.title).next();
+        let pdf = el.select(&self.pdf).next();
+        let pdf_url = pdf.and_then(|v| v.value().attr("data")).map(str::to_owned);
+        let abs_url = derive_abs_url(&external_id, &pdf_url);
+        let papers_cool_url = format!(
+            "{BASE_URL}{}",
+            title
+                .and_then(|t| t.value().attr("href"))
+                .unwrap_or_default()
+        );
+        Some(PapersCoolPaper {
+            external_id,
+            title: title.map(element_text).unwrap_or_default(),
+            authors: self.parse_authors(el),
+            abstract_text: optional_text(el.select(&self.summary).next()),
+            categories: self.parse_categories(el),
+            published_date: optional_text(
+                el.select(&self.date)
+                    .next()
+                    .and_then(|d| d.select(&self.date_data).next()),
+            ),
+            pdf_url,
+            abs_url,
+            papers_cool_url,
+            pdf_opens: self.counter(pdf),
+            kimi_opens: self.counter(el.select(&self.kimi).next()),
+            keywords: el
+                .value()
+                .attr("keywords")
+                .unwrap_or_default()
+                .split(',')
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+                .collect(),
+        })
+    }
+    fn parse_authors(&self, el: ElementRef<'_>) -> Vec<String> {
+        el.select(&self.authors)
+            .next()
+            .map(|a| {
+                a.select(&self.author)
+                    .map(element_text)
+                    .filter(|s| !s.is_empty())
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+    fn parse_categories(&self, el: ElementRef<'_>) -> Vec<PapersCoolCategory> {
+        el.select(&self.subjects)
+            .next()
+            .map(|p| {
+                p.select(&self.subject)
+                    .filter_map(|a| {
+                        let code =
+                            extract_category_code(a.value().attr("href").unwrap_or_default())?;
+                        Some(PapersCoolCategory {
+                            code,
+                            name: element_text(a),
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+    fn counter(&self, el: Option<ElementRef<'_>>) -> i32 {
+        el.and_then(|a| a.select(&self.sup).next())
+            .map(element_text)
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(0)
+    }
+}
+fn element_text(el: ElementRef<'_>) -> String {
+    el.text().collect::<String>().trim().to_owned()
+}
+fn optional_text(el: Option<ElementRef<'_>>) -> Option<String> {
+    el.map(element_text).filter(|s| !s.is_empty())
+}
+
 // ── HTML parsing — home page index ──────────────────────────────────────────
 
 fn parse_index(html: &str) -> Result<PapersCoolIndex, SubscriptionError> {
     let document = Html::parse_document(html);
-
-    let h2_sel = sel("h2");
-    let link_sel = sel("a");
-
-    let mut arxiv_groups: Vec<ArxivGroup> = Vec::new();
-    let mut venues: Vec<VenueConference> = Vec::new();
-    let mut in_venue_section = false;
-    let mut current_arxiv_group: Option<ArxivGroup> = None;
-    let mut current_venue: Option<VenueConference> = None;
-
-    // The home page has a flat list of <h2> headings for arXiv groups,
-    // followed by a "Venue" section with conference <h2>s.
-    // Each section heading is followed by links.
-    // We iterate through the body's children to build the tree.
-
-    // Simpler approach: iterate over all <a> links, categorize by href pattern.
-    for element in document.select(&link_sel) {
+    let mut index = IndexBuilder::default();
+    for element in document.select(&sel("a")) {
         let href = element.value().attr("href").unwrap_or_default();
-        let text = element.text().collect::<String>().trim().to_string();
-
-        if text.is_empty() || href.is_empty() {
-            continue;
-        }
-
-        if href.starts_with("/arxiv/") && !href.contains("search") {
-            let code = href.trim_start_matches("/arxiv/");
-            if code.is_empty() || code.contains('?') {
-                continue;
-            }
-
-            let group_name = detect_arxiv_group(code);
-
-            let needs_new_group = current_arxiv_group
-                .as_ref()
-                .is_none_or(|g| g.name != group_name);
-
-            if needs_new_group {
-                if let Some(g) = current_arxiv_group.take() {
-                    arxiv_groups.push(g);
-                }
-                current_arxiv_group = Some(ArxivGroup {
-                    name: group_name.to_string(),
-                    categories: Vec::new(),
-                });
-            }
-
-            if let Some(ref mut g) = current_arxiv_group {
-                // Avoid duplicates (main page lists each category twice)
-                if !g.categories.iter().any(|c| c.code == code) {
-                    g.categories.push(ArxivCategory {
-                        code: code.to_string(),
-                        name: text,
-                    });
-                }
-            }
-        } else if href.starts_with("/venue/") {
-            in_venue_section = true;
-            let path = href.trim_start_matches("/venue/");
-            if path.is_empty() {
-                continue;
-            }
-
-            // Check if this is a group link (has ?group=) or an edition link
-            if let Some(q_pos) = path.find('?') {
-                // Group link like "/venue/AAAI.2025?group=Computer%20Vision"
-                let edition_key = &path[..q_pos];
-                let group_query = &path[q_pos + 1..];
-                let group_name = group_query.strip_prefix("group=").unwrap_or(group_query);
-                let group_name_decoded = urlencoding::decode(group_name)
-                    .unwrap_or_default()
-                    .to_string();
-
-                if let Some(ref mut venue) = current_venue {
-                    if let Some(edition) = venue.editions.iter_mut().find(|e| e.key == edition_key)
-                    {
-                        edition.groups.push(VenueGroup {
-                            name: group_name_decoded,
-                            query: group_name.to_string(),
-                        });
-                    }
-                }
-            } else {
-                // Edition link like "/venue/AAAI.2025"
-                let conf_name = extract_venue_conference_name(path);
-
-                let needs_new_venue = current_venue.as_ref().is_none_or(|v| v.name != conf_name);
-
-                if needs_new_venue {
-                    if let Some(v) = current_venue.take() {
-                        venues.push(v);
-                    }
-                    current_venue = Some(VenueConference {
-                        name: conf_name.to_string(),
-                        editions: Vec::new(),
-                    });
-                }
-
-                let year = extract_venue_year(path);
-                if let Some(ref mut venue) = current_venue {
-                    if !venue.editions.iter().any(|e| e.key == path) {
-                        venue.editions.push(VenueEdition {
-                            key: path.to_string(),
-                            year: year.to_string(),
-                            groups: Vec::new(),
-                        });
-                    }
-                }
-            }
+        let text = element_text(element);
+        if !text.is_empty() {
+            index.add_link(href, text);
         }
     }
-
-    // Flush remaining groups
-    if let Some(g) = current_arxiv_group {
-        arxiv_groups.push(g);
-    }
-    if let Some(v) = current_venue {
-        venues.push(v);
-    }
-
-    // If we didn't parse venues from link walking, check for <h2> headings
-    // that appear in the venue section (this is a fallback).
-    if in_venue_section && venues.is_empty() {
-        for h2 in document.select(&h2_sel) {
-            let text = h2.text().collect::<String>().trim().to_string();
-            if !text.is_empty() {
-                // Just log — the main parsing above should catch venues
-                tracing::debug!("Venue heading found: {}", text);
-            }
-        }
-    }
-
+    let result = index.finish();
     info!(
         "Parsed papers.cool index: {} arXiv groups, {} venues",
-        arxiv_groups.len(),
-        venues.len()
+        result.arxiv_groups.len(),
+        result.venues.len()
     );
+    Ok(result)
+}
 
-    Ok(PapersCoolIndex {
-        arxiv_groups,
-        venues,
-    })
+#[derive(Default)]
+struct IndexBuilder {
+    arxiv_groups: Vec<ArxivGroup>,
+    venues: Vec<VenueConference>,
+    // A group link can appear before its edition or after a different venue.
+    // Resolve them once all edition identities have been read.
+    venue_groups: Vec<(String, VenueGroup)>,
+}
+impl IndexBuilder {
+    fn add_link(&mut self, href: &str, text: String) {
+        if let Some(code) = href
+            .strip_prefix("/arxiv/")
+            .filter(|c| !c.is_empty() && !href.contains("search") && !c.contains('?'))
+        {
+            self.add_arxiv_category(code, text);
+        } else if let Some(path) = href.strip_prefix("/venue/").filter(|p| !p.is_empty()) {
+            self.add_venue(path);
+        }
+    }
+    fn add_arxiv_category(&mut self, code: &str, name: String) {
+        let group_name = detect_arxiv_group(code);
+        let group = ordered_group(
+            &mut self.arxiv_groups,
+            |g| g.name == group_name,
+            || ArxivGroup {
+                name: group_name.into(),
+                categories: Vec::new(),
+            },
+        );
+        if !group.categories.iter().any(|c| c.code == code) {
+            group.categories.push(ArxivCategory {
+                code: code.into(),
+                name,
+            });
+        }
+    }
+    fn add_venue(&mut self, path: &str) {
+        if let Some((key, query)) = path.split_once('?') {
+            let query = query.strip_prefix("group=").unwrap_or(query);
+            self.venue_groups.push((
+                key.into(),
+                VenueGroup {
+                    name: urlencoding::decode(query).unwrap_or_default().to_string(),
+                    query: query.into(),
+                },
+            ));
+            return;
+        }
+        let conference = extract_venue_conference_name(path);
+        let venue = ordered_group(
+            &mut self.venues,
+            |v| v.name == conference,
+            || VenueConference {
+                name: conference.into(),
+                editions: Vec::new(),
+            },
+        );
+        if !venue.editions.iter().any(|e| e.key == path) {
+            venue.editions.push(VenueEdition {
+                key: path.into(),
+                year: extract_venue_year(path).into(),
+                groups: Vec::new(),
+            });
+        }
+    }
+    fn finish(mut self) -> PapersCoolIndex {
+        for (key, group) in self.venue_groups {
+            if let Some(edition) = self
+                .venues
+                .iter_mut()
+                .flat_map(|v| &mut v.editions)
+                .find(|e| e.key == key)
+            {
+                if !edition.groups.iter().any(|g| g.query == group.query) {
+                    edition.groups.push(group);
+                }
+            }
+        }
+        PapersCoolIndex {
+            arxiv_groups: self.arxiv_groups,
+            venues: self.venues,
+        }
+    }
+}
+fn ordered_group<T>(
+    groups: &mut Vec<T>,
+    matches: impl Fn(&T) -> bool,
+    create: impl FnOnce() -> T,
+) -> &mut T {
+    let index = groups.iter().position(matches).unwrap_or_else(|| {
+        groups.push(create());
+        groups.len() - 1
+    });
+    &mut groups[index]
 }
 
 // ── Helpers ─────────────────────────────────────────────────────────────────
@@ -572,6 +527,101 @@ mod tests {
         assert_eq!(
             derive_abs_url("GMwRl2e9Y1@OpenReview", &None),
             Some("https://openreview.net/forum?id=GMwRl2e9Y1".to_string())
+        );
+    }
+
+    #[test]
+    fn test_paper_cards_keep_valid_metadata_and_skip_only_missing_identity() {
+        let page = parse_papers_page(r#"
+          <h1>Circuits &amp; AI</h1><p class="info">Today Total: 2 results</p>
+          <div class="panel paper" id="2601.12345" keywords="power, , AI">
+            <a class="title-link" href="/arxiv/2601.12345">Converter <b>design</b></a>
+            <a class="title-pdf" data="https://arxiv.org/pdf/2601.12345"><sup>12</sup></a>
+            <a class="title-kimi"><sup>n/a</sup></a>
+            <p class="authors"><a class="author">A. Researcher</a><a class="author"> </a><a class="author">李</a></p>
+            <p class="summary"> Useful &amp; valid </p>
+            <p class="subjects"><a class="subject-main" href="/arxiv/cs.AI">AI</a><a class="subject-other" href="/bad">Other</a></p>
+            <p class="date"><span class="date-data">2027-01-01</span></p>
+          </div>
+          <div class="panel paper">damaged card</div>
+          <div class="panel paper" id="abc@OpenReview"><a class="title-link" href="/venue/abc">Review</a></div>
+        "#).unwrap();
+        assert_eq!(page.title, "Circuits & AI");
+        assert_eq!(page.total, 2);
+        assert_eq!(page.papers.len(), 2);
+        let first = &page.papers[0];
+        assert_eq!(first.external_id, "2601.12345");
+        assert_eq!(first.title, "Converter design");
+        assert_eq!(first.authors, ["A. Researcher", "李"]);
+        assert_eq!(first.abstract_text.as_deref(), Some("Useful & valid"));
+        assert_eq!(first.categories.len(), 1);
+        assert_eq!(first.categories[0].code, "cs.AI");
+        assert_eq!(first.published_date.as_deref(), Some("2027-01-01"));
+        assert_eq!(
+            first.pdf_url.as_deref(),
+            Some("https://arxiv.org/pdf/2601.12345")
+        );
+        assert_eq!(
+            first.abs_url.as_deref(),
+            Some("https://arxiv.org/abs/2601.12345")
+        );
+        assert_eq!(
+            first.papers_cool_url,
+            "https://papers.cool/arxiv/2601.12345"
+        );
+        assert_eq!((first.pdf_opens, first.kimi_opens), (12, 0));
+        assert_eq!(first.keywords, ["power", "AI"]);
+        let second = &page.papers[1];
+        assert_eq!(
+            second.abs_url.as_deref(),
+            Some("https://openreview.net/forum?id=abc")
+        );
+        assert!(second.authors.is_empty());
+        assert!(second.pdf_url.is_none());
+    }
+
+    #[test]
+    fn test_index_merges_interleaved_categories_and_deferred_venue_links() {
+        let index = parse_index(
+            r#"
+          <a href="/arxiv/cs.AI">AI</a><a href="/arxiv/math.AG">Algebra</a>
+          <a href="/arxiv/cs.AI">duplicate</a><a href="/arxiv/cs.CL">Language</a>
+          <a href="/arxiv/search?query=x">Search</a>
+          <a href="/venue/AAAI.2025?group=Computer%20Vision">Vision</a>
+          <a href="/venue/ICLR.2025">ICLR 2025</a><a href="/venue/AAAI.2025">AAAI 2025</a>
+          <a href="/venue/ICLR.2026">ICLR 2026</a>
+          <a href="/venue/AAAI.2025?group=Computer%20Vision">Vision duplicate</a>
+          <a href="/venue/AAAI.2025?group=Oral">Oral</a>
+          <a href="/venue/Unlisted.2027?group=Unknown">No edition</a>
+        "#,
+        )
+        .unwrap();
+        assert_eq!(index.arxiv_groups.len(), 2);
+        assert_eq!(index.arxiv_groups[0].name, "Computer Science");
+        assert_eq!(
+            index.arxiv_groups[0]
+                .categories
+                .iter()
+                .map(|c| (&*c.code, &*c.name))
+                .collect::<Vec<_>>(),
+            [("cs.AI", "AI"), ("cs.CL", "Language")]
+        );
+        assert_eq!(
+            index
+                .venues
+                .iter()
+                .map(|v| v.name.as_str())
+                .collect::<Vec<_>>(),
+            ["ICLR", "AAAI"]
+        );
+        assert_eq!(index.venues[0].editions.len(), 2);
+        let groups = &index.venues[1].editions[0].groups;
+        assert_eq!(
+            groups
+                .iter()
+                .map(|g| (&*g.name, &*g.query))
+                .collect::<Vec<_>>(),
+            [("Computer Vision", "Computer%20Vision"), ("Oral", "Oral")]
         );
     }
 

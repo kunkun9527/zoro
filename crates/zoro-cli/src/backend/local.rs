@@ -5,7 +5,7 @@
 use std::path::PathBuf;
 use std::sync::Mutex;
 
-use zoro_core::{bibtex, models, ris};
+use zoro_core::{bibtex, ris};
 use zoro_db::queries::{collections, notes, papers, search, tags};
 use zoro_db::Database;
 
@@ -134,57 +134,6 @@ impl LocalBackend {
             issue: row.issue.clone(),
             pages: row.pages.clone(),
             publisher: row.publisher.clone(),
-        }
-    }
-
-    fn row_to_core_paper(
-        &self,
-        row: &papers::PaperRow,
-        authors: Vec<(String, Option<String>, Option<String>)>,
-    ) -> models::Paper {
-        models::Paper {
-            id: row.id.clone(),
-            slug: row.slug.clone(),
-            title: row.title.clone(),
-            short_title: row.short_title.clone(),
-            authors: authors
-                .into_iter()
-                .map(|(name, aff, orcid)| models::Author {
-                    name,
-                    affiliation: aff,
-                    orcid,
-                })
-                .collect(),
-            abstract_text: row.abstract_text.clone(),
-            doi: row.doi.clone(),
-            arxiv_id: row.arxiv_id.clone(),
-            url: row.url.clone(),
-            pdf_url: row.pdf_url.clone(),
-            html_url: row.html_url.clone(),
-            thumbnail_url: row.thumbnail_url.clone(),
-            published_date: row.published_date.clone(),
-            added_date: row.added_date.clone(),
-            modified_date: row.modified_date.clone(),
-            source: row.source.clone(),
-            tags: Vec::new(),
-            collections: Vec::new(),
-            attachments: Vec::new(),
-            notes: Vec::new(),
-            read_status: models::ReadStatus::Unread,
-            rating: row.rating.map(|r| r as u8),
-            extra: row
-                .extra_json
-                .as_deref()
-                .and_then(|s| serde_json::from_str(s).ok())
-                .unwrap_or_else(|| serde_json::json!({})),
-            entry_type: row.entry_type.clone(),
-            journal: row.journal.clone(),
-            volume: row.volume.clone(),
-            issue: row.issue.clone(),
-            pages: row.pages.clone(),
-            publisher: row.publisher.clone(),
-            issn: row.issn.clone(),
-            isbn: row.isbn.clone(),
         }
     }
 }
@@ -519,7 +468,7 @@ impl Backend for LocalBackend {
         let authors = papers::get_paper_authors(&db.conn, &row.id).unwrap_or_default();
         drop(db);
 
-        let core_paper = self.row_to_core_paper(&row, authors);
+        let core_paper = zoro_storage::bibliography::to_core_paper(&row, authors);
 
         let content = match format {
             "bibtex" | "bib" => bibtex::generate_bibtex(&[core_paper]),

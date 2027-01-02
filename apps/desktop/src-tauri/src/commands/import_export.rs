@@ -9,135 +9,49 @@ use tauri_plugin_dialog::DialogExt;
 use zoro_core::{bibtex, ris};
 use zoro_db::queries::{annotations, papers};
 
-fn paper_to_create_input(paper: &zoro_core::models::Paper) -> papers::CreatePaperInput {
-    let extra_json = if paper.extra == serde_json::json!({}) {
-        None
-    } else {
-        serde_json::to_string(&paper.extra).ok()
-    };
-
-    papers::CreatePaperInput {
-        slug: paper.slug.clone(),
-        title: paper.title.clone(),
-        short_title: paper.short_title.clone(),
-        abstract_text: paper.abstract_text.clone(),
-        doi: paper.doi.clone(),
-        arxiv_id: paper.arxiv_id.clone(),
-        url: paper.url.clone(),
-        pdf_url: paper.pdf_url.clone(),
-        html_url: paper.html_url.clone(),
-        thumbnail_url: paper.thumbnail_url.clone(),
-        published_date: paper.published_date.clone(),
-        source: Some("import".to_string()),
-        dir_path: format!("papers/{}", paper.slug),
-        extra_json,
-        entry_type: paper.entry_type.clone(),
-        journal: paper.journal.clone(),
-        volume: paper.volume.clone(),
-        issue: paper.issue.clone(),
-        pages: paper.pages.clone(),
-        publisher: paper.publisher.clone(),
-        issn: paper.issn.clone(),
-        isbn: paper.isbn.clone(),
-        added_date: None,
-    }
-}
-
-fn row_to_core_paper(
-    row: &papers::PaperRow,
-    authors: Vec<(String, Option<String>, Option<String>)>,
-) -> zoro_core::models::Paper {
-    zoro_core::models::Paper {
-        id: row.id.clone(),
-        slug: row.slug.clone(),
-        title: row.title.clone(),
-        short_title: row.short_title.clone(),
-        authors: authors
-            .into_iter()
-            .map(|(name, aff, orcid)| zoro_core::models::Author {
-                name,
-                affiliation: aff,
-                orcid,
-            })
-            .collect(),
-        abstract_text: row.abstract_text.clone(),
-        doi: row.doi.clone(),
-        arxiv_id: row.arxiv_id.clone(),
-        url: row.url.clone(),
-        pdf_url: row.pdf_url.clone(),
-        html_url: row.html_url.clone(),
-        thumbnail_url: row.thumbnail_url.clone(),
-        published_date: row.published_date.clone(),
-        added_date: row.added_date.clone(),
-        modified_date: row.modified_date.clone(),
-        source: row.source.clone(),
-        tags: Vec::new(),
-        collections: Vec::new(),
-        attachments: Vec::new(),
-        notes: Vec::new(),
-        read_status: zoro_core::models::ReadStatus::Unread,
-        rating: row.rating.map(|r| r as u8),
-        extra: row
-            .extra_json
-            .as_deref()
-            .and_then(|s| serde_json::from_str(s).ok())
-            .unwrap_or_else(|| serde_json::json!({})),
-        entry_type: row.entry_type.clone(),
-        journal: row.journal.clone(),
-        volume: row.volume.clone(),
-        issue: row.issue.clone(),
-        pages: row.pages.clone(),
-        publisher: row.publisher.clone(),
-        issn: row.issn.clone(),
-        isbn: row.isbn.clone(),
-    }
-}
-
-#[tauri::command]
-pub async fn import_bibtex(
-    state: State<'_, AppState>,
-    app: tauri::AppHandle,
-    content: String,
+fn import_references(
+    state: &AppState,
+    app: &AppHandle,
+    parsed: Vec<zoro_core::models::Paper>,
 ) -> Result<i32, String> {
-    let parsed = bibtex::parse_bibtex(&content).map_err(|e| format!("{}", e))?;
-    let db = state
-        .db
-        .lock()
-        .map_err(|e| format!("DB lock error: {}", e))?;
-
+    let db = state.db.lock().map_err(|e| format!("DB lock error: {e}"))?;
+    let papers_dir = state.data_dir.join("library/papers");
     let mut imported = 0;
     for paper in &parsed {
-        let input = paper_to_create_input(paper);
-
-        match papers::insert_paper(&db.conn, &input) {
-            Ok(row) => {
-                let authors: Vec<(String, Option<String>, Option<String>)> = paper
-                    .authors
-                    .iter()
-                    .map(|a| (a.name.clone(), a.affiliation.clone(), a.orcid.clone()))
-                    .collect();
-                let _ = papers::set_paper_authors(&db.conn, &row.id, &authors);
-
-                let papers_dir = state.data_dir.join("library/papers");
-                let _ = crate::storage::paper_dir::create_paper_dir(&papers_dir, &paper.slug);
-
-                let paper_dir = papers_dir.join(&paper.slug);
+        match zoro_storage::bibliography::import_one(&db.conn, &papers_dir, paper) {
+            Ok((row, paper_dir)) => {
                 crate::connector::handlers::maybe_enqueue_html_fetch(
-                    &app,
-                    &state,
+                    app,
+                    state,
                     &row.id,
                     &paper.title,
                     paper.arxiv_id.as_deref(),
                     &paper_dir,
                 );
-
                 imported += 1;
             }
             Err(e) => tracing::warn!("Failed to import paper '{}': {}", paper.title, e),
         }
     }
-
     Ok(imported)
+}
+
+fn export_references(
+    state: &AppState,
+    paper_ids: Option<Vec<String>>,
+) -> Result<Vec<zoro_core::models::Paper>, String> {
+    let db = state.db.lock().map_err(|e| format!("DB lock error: {e}"))?;
+    zoro_storage::bibliography::export_papers(&db.conn, paper_ids).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn import_bibtex(
+    state: State<'_, AppState>,
+    app: AppHandle,
+    content: String,
+) -> Result<i32, String> {
+    let parsed = bibtex::parse_bibtex(&content).map_err(|e| e.to_string())?;
+    import_references(&state, &app, parsed)
 }
 
 #[tauri::command]
@@ -145,86 +59,19 @@ pub async fn export_bibtex(
     state: State<'_, AppState>,
     paper_ids: Option<Vec<String>>,
 ) -> Result<String, String> {
-    let db = state
-        .db
-        .lock()
-        .map_err(|e| format!("DB lock error: {}", e))?;
-
-    let rows = if let Some(ids) = paper_ids {
-        ids.iter()
-            .filter_map(|id| papers::get_paper(&db.conn, id).ok())
-            .collect()
-    } else {
-        let filter = papers::PaperFilter {
-            collection_id: None,
-            tag_name: None,
-            read_status: None,
-            search_query: None,
-            uncategorized: None,
-            sort_by: None,
-            sort_order: None,
-            limit: Some(10000),
-            offset: Some(0),
-        };
-        papers::list_papers(&db.conn, &filter).map_err(|e| format!("{}", e))?
-    };
-
-    let core_papers: Vec<zoro_core::models::Paper> = rows
-        .iter()
-        .map(|row| {
-            let authors = papers::get_paper_authors(&db.conn, &row.id).unwrap_or_default();
-            row_to_core_paper(row, authors)
-        })
-        .collect();
-
-    Ok(bibtex::generate_bibtex(&core_papers))
+    Ok(bibtex::generate_bibtex(&export_references(
+        &state, paper_ids,
+    )?))
 }
 
 #[tauri::command]
 pub async fn import_ris(
     state: State<'_, AppState>,
-    app: tauri::AppHandle,
+    app: AppHandle,
     content: String,
 ) -> Result<i32, String> {
-    let parsed = ris::parse_ris(&content).map_err(|e| format!("{}", e))?;
-    let db = state
-        .db
-        .lock()
-        .map_err(|e| format!("DB lock error: {}", e))?;
-
-    let mut imported = 0;
-    for paper in &parsed {
-        let input = paper_to_create_input(paper);
-
-        match papers::insert_paper(&db.conn, &input) {
-            Ok(row) => {
-                let authors: Vec<(String, Option<String>, Option<String>)> = paper
-                    .authors
-                    .iter()
-                    .map(|a| (a.name.clone(), a.affiliation.clone(), a.orcid.clone()))
-                    .collect();
-                let _ = papers::set_paper_authors(&db.conn, &row.id, &authors);
-
-                let papers_dir = state.data_dir.join("library/papers");
-                let _ = crate::storage::paper_dir::create_paper_dir(&papers_dir, &paper.slug);
-
-                let paper_dir = papers_dir.join(&paper.slug);
-                crate::connector::handlers::maybe_enqueue_html_fetch(
-                    &app,
-                    &state,
-                    &row.id,
-                    &paper.title,
-                    paper.arxiv_id.as_deref(),
-                    &paper_dir,
-                );
-
-                imported += 1;
-            }
-            Err(e) => tracing::warn!("Failed to import paper '{}': {}", paper.title, e),
-        }
-    }
-
-    Ok(imported)
+    let parsed = ris::parse_ris(&content).map_err(|e| e.to_string())?;
+    import_references(&state, &app, parsed)
 }
 
 #[tauri::command]
@@ -232,39 +79,7 @@ pub async fn export_ris(
     state: State<'_, AppState>,
     paper_ids: Option<Vec<String>>,
 ) -> Result<String, String> {
-    let db = state
-        .db
-        .lock()
-        .map_err(|e| format!("DB lock error: {}", e))?;
-
-    let rows = if let Some(ids) = paper_ids {
-        ids.iter()
-            .filter_map(|id| papers::get_paper(&db.conn, id).ok())
-            .collect()
-    } else {
-        let filter = papers::PaperFilter {
-            collection_id: None,
-            tag_name: None,
-            read_status: None,
-            search_query: None,
-            uncategorized: None,
-            sort_by: None,
-            sort_order: None,
-            limit: Some(10000),
-            offset: Some(0),
-        };
-        papers::list_papers(&db.conn, &filter).map_err(|e| format!("{}", e))?
-    };
-
-    let core_papers: Vec<zoro_core::models::Paper> = rows
-        .iter()
-        .map(|row| {
-            let authors = papers::get_paper_authors(&db.conn, &row.id).unwrap_or_default();
-            row_to_core_paper(row, authors)
-        })
-        .collect();
-
-    Ok(ris::generate_ris(&core_papers))
+    Ok(ris::generate_ris(&export_references(&state, paper_ids)?))
 }
 
 // ═══════════════════════════════════════════════════════════════════════════

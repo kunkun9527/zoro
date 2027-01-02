@@ -53,319 +53,33 @@ pub async fn enrich_paper(
     enrich_paper_with_title(client, doi, arxiv_id, None).await
 }
 
-/// Like `enrich_paper`, but also accepts a title for title-based search
-/// when no DOI or arXiv ID is available.
-pub async fn enrich_paper_with_title(
-    client: &reqwest::Client,
-    doi: Option<&str>,
-    arxiv_id: Option<&str>,
-    title: Option<&str>,
-) -> Result<EnrichmentResult, MetadataError> {
-    let mut result = EnrichmentResult::default();
-    let mut resolved_doi: Option<String> = doi.map(String::from);
-    let mut resolved_arxiv: Option<String> = arxiv_id.map(String::from);
+mod enrichment;
+pub use enrichment::enrich_paper_with_title;
 
-    // If arXiv paper, derive PDF URL immediately (no API call)
-    if let Some(ref arxiv) = resolved_arxiv {
-        let arxiv = arxiv.trim();
-        if !arxiv.is_empty() {
-            result.pdf_url = Some(format!("https://arxiv.org/pdf/{}", arxiv));
-        }
+fn fill_missing<T>(target: &mut Option<T>, value: impl FnOnce() -> Option<T>) {
+    if target.is_none() {
+        *target = value();
     }
-
-    // If we have neither DOI nor arXiv but have a title, search S2 by title
-    // and fallback to OpenAlex if S2 fails (e.g. 429 rate-limit).
-    if resolved_doi.is_none() && resolved_arxiv.is_none() {
-        if let Some(t) = title {
-            let t = t.trim();
-            if !t.is_empty() {
-                // Title search fallback chain:
-                // 1. OpenAlex (free, generous rate limits)
-                // 2. DBLP (free, no API key)
-                // 3. Semantic Scholar (often hits 429 rate limits)
-                // 4. CrossRef bibliographic search (slowest)
-
-                // --- 1. OpenAlex title search ---
-                match openalex::search_by_title(client, t).await {
-                    Ok(Some(oa)) => {
-                        if let Some(doi_str) = oa.extracted_doi() {
-                            if let Some(arxiv) = extract_arxiv_from_doi(&doi_str) {
-                                resolved_arxiv = Some(arxiv.clone());
-                                if result.pdf_url.is_none() {
-                                    result.pdf_url =
-                                        Some(format!("https://arxiv.org/pdf/{}", arxiv));
-                                }
-                            }
-                            resolved_doi = Some(doi_str.clone());
-                            result.doi = Some(doi_str);
-                        }
-                        merge_openalex(&mut result, &oa);
-                        tracing::debug!("OpenAlex title search found match for: {}", t);
-                    }
-                    Ok(None) => {
-                        tracing::debug!("No OpenAlex title match for: {}", t);
-                    }
-                    Err(e) => {
-                        tracing::debug!("OpenAlex title search failed for \"{}\": {}", t, e);
-                    }
-                }
-
-                // --- 2. DBLP title search ---
-                if resolved_doi.is_none() && resolved_arxiv.is_none() {
-                    match dblp::search_by_query(client, t, 1).await {
-                        Ok(hits) => {
-                            if let Some(dh) = hits.into_iter().next() {
-                                if let Some(ref doi_str) = dh.doi {
-                                    if let Some(arxiv) = extract_arxiv_from_doi(doi_str) {
-                                        resolved_arxiv = Some(arxiv.clone());
-                                        if result.pdf_url.is_none() {
-                                            result.pdf_url =
-                                                Some(format!("https://arxiv.org/pdf/{}", arxiv));
-                                        }
-                                    }
-                                    resolved_doi = Some(doi_str.clone());
-                                    result.doi = Some(doi_str.clone());
-                                }
-                                // Merge DBLP metadata (authors, venue, year, etc.)
-                                if result.published_date.is_none() {
-                                    if let Some(ref y) = dh.year {
-                                        result.published_date = Some(format!("{}-01-01", y));
-                                    }
-                                }
-                                if result.journal.is_none() {
-                                    result.journal = dh.venue.clone();
-                                }
-                                if result.authors.is_none() && !dh.authors.is_empty() {
-                                    result.authors = Some(
-                                        dh.authors
-                                            .iter()
-                                            .map(|name| (name.clone(), None))
-                                            .collect(),
-                                    );
-                                }
-                                tracing::debug!("DBLP title search found match for: {}", t);
-                            }
-                        }
-                        Err(e) => {
-                            tracing::debug!("DBLP title search failed for \"{}\": {}", t, e);
-                        }
-                    }
-                }
-
-                // --- 3. Semantic Scholar title search ---
-                if resolved_doi.is_none() && resolved_arxiv.is_none() {
-                    match semantic_scholar::search_by_title(client, t).await {
-                        Ok(Some(s2)) => {
-                            if let Some(ref ext) = s2.external_ids {
-                                if let Some(d) = ext.get("DOI").and_then(|v| v.as_str()) {
-                                    resolved_doi = Some(d.to_string());
-                                    result.doi = Some(d.to_string());
-                                }
-                                if let Some(a) = ext.get("ArXiv").and_then(|v| v.as_str()) {
-                                    resolved_arxiv = Some(a.to_string());
-                                    if result.pdf_url.is_none() {
-                                        result.pdf_url =
-                                            Some(format!("https://arxiv.org/pdf/{}", a));
-                                    }
-                                }
-                            }
-                            merge_semantic_scholar(&mut result, &s2);
-                            tracing::debug!("S2 title search found match for: {}", t);
-                        }
-                        Ok(None) => {
-                            tracing::debug!("No S2 title match for: {}", t);
-                        }
-                        Err(e) => {
-                            tracing::debug!("S2 title search failed for \"{}\": {}", t, e);
-                        }
-                    }
-                }
-
-                // --- 4. CrossRef bibliographic search ---
-                if resolved_doi.is_none() && resolved_arxiv.is_none() {
-                    let resp = client
-                        .get("https://api.crossref.org/works")
-                        .query(&[
-                            ("query.bibliographic", t),
-                            ("rows", "1"),
-                            ("sort", "relevance"),
-                            ("order", "desc"),
-                        ])
-                        .header(
-                            "User-Agent",
-                            "Zoro/0.1 (https://github.com/ruihanglix/zoro; mailto:zoro@gmail.com)",
-                        )
-                        .send()
-                        .await;
-
-                    match resp {
-                        Ok(r) if r.status().is_success() => {
-                            #[derive(Deserialize)]
-                            struct Resp {
-                                message: Option<CrMsg>,
-                            }
-                            #[derive(Deserialize)]
-                            struct CrMsg {
-                                items: Option<Vec<crossref::CrossRefWork>>,
-                            }
-                            if let Some(cr) = r
-                                .json::<Resp>()
-                                .await
-                                .ok()
-                                .and_then(|b| b.message)
-                                .and_then(|m| m.items)
-                                .and_then(|v| v.into_iter().next())
-                            {
-                                if let Some(ref doi_str) = cr.doi {
-                                    if let Some(arxiv) = extract_arxiv_from_doi(doi_str) {
-                                        resolved_arxiv = Some(arxiv.clone());
-                                        if result.pdf_url.is_none() {
-                                            result.pdf_url =
-                                                Some(format!("https://arxiv.org/pdf/{}", arxiv));
-                                        }
-                                    }
-                                    resolved_doi = Some(doi_str.clone());
-                                    result.doi = Some(doi_str.clone());
-                                    merge_crossref(&mut result, &cr);
-                                    tracing::debug!(
-                                        "CrossRef bibliographic search found match for: {}",
-                                        t
-                                    );
-                                }
-                            }
-                        }
-                        _ => {
-                            tracing::debug!("CrossRef bibliographic search failed for: {}", t);
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    // If we only have arXiv ID, try Semantic Scholar to find the DOI
-    if resolved_doi.is_none() {
-        if let Some(ref arxiv) = resolved_arxiv {
-            let s2_id = format!("ArXiv:{}", arxiv);
-            match semantic_scholar::fetch_semantic_scholar(client, &s2_id).await {
-                Ok(s2) => {
-                    if let Some(ref ext) = s2.external_ids {
-                        if let Some(d) = ext.get("DOI").and_then(|v| v.as_str()) {
-                            resolved_doi = Some(d.to_string());
-                            result.doi = Some(d.to_string());
-                        }
-                    }
-                    merge_semantic_scholar(&mut result, &s2);
-                }
-                Err(e) => {
-                    tracing::debug!("Semantic Scholar lookup failed for {}: {}", arxiv, e);
-                }
-            }
-        }
-    } else if let Some(ref doi_str) = resolved_doi {
-        // We have a DOI — also query S2 for OA PDF and publication types
-        let s2_id = format!("DOI:{}", doi_str);
-        match semantic_scholar::fetch_semantic_scholar(client, &s2_id).await {
-            Ok(s2) => {
-                merge_semantic_scholar(&mut result, &s2);
-            }
-            Err(e) => {
-                tracing::debug!("Semantic Scholar lookup (DOI) failed: {}", e);
-            }
-        }
-    }
-
-    // If we have a DOI (original or discovered), use CrossRef
-    if let Some(ref doi_str) = resolved_doi {
-        match crossref::fetch_crossref_metadata(client, doi_str).await {
-            Ok(cr) => {
-                merge_crossref(&mut result, &cr);
-            }
-            Err(e) => {
-                tracing::debug!("CrossRef lookup failed for {}: {}", doi_str, e);
-                // Fallback: try OpenAlex
-                match openalex::fetch_openalex(client, doi_str).await {
-                    Ok(oa) => {
-                        merge_openalex(&mut result, &oa);
-                    }
-                    Err(e2) => {
-                        tracing::debug!("OpenAlex lookup failed for {}: {}", doi_str, e2);
-                    }
-                }
-            }
-        }
-    }
-
-    // If we still don't have a PDF URL, try Unpaywall / OpenAlex OA endpoints
-    if result.pdf_url.is_none() {
-        if let Some(ref doi_str) = resolved_doi {
-            match unpaywall::fetch_unpaywall(client, doi_str).await {
-                Ok(resp) => {
-                    if let Some(url) = resp.pdf_url() {
-                        result.pdf_url = Some(url.to_string());
-                    }
-                }
-                Err(e) => {
-                    tracing::debug!("Unpaywall lookup failed: {}", e);
-                }
-            }
-        }
-    }
-
-    if result.pdf_url.is_none() {
-        if let Some(ref doi_str) = resolved_doi {
-            match openalex::fetch_openalex(client, doi_str).await {
-                Ok(oa) => {
-                    if let Some(url) = oa.oa_pdf_url() {
-                        result.pdf_url = Some(url.to_string());
-                    }
-                }
-                Err(e) => {
-                    tracing::debug!("OpenAlex OA PDF lookup failed: {}", e);
-                }
-            }
-        }
-    }
-
-    // Propagate discovered arXiv ID (may have been found via title search or S2)
-    if result.arxiv_id.is_none() {
-        result.arxiv_id = resolved_arxiv;
-    }
-
-    Ok(result)
 }
-
 fn merge_crossref(result: &mut EnrichmentResult, cr: &crossref::CrossRefWork) {
-    if result.entry_type.is_none() {
-        result.entry_type = cr.work_type.as_ref().map(|t| crossref_type_to_entry(t));
-    }
-    if result.journal.is_none() {
-        result.journal = cr.container_title.as_ref().and_then(|v| v.first()).cloned();
-    }
-    if result.volume.is_none() {
-        result.volume = cr.volume.clone();
-    }
-    if result.issue.is_none() {
-        result.issue = cr.issue.clone();
-    }
-    if result.pages.is_none() {
-        result.pages = cr.page.clone();
-    }
-    if result.publisher.is_none() {
-        result.publisher = cr.publisher.clone();
-    }
-    if result.issn.is_none() {
-        result.issn = cr.issn.as_ref().and_then(|v| v.first()).cloned();
-    }
-    if result.isbn.is_none() {
-        result.isbn = cr.isbn.as_ref().and_then(|v| v.first()).cloned();
-    }
-    if result.published_date.is_none() {
-        result.published_date = cr.published_date();
-    }
-    if result.abstract_text.is_none() {
-        result.abstract_text = cr.abstract_text.clone();
-    }
+    fill_missing(&mut result.entry_type, || {
+        cr.work_type.as_ref().map(|t| crossref_type_to_entry(t))
+    });
+    fill_missing(&mut result.journal, || {
+        cr.container_title.as_ref().and_then(|v| v.first()).cloned()
+    });
+    fill_missing(&mut result.volume, || cr.volume.clone());
+    fill_missing(&mut result.issue, || cr.issue.clone());
+    fill_missing(&mut result.pages, || cr.page.clone());
+    fill_missing(&mut result.publisher, || cr.publisher.clone());
+    fill_missing(&mut result.issn, || {
+        cr.issn.as_ref().and_then(|v| v.first()).cloned()
+    });
+    fill_missing(&mut result.isbn, || {
+        cr.isbn.as_ref().and_then(|v| v.first()).cloned()
+    });
+    fill_missing(&mut result.published_date, || cr.published_date());
+    fill_missing(&mut result.abstract_text, || cr.abstract_text.clone());
 }
 
 fn merge_semantic_scholar(result: &mut EnrichmentResult, s2: &semantic_scholar::S2Paper) {
@@ -380,12 +94,8 @@ fn merge_semantic_scholar(result: &mut EnrichmentResult, s2: &semantic_scholar::
             }
         }
     }
-    if result.published_date.is_none() {
-        result.published_date = s2.publication_date.clone();
-    }
-    if result.abstract_text.is_none() {
-        result.abstract_text = s2.abstract_text.clone();
-    }
+    fill_missing(&mut result.published_date, || s2.publication_date.clone());
+    fill_missing(&mut result.abstract_text, || s2.abstract_text.clone());
     // Derive entry_type from S2 publication types
     if result.entry_type.is_none() {
         if let Some(ref types) = s2.publication_types {
@@ -516,69 +226,31 @@ pub struct MetadataSearchParams {
 }
 
 impl MetadataSearchParams {
-    /// Build a free-text query string from the structured fields,
-    /// suitable for Semantic Scholar's /paper/search endpoint.
-    fn to_s2_query(&self) -> String {
-        let mut parts = Vec::new();
-        if let Some(ref t) = self.title {
-            let t = t.trim();
-            if !t.is_empty() {
-                parts.push(t.to_string());
-            }
-        }
-        if let Some(ref a) = self.author {
-            let a = a.trim();
-            if !a.is_empty() {
-                parts.push(a.to_string());
-            }
-        }
-        parts.join(" ")
+    fn search_text(&self) -> String {
+        [&self.title, &self.author]
+            .into_iter()
+            .filter_map(|value| value.as_deref().map(str::trim))
+            .filter(|value| !value.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ")
     }
 
-    /// Build OpenAlex filter string from structured fields.
     fn to_oa_filter(&self) -> Option<String> {
-        let mut filters = Vec::new();
-        if let Some(ref y) = self.year {
-            let y = y.trim();
-            if !y.is_empty() {
-                filters.push(format!("publication_year:{}", y));
-            }
-        }
-        if let Some(ref j) = self.journal {
-            let j = j.trim();
-            if !j.is_empty() {
-                filters.push(format!("primary_location.source.display_name.search:{}", j));
-            }
-        }
-        if let Some(ref doi) = self.doi {
-            let doi = doi.trim();
-            if !doi.is_empty() {
-                filters.push(format!("doi:https://doi.org/{}", doi));
-            }
-        }
-        if !filters.is_empty() {
-            Some(filters.join(","))
-        } else {
-            None
-        }
-    }
-
-    /// Build OpenAlex search query from title + author.
-    fn to_oa_search(&self) -> String {
-        let mut parts = Vec::new();
-        if let Some(ref t) = self.title {
-            let t = t.trim();
-            if !t.is_empty() {
-                parts.push(t.to_string());
-            }
-        }
-        if let Some(ref a) = self.author {
-            let a = a.trim();
-            if !a.is_empty() {
-                parts.push(a.to_string());
-            }
-        }
-        parts.join(" ")
+        let filters: Vec<_> = [
+            ("publication_year:", &self.year),
+            (
+                "primary_location.source.display_name.search:",
+                &self.journal,
+            ),
+            ("doi:https://doi.org/", &self.doi),
+        ]
+        .into_iter()
+        .filter_map(|(prefix, value)| {
+            let v = value.as_deref()?.trim();
+            (!v.is_empty()).then(|| format!("{prefix}{v}"))
+        })
+        .collect();
+        (!filters.is_empty()).then(|| filters.join(","))
     }
 
     /// Check if there is any usable search criterion.
@@ -609,57 +281,20 @@ pub async fn search_metadata_candidates(
 
     let mut candidates = Vec::new();
 
-    // If DOI or arXiv ID is given directly, do a direct lookup first
-    if let Some(ref doi) = params.doi {
-        let doi = doi.trim();
-        if !doi.is_empty() {
-            // Direct S2 lookup by DOI
-            let s2_id = format!("DOI:{}", doi);
-            if let Ok(p) = semantic_scholar::fetch_semantic_scholar(client, &s2_id).await {
-                let (d, a) = extract_s2_external_ids(&p);
-                candidates.push(MetadataCandidate {
-                    source: "Semantic Scholar".into(),
-                    title: p.title.clone(),
-                    authors: p
-                        .authors
-                        .as_ref()
-                        .map(|a| a.iter().filter_map(|au| au.name.clone()).collect()),
-                    year: p.year,
-                    venue: p.venue.clone().filter(|v| !v.is_empty()),
-                    doi: d,
-                    arxiv_id: a,
-                    abstract_text: p.abstract_text.clone(),
-                });
-            }
-        }
-    }
-
-    if let Some(ref arxiv) = params.arxiv_id {
-        let arxiv = arxiv.trim();
-        if !arxiv.is_empty() {
-            let s2_id = format!("ArXiv:{}", arxiv);
-            if let Ok(p) = semantic_scholar::fetch_semantic_scholar(client, &s2_id).await {
-                let (d, a) = extract_s2_external_ids(&p);
-                candidates.push(MetadataCandidate {
-                    source: "Semantic Scholar".into(),
-                    title: p.title.clone(),
-                    authors: p
-                        .authors
-                        .as_ref()
-                        .map(|a| a.iter().filter_map(|au| au.name.clone()).collect()),
-                    year: p.year,
-                    venue: p.venue.clone().filter(|v| !v.is_empty()),
-                    doi: d,
-                    arxiv_id: a,
-                    abstract_text: p.abstract_text.clone(),
-                });
+    // Direct identifiers maintain existing DOI then arXiv order.
+    for (prefix, value) in [("DOI:", &params.doi), ("ArXiv:", &params.arxiv_id)] {
+        if let Some(value) = value.as_deref().map(str::trim).filter(|v| !v.is_empty()) {
+            if let Ok(paper) =
+                semantic_scholar::fetch_semantic_scholar(client, &format!("{prefix}{value}")).await
+            {
+                candidates.push(s2_candidate(paper));
             }
         }
     }
 
     // Build free-text search query from title + author fields
-    let s2_query = params.to_s2_query();
-    let oa_search = params.to_oa_search();
+    let s2_query = params.search_text();
+    let oa_search = params.search_text();
     let oa_filter = params.to_oa_filter();
 
     // Only do text searches if there's a query to search for, or filters to apply
@@ -738,7 +373,7 @@ pub async fn search_metadata_candidates(
     };
 
     // Search CrossRef by query (bibliographic search)
-    let cr_query = params.to_s2_query(); // reuse title+author text
+    let cr_query = params.search_text(); // reuse title+author text
     let cr_future = async {
         if cr_query.is_empty() {
             return None;
@@ -779,7 +414,7 @@ pub async fn search_metadata_candidates(
     };
 
     // Search DBLP
-    let dblp_query = params.to_s2_query(); // reuse title+author text
+    let dblp_query = params.search_text(); // reuse title+author text
     let dblp_future = async {
         if dblp_query.is_empty() {
             return Err(MetadataError::NotFound("empty query".into()));
@@ -791,24 +426,8 @@ pub async fn search_metadata_candidates(
     let (s2_results, oa_results, cr_results, dblp_results) =
         tokio::join!(s2_future, oa_future, cr_future, dblp_future);
 
-    // Convert S2 results
     if let Some(papers) = s2_results {
-        for p in papers {
-            let (doi, arxiv) = extract_s2_external_ids(&p);
-            candidates.push(MetadataCandidate {
-                source: "Semantic Scholar".into(),
-                title: p.title.clone(),
-                authors: p
-                    .authors
-                    .as_ref()
-                    .map(|a| a.iter().filter_map(|au| au.name.clone()).collect()),
-                year: p.year,
-                venue: p.venue.clone().filter(|v| !v.is_empty()),
-                doi,
-                arxiv_id: arxiv,
-                abstract_text: p.abstract_text.clone(),
-            });
-        }
+        candidates.extend(papers.into_iter().map(s2_candidate));
     }
 
     // Convert OpenAlex results
@@ -900,6 +519,22 @@ pub async fn search_metadata_candidates(
     candidates
 }
 
+fn s2_candidate(p: semantic_scholar::S2Paper) -> MetadataCandidate {
+    let (doi, arxiv_id) = extract_s2_external_ids(&p);
+    MetadataCandidate {
+        source: "Semantic Scholar".into(),
+        title: p.title,
+        authors: p
+            .authors
+            .map(|authors| authors.into_iter().filter_map(|a| a.name).collect()),
+        year: p.year,
+        venue: p.venue.filter(|v| !v.is_empty()),
+        doi,
+        arxiv_id,
+        abstract_text: p.abstract_text,
+    }
+}
+
 /// Extract DOI and arXiv ID from S2 external IDs JSON value.
 fn extract_s2_external_ids(paper: &semantic_scholar::S2Paper) -> (Option<String>, Option<String>) {
     let ext = match &paper.external_ids {
@@ -920,4 +555,74 @@ fn extract_arxiv_from_doi(doi: &str) -> Option<String> {
     RE.captures(doi)
         .and_then(|c| c.get(1))
         .map(|m| m.as_str().to_string())
+}
+
+/// Fuzzy title comparison: normalize and check containment / high overlap.
+pub(crate) fn titles_match(query: &str, candidate: &str) -> bool {
+    let norm = |s: &str| {
+        s.to_lowercase()
+            .chars()
+            .filter(|c| c.is_alphanumeric() || c.is_whitespace())
+            .collect::<String>()
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    let q = norm(query);
+    let c = norm(candidate);
+    if q.is_empty() || c.is_empty() {
+        return false;
+    }
+    q == c || c.contains(&q) || q.contains(&c)
+}
+
+#[cfg(test)]
+mod enrichment_contract_tests {
+    use super::*;
+
+    #[test]
+    fn test_query_projection_and_first_provider_fields_win() {
+        let params = MetadataSearchParams {
+            title: Some(" converter ".into()),
+            author: Some(" Ada ".into()),
+            year: Some("2024".into()),
+            journal: Some(" Journal ".into()),
+            doi: Some("10.1/test".into()),
+            ..Default::default()
+        };
+        assert_eq!(params.search_text(), "converter Ada");
+        assert!(titles_match(
+            "Converter: an Approach",
+            "converter an approach"
+        ));
+        assert!(!titles_match("!", "?"));
+        assert!(!titles_match("converter", "antenna"));
+        assert_eq!(params.to_oa_filter().as_deref(),Some("publication_year:2024,primary_location.source.display_name.search:Journal,doi:https://doi.org/10.1/test"));
+        assert!(!params.is_empty());
+        assert!(MetadataSearchParams {
+            title: Some(" \t".into()),
+            ..Default::default()
+        }
+        .is_empty());
+        let mut result = EnrichmentResult {
+            journal: Some("First venue".into()),
+            ..Default::default()
+        };
+        let cr:crossref::CrossRefWork=serde_json::from_value(serde_json::json!({"type":"journal-article","container-title":["CrossRef"],"volume":"10","DOI":"10.1/test","published":{"date-parts":[[2024,2]]},"abstract":"abstract"})).unwrap();
+        merge_crossref(&mut result, &cr);
+        assert_eq!(result.journal.as_deref(), Some("First venue"));
+        assert_eq!(result.volume.as_deref(), Some("10"));
+        assert_eq!(result.published_date.as_deref(), Some("2024-02-01"));
+        assert_eq!(result.entry_type.as_deref(), Some("article"));
+        let s2:semantic_scholar::S2Paper=serde_json::from_value(serde_json::json!({"journal":{"name":"S2","volume":"999","pages":"9-11"},"abstract":"different","openAccessPdf":{"url":"https://example.invalid/pdf"},"s2FieldsOfStudy":[{"category":"Engineering"}]})).unwrap();
+        merge_semantic_scholar(&mut result, &s2);
+        assert_eq!(result.volume.as_deref(), Some("10"));
+        assert_eq!(result.pages, None); // S2 journal branch only runs if no journal was found.
+        assert_eq!(result.abstract_text.as_deref(), Some("abstract"));
+        assert_eq!(
+            result.pdf_url.as_deref(),
+            Some("https://example.invalid/pdf")
+        );
+        assert_eq!(result.fields_of_study.unwrap(), ["Engineering"]);
+    }
 }

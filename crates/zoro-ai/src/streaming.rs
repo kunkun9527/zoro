@@ -5,7 +5,7 @@
 use crate::error::AiError;
 use futures::StreamExt;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::pin::pin;
 use zoro_core::models::ApiFormat;
 
@@ -66,15 +66,7 @@ struct ToolCallAccumulator {
     arguments: String,
 }
 
-// SSE chunks may split a UTF-8 code point. Decode only once a complete line arrives.
-fn take_sse_line(buffer: &mut Vec<u8>) -> Option<String> {
-    let end = buffer.iter().position(|&b| b == b'\n')?;
-    let line = String::from_utf8_lossy(&buffer[..end])
-        .trim_end()
-        .to_owned();
-    buffer.drain(..=end);
-    Some(line)
-}
+use zoro_core::stream_protocol::{anthropic_tool_definitions, take_sse_line};
 
 pub struct StreamingClient {
     http: reqwest::Client,
@@ -185,98 +177,7 @@ impl StreamingClient {
             });
         }
 
-        let mut stream = pin!(resp.bytes_stream());
-        let mut buffer = Vec::new();
-        let mut accumulated_text = String::new();
-        let mut tool_accumulators: Vec<ToolCallAccumulator> = Vec::new();
-        let mut finish_reason: Option<String> = None;
-
-        while let Some(chunk_result) = stream.next().await {
-            let bytes = chunk_result.map_err(AiError::Http)?;
-            buffer.extend_from_slice(&bytes);
-
-            while let Some(line) = take_sse_line(&mut buffer) {
-                if line.is_empty() || line.starts_with(':') {
-                    continue;
-                }
-
-                let data = match line.strip_prefix("data: ") {
-                    Some(d) => d.trim(),
-                    None => continue,
-                };
-
-                if data == "[DONE]" {
-                    return Ok(build_result(
-                        accumulated_text,
-                        tool_accumulators,
-                        finish_reason,
-                    ));
-                }
-
-                // Check for error objects in the stream (some providers send errors as SSE data)
-                if let Ok(obj) = serde_json::from_str::<serde_json::Value>(data) {
-                    if let Some(err) = obj.get("error") {
-                        let msg = err
-                            .get("message")
-                            .and_then(|m| m.as_str())
-                            .unwrap_or("Unknown streaming error");
-                        return Err(AiError::Api {
-                            status: 400,
-                            message: msg.to_string(),
-                        });
-                    }
-                }
-
-                let chunk: ChunkResponse = match serde_json::from_str(data) {
-                    Ok(c) => c,
-                    Err(e) => {
-                        tracing::warn!(error = %e, data = %data, "Failed to parse SSE chunk");
-                        continue;
-                    }
-                };
-
-                if let Some(choice) = chunk.choices.first() {
-                    if let Some(ref content) = choice.delta.content {
-                        accumulated_text.push_str(content);
-                        on_chunk(content);
-                    }
-
-                    if let Some(ref delta_tool_calls) = choice.delta.tool_calls {
-                        for dtc in delta_tool_calls {
-                            while tool_accumulators.len() <= dtc.index {
-                                tool_accumulators.push(ToolCallAccumulator {
-                                    id: String::new(),
-                                    name: String::new(),
-                                    arguments: String::new(),
-                                });
-                            }
-                            let acc = &mut tool_accumulators[dtc.index];
-                            if let Some(ref id) = dtc.id {
-                                acc.id.clone_from(id);
-                            }
-                            if let Some(ref func) = dtc.function {
-                                if let Some(ref name) = func.name {
-                                    acc.name.clone_from(name);
-                                }
-                                if let Some(ref args) = func.arguments {
-                                    acc.arguments.push_str(args);
-                                }
-                            }
-                        }
-                    }
-
-                    if let Some(ref reason) = choice.finish_reason {
-                        finish_reason = Some(reason.clone());
-                    }
-                }
-            }
-        }
-
-        Ok(build_result(
-            accumulated_text,
-            tool_accumulators,
-            finish_reason,
-        ))
+        read_completion(resp, WireProtocol::OpenAi, on_chunk).await
     }
 
     async fn chat_stream_anthropic(
@@ -288,115 +189,8 @@ impl StreamingClient {
     ) -> Result<StreamResult, AiError> {
         let url = format!("{}/messages", self.base_url);
 
-        // Separate system messages from user/assistant messages
-        let mut system_parts: Vec<String> = Vec::new();
-        let mut anthropic_messages: Vec<serde_json::Value> = Vec::new();
-
-        for msg in messages {
-            let role = msg.get("role").and_then(|r| r.as_str()).unwrap_or("user");
-            if role == "system" {
-                if let Some(content) = msg.get("content").and_then(|c| c.as_str()) {
-                    system_parts.push(content.to_string());
-                }
-            } else if role == "tool" {
-                // Convert OpenAI tool result to Anthropic tool_result content block
-                let tool_call_id = msg
-                    .get("tool_call_id")
-                    .and_then(|t| t.as_str())
-                    .unwrap_or("");
-                let content = msg.get("content").and_then(|c| c.as_str()).unwrap_or("");
-                anthropic_messages.push(serde_json::json!({
-                    "role": "user",
-                    "content": [{
-                        "type": "tool_result",
-                        "tool_use_id": tool_call_id,
-                        "content": content,
-                    }],
-                }));
-            } else if role == "assistant" {
-                // Check if this assistant message has tool_calls (OpenAI format)
-                if let Some(tool_calls) = msg.get("tool_calls").and_then(|tc| tc.as_array()) {
-                    let mut content_blocks: Vec<serde_json::Value> = Vec::new();
-                    // Include text if present
-                    if let Some(text) = msg.get("content").and_then(|c| c.as_str()) {
-                        if !text.is_empty() {
-                            content_blocks.push(serde_json::json!({
-                                "type": "text",
-                                "text": text,
-                            }));
-                        }
-                    }
-                    // Convert tool_calls to tool_use blocks
-                    for tc in tool_calls {
-                        let func = tc.get("function").unwrap_or(tc);
-                        content_blocks.push(serde_json::json!({
-                            "type": "tool_use",
-                            "id": tc.get("id").and_then(|i| i.as_str()).unwrap_or(""),
-                            "name": func.get("name").and_then(|n| n.as_str()).unwrap_or(""),
-                            "input": serde_json::from_str::<serde_json::Value>(
-                                func.get("arguments").and_then(|a| a.as_str()).unwrap_or("{}")
-                            ).unwrap_or(serde_json::json!({})),
-                        }));
-                    }
-                    anthropic_messages.push(serde_json::json!({
-                        "role": "assistant",
-                        "content": content_blocks,
-                    }));
-                } else {
-                    // Plain text assistant message — handle content as array or string
-                    let content = msg.get("content").cloned().unwrap_or(serde_json::json!(""));
-                    anthropic_messages.push(serde_json::json!({
-                        "role": "assistant",
-                        "content": content,
-                    }));
-                }
-            } else {
-                // user messages — convert image_url format if needed
-                let content = convert_content_for_anthropic(msg.get("content"));
-                anthropic_messages.push(serde_json::json!({
-                    "role": "user",
-                    "content": content,
-                }));
-            }
-        }
-
-        let mut body = serde_json::json!({
-            "model": &self.model,
-            "messages": anthropic_messages,
-            "max_tokens": max_tokens.unwrap_or(4096),
-            "stream": true,
-        });
-
-        if !system_parts.is_empty() {
-            body["system"] = serde_json::json!(system_parts.join("\n"));
-        }
-
-        // Convert OpenAI tool definitions to Anthropic format
-        if let Some(tools) = tools {
-            if !tools.is_empty() {
-                let anthropic_tools: Vec<serde_json::Value> = tools
-                    .iter()
-                    .filter_map(|tool| {
-                        let func = tool.get("function")?;
-                        Some(serde_json::json!({
-                            "name": func.get("name")?,
-                            "description": func.get("description").unwrap_or(&serde_json::Value::Null),
-                            "input_schema": func.get("parameters").unwrap_or(&serde_json::json!({"type": "object", "properties": {}})),
-                        }))
-                    })
-                    .collect();
-                if !anthropic_tools.is_empty() {
-                    body["tools"] = serde_json::json!(anthropic_tools);
-                }
-            }
-        }
-
-        tracing::debug!(
-            url = %url,
-            model = %self.model,
-            msg_count = anthropic_messages.len(),
-            "chat_stream_anthropic request"
-        );
+        let body = anthropic_request(&self.model, messages, tools, max_tokens);
+        tracing::debug!(url = %url, model = %self.model, msg_count = body["messages"].as_array().map_or(0, Vec::len), "chat_stream_anthropic request");
 
         let resp = self
             .http
@@ -423,162 +217,327 @@ impl StreamingClient {
             });
         }
 
-        // Parse Anthropic SSE stream
-        let mut stream = pin!(resp.bytes_stream());
-        let mut buffer = Vec::new();
-        let mut accumulated_text = String::new();
-        let mut tool_accumulators: Vec<ToolCallAccumulator> = Vec::new();
-        let mut finish_reason: Option<String> = None;
-        let mut current_event = String::new();
-        // Track which tool_use block we're currently accumulating
-        let mut current_tool_index: Option<usize> = None;
-
-        while let Some(chunk_result) = stream.next().await {
-            let bytes = chunk_result.map_err(AiError::Http)?;
-            buffer.extend_from_slice(&bytes);
-
-            while let Some(line) = take_sse_line(&mut buffer) {
-                if line.is_empty() {
-                    continue;
-                }
-
-                // Track event type
-                if let Some(event_type) = line.strip_prefix("event: ") {
-                    current_event = event_type.trim().to_string();
-                    continue;
-                }
-
-                // Skip non-data lines
-                let data = match line.strip_prefix("data: ") {
-                    Some(d) => d.trim(),
-                    None => continue,
-                };
-
-                if data.is_empty() {
-                    continue;
-                }
-
-                let parsed: serde_json::Value = match serde_json::from_str(data) {
-                    Ok(v) => v,
-                    Err(_) => continue,
-                };
-
-                match current_event.as_str() {
-                    "content_block_start" => {
-                        // Check if this is a tool_use block
-                        if let Some(content_block) = parsed.get("content_block") {
-                            if content_block.get("type").and_then(|t| t.as_str())
-                                == Some("tool_use")
-                            {
-                                let id = content_block
-                                    .get("id")
-                                    .and_then(|i| i.as_str())
-                                    .unwrap_or("")
-                                    .to_string();
-                                let name = content_block
-                                    .get("name")
-                                    .and_then(|n| n.as_str())
-                                    .unwrap_or("")
-                                    .to_string();
-                                tool_accumulators.push(ToolCallAccumulator {
-                                    id,
-                                    name,
-                                    arguments: String::new(),
-                                });
-                                current_tool_index = Some(tool_accumulators.len() - 1);
-                            } else {
-                                current_tool_index = None;
-                            }
-                        }
-                    }
-                    "content_block_delta" => {
-                        if let Some(delta) = parsed.get("delta") {
-                            let delta_type =
-                                delta.get("type").and_then(|t| t.as_str()).unwrap_or("");
-                            match delta_type {
-                                "text_delta" => {
-                                    if let Some(text) = delta.get("text").and_then(|t| t.as_str()) {
-                                        accumulated_text.push_str(text);
-                                        on_chunk(text);
-                                    }
-                                }
-                                "input_json_delta" => {
-                                    if let Some(idx) = current_tool_index {
-                                        if let Some(partial) =
-                                            delta.get("partial_json").and_then(|p| p.as_str())
-                                        {
-                                            tool_accumulators[idx].arguments.push_str(partial);
-                                        }
-                                    }
-                                }
-                                _ => {}
-                            }
-                        }
-                    }
-                    "content_block_stop" => {
-                        current_tool_index = None;
-                    }
-                    "message_delta" => {
-                        if let Some(delta) = parsed.get("delta") {
-                            if let Some(stop_reason) =
-                                delta.get("stop_reason").and_then(|r| r.as_str())
-                            {
-                                finish_reason = Some(match stop_reason {
-                                    "end_turn" => "stop".to_string(),
-                                    "tool_use" => "tool_calls".to_string(),
-                                    "max_tokens" => "length".to_string(),
-                                    other => other.to_string(),
-                                });
-                            }
-                        }
-                    }
-                    "message_stop" => {
-                        return Ok(build_result(
-                            accumulated_text,
-                            tool_accumulators,
-                            finish_reason,
-                        ));
-                    }
-                    "error" => {
-                        let msg = parsed
-                            .get("error")
-                            .and_then(|e| e.get("message"))
-                            .and_then(|m| m.as_str())
-                            .unwrap_or("Unknown Anthropic streaming error");
-                        return Err(AiError::Api {
-                            status: 400,
-                            message: msg.to_string(),
-                        });
-                    }
-                    _ => {}
-                }
-            }
-        }
-
-        Ok(build_result(
-            accumulated_text,
-            tool_accumulators,
-            finish_reason,
-        ))
+        read_completion(
+            resp,
+            WireProtocol::Anthropic(AnthropicEvents::default()),
+            on_chunk,
+        )
+        .await
     }
 }
 
-fn build_result(
+fn anthropic_request(
+    model: &str,
+    messages: &[serde_json::Value],
+    tools: Option<&[serde_json::Value]>,
+    max_tokens: Option<u32>,
+) -> serde_json::Value {
+    let mut system = Vec::new();
+    let mut conversation = Vec::new();
+    for msg in messages {
+        match msg.get("role").and_then(|r| r.as_str()).unwrap_or("user") {
+            "system" => { if let Some(text) = msg.get("content").and_then(|c| c.as_str()) {system.push(text);} }
+            "tool" => conversation.push(serde_json::json!({"role":"user", "content":[{"type":"tool_result", "tool_use_id":msg.get("tool_call_id").and_then(|t|t.as_str()).unwrap_or(""), "content":msg.get("content").and_then(|c|c.as_str()).unwrap_or("")}]})),
+            "assistant" => conversation.push(serde_json::json!({"role":"assistant","content":anthropic_assistant_content(msg)})),
+            _ => conversation.push(serde_json::json!({"role":"user", "content":convert_content_for_anthropic(msg.get("content"))})),
+        }
+    }
+    let mut body = serde_json::json!({"model":model,"messages":conversation,"max_tokens":max_tokens.unwrap_or(4096),"stream":true});
+    if !system.is_empty() {
+        body["system"] = serde_json::json!(system.join("\n"));
+    }
+    if let Some(tools) = tools {
+        let definitions = anthropic_tool_definitions(tools);
+        if !definitions.is_empty() {
+            body["tools"] = serde_json::json!(definitions);
+        }
+    }
+    body
+}
+
+fn anthropic_assistant_content(msg: &serde_json::Value) -> serde_json::Value {
+    let Some(calls) = msg.get("tool_calls").and_then(|v| v.as_array()) else {
+        return msg.get("content").cloned().unwrap_or(serde_json::json!(""));
+    };
+    let mut content = Vec::new();
+    if let Some(text) = msg
+        .get("content")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+    {
+        content.push(serde_json::json!({"type":"text","text":text}));
+    }
+    content.extend(calls.iter().map(|call| {
+        let func=call.get("function").unwrap_or(call);
+        serde_json::json!({"type":"tool_use","id":call.get("id").and_then(|v|v.as_str()).unwrap_or(""),"name":func.get("name").and_then(|v|v.as_str()).unwrap_or(""),"input":serde_json::from_str::<serde_json::Value>(func.get("arguments").and_then(|v|v.as_str()).unwrap_or("{}")).unwrap_or(serde_json::json!({}))})
+    }));
+    serde_json::json!(content)
+}
+
+#[derive(Default)]
+struct Completion {
     text: String,
-    accumulators: Vec<ToolCallAccumulator>,
+    // Transport indexes need not be dense. Never allocate phantom tool calls
+    // or a vector proportional to an untrusted sparse index.
+    tools: BTreeMap<usize, ToolCallAccumulator>,
     finish_reason: Option<String>,
-) -> StreamResult {
-    StreamResult {
-        content: if text.is_empty() { None } else { Some(text) },
-        tool_calls: accumulators
-            .into_iter()
-            .map(|tc| ToolCallResult {
-                id: tc.id,
-                function_name: tc.name,
-                arguments: tc.arguments,
-            })
-            .collect(),
-        finish_reason: finish_reason.unwrap_or_else(|| "stop".to_string()),
+    malformed_reported: bool,
+}
+impl Completion {
+    fn append_text(&mut self, text: &str, on_chunk: &impl Fn(&str)) {
+        self.text.push_str(text);
+        on_chunk(text);
+    }
+    fn malformed(&mut self, error: &serde_json::Error) {
+        if !self.malformed_reported {
+            tracing::warn!(%error,"Failed to parse SSE chunk; continuing without invalid event");
+            self.malformed_reported = true;
+        }
+    }
+    fn finish(self) -> StreamResult {
+        StreamResult {
+            content: (!self.text.is_empty()).then_some(self.text),
+            tool_calls: self
+                .tools
+                .into_values()
+                .map(|tc| ToolCallResult {
+                    id: tc.id,
+                    function_name: tc.name,
+                    arguments: tc.arguments,
+                })
+                .collect(),
+            finish_reason: self.finish_reason.unwrap_or_else(|| "stop".into()),
+        }
+    }
+    fn apply_openai_choice(&mut self, choice: ChunkChoice, on_chunk: &impl Fn(&str)) {
+        if let Some(content) = choice.delta.content {
+            self.append_text(&content, on_chunk);
+        }
+        for delta in choice.delta.tool_calls.into_iter().flatten() {
+            let acc = self
+                .tools
+                .entry(delta.index)
+                .or_insert_with(|| ToolCallAccumulator {
+                    id: String::new(),
+                    name: String::new(),
+                    arguments: String::new(),
+                });
+            if let Some(id) = delta.id {
+                acc.id = id;
+            }
+            if let Some(func) = delta.function {
+                if let Some(name) = func.name {
+                    acc.name = name;
+                }
+                if let Some(args) = func.arguments {
+                    acc.arguments.push_str(&args);
+                }
+            }
+        }
+        if let Some(reason) = choice.finish_reason {
+            self.finish_reason = Some(reason);
+        }
+    }
+}
+
+enum WireProtocol {
+    OpenAi,
+    Anthropic(AnthropicEvents),
+}
+impl WireProtocol {
+    fn consume(
+        &mut self,
+        line: &str,
+        completion: &mut Completion,
+        on_chunk: &impl Fn(&str),
+    ) -> Result<bool, AiError> {
+        match self {
+            Self::OpenAi => consume_openai(line, completion, on_chunk),
+            Self::Anthropic(events) => events.consume(line, completion, on_chunk),
+        }
+    }
+}
+
+/// One transport-framing loop for both response dialects. EOF is a valid
+/// boundary for a final complete line, even when the peer omits the newline.
+async fn read_completion(
+    resp: reqwest::Response,
+    mut protocol: WireProtocol,
+    on_chunk: impl Fn(&str),
+) -> Result<StreamResult, AiError> {
+    let mut stream = pin!(resp.bytes_stream());
+    let mut buffer = Vec::new();
+    let mut completion = Completion::default();
+    while let Some(chunk) = stream.next().await {
+        buffer.extend_from_slice(&chunk.map_err(AiError::Http)?);
+        while let Some(line) = take_sse_line(&mut buffer) {
+            if protocol.consume(&line, &mut completion, &on_chunk)? {
+                return Ok(completion.finish());
+            }
+        }
+    }
+    if !buffer.is_empty() {
+        let line = String::from_utf8_lossy(&buffer);
+        protocol.consume(line.trim_end(), &mut completion, &on_chunk)?;
+    }
+    Ok(completion.finish())
+}
+
+fn consume_openai(
+    line: &str,
+    completion: &mut Completion,
+    on_chunk: &impl Fn(&str),
+) -> Result<bool, AiError> {
+    let Some(data) = line.strip_prefix("data: ").map(str::trim) else {
+        return Ok(false);
+    };
+    if data == "[DONE]" {
+        return Ok(true);
+    }
+    let value: serde_json::Value = match serde_json::from_str(data) {
+        Ok(v) => v,
+        Err(e) => {
+            completion.malformed(&e);
+            return Ok(false);
+        }
+    };
+    if let Some(error) = value.get("error") {
+        return Err(AiError::Api {
+            status: 400,
+            message: error
+                .get("message")
+                .and_then(|m| m.as_str())
+                .unwrap_or("Unknown streaming error")
+                .to_string(),
+        });
+    }
+    match serde_json::from_value::<ChunkResponse>(value) {
+        Ok(chunk) => {
+            if let Some(choice) = chunk.choices.into_iter().next() {
+                completion.apply_openai_choice(choice, on_chunk);
+            }
+        }
+        Err(e) => completion.malformed(&e),
+    }
+    Ok(false)
+}
+
+#[derive(Default)]
+struct AnthropicEvents {
+    current_event: String,
+    current_tool: Option<usize>,
+}
+impl AnthropicEvents {
+    fn consume(
+        &mut self,
+        line: &str,
+        completion: &mut Completion,
+        on_chunk: &impl Fn(&str),
+    ) -> Result<bool, AiError> {
+        if let Some(event) = line.strip_prefix("event: ") {
+            self.current_event = event.trim().to_string();
+            return Ok(false);
+        }
+        let Some(data) = line
+            .strip_prefix("data: ")
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        else {
+            return Ok(false);
+        };
+        let Ok(parsed) = serde_json::from_str::<serde_json::Value>(data) else {
+            return Ok(false);
+        };
+        match self.current_event.as_str() {
+            "content_block_start" => self.start_tool(parsed.get("content_block"), completion),
+            "content_block_delta" => self.apply_delta(parsed.get("delta"), completion, on_chunk),
+            "content_block_stop" => self.current_tool = None,
+            "message_delta" => {
+                if let Some(reason) = parsed
+                    .get("delta")
+                    .and_then(|d| d.get("stop_reason"))
+                    .and_then(|r| r.as_str())
+                {
+                    completion.finish_reason = Some(
+                        match reason {
+                            "end_turn" => "stop",
+                            "tool_use" => "tool_calls",
+                            "max_tokens" => "length",
+                            other => other,
+                        }
+                        .into(),
+                    );
+                }
+            }
+            "message_stop" => return Ok(true),
+            "error" => {
+                return Err(AiError::Api {
+                    status: 400,
+                    message: parsed
+                        .get("error")
+                        .and_then(|e| e.get("message"))
+                        .and_then(|m| m.as_str())
+                        .unwrap_or("Unknown Anthropic streaming error")
+                        .to_string(),
+                })
+            }
+            _ => {}
+        }
+        Ok(false)
+    }
+    fn start_tool(&mut self, block: Option<&serde_json::Value>, completion: &mut Completion) {
+        let Some(block) = block else {
+            return;
+        };
+        if block.get("type").and_then(|t| t.as_str()) != Some("tool_use") {
+            self.current_tool = None;
+            return;
+        }
+        let index = completion.tools.len();
+        completion.tools.insert(
+            index,
+            ToolCallAccumulator {
+                id: block
+                    .get("id")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .into(),
+                name: block
+                    .get("name")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .into(),
+                arguments: String::new(),
+            },
+        );
+        self.current_tool = Some(index);
+    }
+    fn apply_delta(
+        &mut self,
+        delta: Option<&serde_json::Value>,
+        completion: &mut Completion,
+        on_chunk: &impl Fn(&str),
+    ) {
+        let Some(delta) = delta else {
+            return;
+        };
+        match delta.get("type").and_then(|t| t.as_str()) {
+            Some("text_delta") => {
+                if let Some(text) = delta.get("text").and_then(|v| v.as_str()) {
+                    completion.append_text(text, on_chunk);
+                }
+            }
+            Some("input_json_delta") => {
+                if let (Some(tool), Some(partial)) = (
+                    self.current_tool
+                        .and_then(|idx| completion.tools.get_mut(&idx)),
+                    delta.get("partial_json").and_then(|v| v.as_str()),
+                ) {
+                    tool.arguments.push_str(partial);
+                }
+            }
+            _ => {}
+        }
     }
 }
 
@@ -665,5 +624,174 @@ mod sse_encoding_tests {
                 assert!(buffer.is_empty());
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod streaming_transport_tests {
+    use super::*;
+    use serde_json::{json, Value};
+    use std::{
+        cell::RefCell,
+        io::{Read, Write},
+        net::TcpListener,
+        time::Duration,
+    };
+
+    // A real HTTP/SSE response to StreamingClient; no provider or network credential.
+    fn fixture(
+        format: ApiFormat,
+        response: &'static str,
+    ) -> (StreamingClient, std::thread::JoinHandle<Value>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let worker = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            let mut request = Vec::new();
+            let mut buf = [0; 4096];
+            let end = loop {
+                let n = stream.read(&mut buf).unwrap();
+                assert!(n > 0);
+                request.extend_from_slice(&buf[..n]);
+                if let Some(i) = request.windows(4).position(|w| w == b"\r\n\r\n") {
+                    break i + 4;
+                }
+            };
+            let headers = std::str::from_utf8(&request[..end]).unwrap();
+            let size = headers
+                .lines()
+                .find_map(|l| {
+                    let (name, value) = l.split_once(':')?;
+                    name.eq_ignore_ascii_case("content-length")
+                        .then(|| value.trim().parse::<usize>().unwrap())
+                })
+                .unwrap();
+            while request.len() < end + size {
+                let n = stream.read(&mut buf).unwrap();
+                assert!(n > 0);
+                request.extend_from_slice(&buf[..n]);
+            }
+            let body: Value = serde_json::from_slice(&request[end..end + size]).unwrap();
+            write!(stream,"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",response.len()).unwrap();
+            // Each complete request receives exactly one independently framed byte stream.
+            for chunk in response.as_bytes().chunks(7) {
+                stream.write_all(chunk).unwrap();
+            }
+            body
+        });
+        (
+            StreamingClient::new(
+                reqwest::Client::builder().no_proxy().build().unwrap(),
+                &format!("http://{addr}"),
+                "fixture-key",
+                "fixture-model",
+                format,
+                HashMap::new(),
+            ),
+            worker,
+        )
+    }
+
+    #[tokio::test]
+    async fn anthropic_real_transport_retains_final_unterminated_stop_and_full_request() {
+        let (client,server)=fixture(ApiFormat::Anthropic,concat!(
+            "event: content_block_delta\ndata: {\"delta\":{\"type\":\"text_delta\",\"text\":\"中文😀\"}}\n\n",
+            "event: content_block_start\ndata: {\"content_block\":{\"type\":\"tool_use\",\"id\":\"a\",\"name\":\"lookup\"}}\n\n",
+            "event: content_block_delta\ndata: {\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"name\\\":\"}}\n\n",
+            "event: content_block_delta\ndata: {\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"\\\"书\\\"}\"}}\n\n",
+            "event: content_block_stop\ndata: {}\n\n",
+            "event: message_delta\ndata: {\"delta\":{\"stop_reason\":\"tool_use\"}}"
+        ));
+        let messages = [
+            json!({"role":"system","content":"first"}),
+            json!({"role":"system","content":"second"}),
+            json!({"role":"assistant","content":"text","tool_calls":[{"id":"before","function":{"name":"read","arguments":"{\"id\":1}"}}]}),
+            json!({"role":"tool","tool_call_id":"before","content":"result"}),
+            json!({"role":"user","content":[{"type":"text","text":"explain"},{"type":"image_url","image_url":{"url":"data:image/png;base64,AA=="}}]}),
+        ];
+        let tools = [
+            json!({"type":"function","function":{"name":"lookup","parameters":{"type":"object"}}}),
+        ];
+        let seen = RefCell::new(String::new());
+        let result = client
+            .chat_stream(
+                &messages,
+                Some(&tools),
+                |s| seen.borrow_mut().push_str(s),
+                None,
+            )
+            .await
+            .unwrap();
+        let body = server.join().unwrap();
+        assert_eq!(body["system"], "first\nsecond");
+        assert_eq!(body["max_tokens"], 4096);
+        assert_eq!(body["messages"][0]["content"][1]["input"], json!({"id":1}));
+        assert_eq!(body["messages"][1]["content"][0]["tool_use_id"], "before");
+        assert_eq!(
+            body["messages"][2]["content"][1]["source"]["media_type"],
+            "image/png"
+        );
+        assert_eq!(body["tools"][0]["name"], "lookup");
+        assert_eq!(result.content.as_deref(), Some("中文😀"));
+        assert_eq!(seen.into_inner(), "中文😀");
+        assert_eq!(result.tool_calls.len(), 1);
+        assert_eq!(result.tool_calls[0].id, "a");
+        assert_eq!(result.tool_calls[0].arguments, "{\"name\":\"书\"}");
+        assert_eq!(result.finish_reason, "tool_calls");
+    }
+
+    #[test]
+    fn sparse_openai_tool_indexes_preserve_order_and_distinct_arguments() {
+        let mut state = Completion::default();
+        for line in [
+            r#"data: {"choices":[{"delta":{"tool_calls":[{"index":9,"id":"second","function":{"name":"write","arguments":"{"}}]}}]}"#,
+            r#"data: {"choices":[{"delta":{"tool_calls":[{"index":2,"id":"first","function":{"name":"read","arguments":"{}"}},{"index":9,"function":{"arguments":"}"}}]}}]}"#,
+        ] {
+            assert!(!consume_openai(line, &mut state, &|_| {}).unwrap());
+        }
+        let tools = state.finish().tool_calls;
+        assert_eq!(tools.len(), 2);
+        assert_eq!(
+            (
+                &*tools[0].id,
+                &*tools[0].function_name,
+                &*tools[0].arguments
+            ),
+            ("first", "read", "{}")
+        );
+        assert_eq!(
+            (
+                &*tools[1].id,
+                &*tools[1].function_name,
+                &*tools[1].arguments
+            ),
+            ("second", "write", "{}")
+        );
+    }
+
+    #[tokio::test]
+    async fn openai_real_transport_keeps_sparse_tool_identity_and_unterminated_finish() {
+        let (client,server)=fixture(ApiFormat::OpenAI,concat!(
+            "data: {\"choices\":[{\"delta\":{\"content\":\"text\"}}]}\n\n",
+            "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":5,\"id\":\"call\",\"function\":{\"name\":\"read\",\"arguments\":\"{}\"}}]}}]}\n\n",
+            "data: {\"choices\":[{\"delta\":{\"content\":\"尾\"},\"finish_reason\":\"tool_calls\"}]}"
+        ));
+        let result = client
+            .chat_stream(
+                &[json!({"role":"user","content":"hello"})],
+                None,
+                |_| {},
+                Some(1024),
+            )
+            .await
+            .unwrap();
+        assert_eq!(server.join().unwrap()["max_tokens"], 1024);
+        assert_eq!(result.content.as_deref(), Some("text尾"));
+        assert_eq!(result.tool_calls.len(), 1);
+        assert_eq!(result.tool_calls[0].id, "call");
+        assert_eq!(result.finish_reason, "tool_calls");
     }
 }

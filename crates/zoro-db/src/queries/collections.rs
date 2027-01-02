@@ -23,7 +23,22 @@ pub fn create_collection(
     parent_id: Option<&str>,
     description: Option<&str>,
 ) -> Result<CollectionRow, DbError> {
-    let id = Uuid::new_v4().to_string();
+    create_collection_with_id(
+        conn,
+        &Uuid::new_v4().to_string(),
+        name,
+        parent_id,
+        description,
+    )
+}
+
+pub fn create_collection_with_id(
+    conn: &Connection,
+    id: &str,
+    name: &str,
+    parent_id: Option<&str>,
+    description: Option<&str>,
+) -> Result<CollectionRow, DbError> {
     let base_slug = slug::slugify(name);
     let slug = unique_slug_in_parent(conn, &base_slug, parent_id)?;
     let now = chrono::Utc::now().to_rfc3339();
@@ -34,7 +49,7 @@ pub fn create_collection(
     )?;
 
     Ok(CollectionRow {
-        id,
+        id: id.to_string(),
         name: name.to_string(),
         slug,
         parent_id: parent_id.map(String::from),

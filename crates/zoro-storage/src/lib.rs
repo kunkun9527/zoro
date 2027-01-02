@@ -66,3 +66,10 @@ pub mod zotero_sync;
 pub mod evidence;
 
 pub mod translation_workflow;
+
+pub mod file_digest;
+pub mod pdf_translation;
+
+pub mod bibliography;
+
+pub mod zotero_legacy;

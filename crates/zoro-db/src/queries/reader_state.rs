@@ -62,6 +62,25 @@ pub fn save_reader_state(
     })
 }
 
+/// Apply an externally timestamped reader state only if it is newer. SQLite
+/// performs comparison and write in one statement, rather than using arrival
+/// time (which would suppress later remote updates after the first replay).
+pub fn apply_remote_reader_state(
+    conn: &Connection,
+    paper_id: &str,
+    scroll_position: Option<f64>,
+    scale: Option<f64>,
+    modified_date: &str,
+) -> Result<bool, DbError> {
+    let changed=conn.execute(
+        "INSERT INTO reader_state (paper_id,scroll_position,scale,modified_date) VALUES (?1,?2,?3,?4)
+         ON CONFLICT(paper_id) DO UPDATE SET scroll_position=COALESCE(?2,scroll_position),
+         scale=COALESCE(?3,scale),modified_date=?4 WHERE excluded.modified_date > reader_state.modified_date",
+        params![paper_id,scroll_position,scale,modified_date],
+    )?;
+    Ok(changed != 0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

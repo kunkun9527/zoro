@@ -2,51 +2,10 @@
 // Licensed under the AGPL-3.0 license.
 // See LICENSE file in the project root for full license information.
 
-use super::papers::PaperRow;
+use super::papers::{row_to_paper, PaperRow, PAPER_SELECT_COLS};
 use crate::error::DbError;
 use rusqlite::{params, Connection};
 use std::collections::HashSet;
-
-const PAPER_SELECT_COLS: &str =
-    "p.id, p.slug, p.title, p.short_title, p.abstract_text, p.doi, p.arxiv_id, p.url, \
-     p.pdf_url, p.html_url, p.thumbnail_url, p.published_date, p.added_date, p.modified_date, \
-     p.source, p.read_status, p.rating, p.extra_json, p.dir_path, \
-     p.entry_type, p.journal, p.volume, p.issue, p.pages, p.publisher, p.issn, p.isbn, \
-     COALESCE(p.pdf_downloaded, 1), COALESCE(p.html_downloaded, 1)";
-
-fn row_to_paper(row: &rusqlite::Row) -> rusqlite::Result<PaperRow> {
-    Ok(PaperRow {
-        id: row.get(0)?,
-        slug: row.get(1)?,
-        title: row.get(2)?,
-        short_title: row.get(3)?,
-        abstract_text: row.get(4)?,
-        doi: row.get(5)?,
-        arxiv_id: row.get(6)?,
-        url: row.get(7)?,
-        pdf_url: row.get(8)?,
-        html_url: row.get(9)?,
-        thumbnail_url: row.get(10)?,
-        published_date: row.get(11)?,
-        added_date: row.get(12)?,
-        modified_date: row.get(13)?,
-        source: row.get(14)?,
-        read_status: row.get(15)?,
-        rating: row.get(16)?,
-        extra_json: row.get(17)?,
-        dir_path: row.get(18)?,
-        entry_type: row.get(19)?,
-        journal: row.get(20)?,
-        volume: row.get(21)?,
-        issue: row.get(22)?,
-        pages: row.get(23)?,
-        publisher: row.get(24)?,
-        issn: row.get(25)?,
-        isbn: row.get(26)?,
-        pdf_downloaded: row.get::<_, i32>(27)? != 0,
-        html_downloaded: row.get::<_, i32>(28)? != 0,
-    })
-}
 
 pub fn search_papers(conn: &Connection, query: &str, limit: i64) -> Result<Vec<PaperRow>, DbError> {
     search_papers_opts(conn, query, limit, false)

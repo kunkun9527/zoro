@@ -14,13 +14,20 @@ pub struct TagRow {
 }
 
 pub fn create_tag(conn: &Connection, name: &str, color: Option<&str>) -> Result<TagRow, DbError> {
-    let id = Uuid::new_v4().to_string();
+    create_tag_with_id(conn, &Uuid::new_v4().to_string(), name, color)
+}
+pub fn create_tag_with_id(
+    conn: &Connection,
+    id: &str,
+    name: &str,
+    color: Option<&str>,
+) -> Result<TagRow, DbError> {
     conn.execute(
         "INSERT INTO tags (id, name, color) VALUES (?1, ?2, ?3)",
         params![id, name, color],
     )?;
     Ok(TagRow {
-        id,
+        id: id.to_string(),
         name: name.to_string(),
         color: color.map(String::from),
     })

@@ -77,35 +77,39 @@ pub fn insert_annotation(
     })
 }
 
+const ANNOTATION_COLUMNS: &str = "id, paper_id, type, color, comment, selected_text, image_data,
+                position_json, page_number, created_date, modified_date,
+                COALESCE(source_file, 'paper.pdf')";
+
+fn annotation_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<AnnotationRow> {
+    Ok(AnnotationRow {
+        id: row.get(0)?,
+        paper_id: row.get(1)?,
+        annotation_type: row.get(2)?,
+        color: row.get(3)?,
+        comment: row.get(4)?,
+        selected_text: row.get(5)?,
+        image_data: row.get(6)?,
+        position_json: row.get(7)?,
+        page_number: row.get(8)?,
+        created_date: row.get(9)?,
+        modified_date: row.get(10)?,
+        source_file: row.get(11)?,
+    })
+}
+
 pub fn list_annotations(
     conn: &Connection,
     paper_id: &str,
     source_file: Option<&str>,
 ) -> Result<Vec<AnnotationRow>, DbError> {
     let sf = source_file.unwrap_or("paper.pdf");
-    let mut stmt = conn.prepare(
-        "SELECT id, paper_id, type, color, comment, selected_text, image_data,
-                position_json, page_number, created_date, modified_date,
-                COALESCE(source_file, 'paper.pdf')
+    let mut stmt = conn.prepare(&format!(
+        "SELECT {ANNOTATION_COLUMNS}
          FROM annotations WHERE paper_id = ?1 AND COALESCE(source_file, 'paper.pdf') = ?2
-         ORDER BY page_number ASC, created_date ASC",
-    )?;
-    let rows = stmt.query_map(params![paper_id, sf], |row| {
-        Ok(AnnotationRow {
-            id: row.get(0)?,
-            paper_id: row.get(1)?,
-            annotation_type: row.get(2)?,
-            color: row.get(3)?,
-            comment: row.get(4)?,
-            selected_text: row.get(5)?,
-            image_data: row.get(6)?,
-            position_json: row.get(7)?,
-            page_number: row.get(8)?,
-            created_date: row.get(9)?,
-            modified_date: row.get(10)?,
-            source_file: row.get(11)?,
-        })
-    })?;
+         ORDER BY page_number ASC, created_date ASC"
+    ))?;
+    let rows = stmt.query_map(params![paper_id, sf], annotation_from_row)?;
     let mut annotations = Vec::new();
     for row in rows {
         annotations.push(row?);
@@ -132,27 +136,12 @@ pub fn update_annotation(
     }
 
     conn.query_row(
-        "SELECT id, paper_id, type, color, comment, selected_text, image_data,
-                position_json, page_number, created_date, modified_date,
-                COALESCE(source_file, 'paper.pdf')
-         FROM annotations WHERE id = ?1",
+        &format!(
+            "SELECT {ANNOTATION_COLUMNS}
+         FROM annotations WHERE id = ?1"
+        ),
         params![id],
-        |row| {
-            Ok(AnnotationRow {
-                id: row.get(0)?,
-                paper_id: row.get(1)?,
-                annotation_type: row.get(2)?,
-                color: row.get(3)?,
-                comment: row.get(4)?,
-                selected_text: row.get(5)?,
-                image_data: row.get(6)?,
-                position_json: row.get(7)?,
-                page_number: row.get(8)?,
-                created_date: row.get(9)?,
-                modified_date: row.get(10)?,
-                source_file: row.get(11)?,
-            })
-        },
+        annotation_from_row,
     )
     .map_err(DbError::Sqlite)
 }
@@ -168,27 +157,12 @@ pub fn delete_annotation(conn: &Connection, id: &str) -> Result<(), DbError> {
 /// Get a single annotation by ID.
 pub fn get_annotation(conn: &Connection, id: &str) -> Result<AnnotationRow, DbError> {
     conn.query_row(
-        "SELECT id, paper_id, type, color, comment, selected_text, image_data,
-                position_json, page_number, created_date, modified_date,
-                COALESCE(source_file, 'paper.pdf')
-         FROM annotations WHERE id = ?1",
+        &format!(
+            "SELECT {ANNOTATION_COLUMNS}
+         FROM annotations WHERE id = ?1"
+        ),
         params![id],
-        |row| {
-            Ok(AnnotationRow {
-                id: row.get(0)?,
-                paper_id: row.get(1)?,
-                annotation_type: row.get(2)?,
-                color: row.get(3)?,
-                comment: row.get(4)?,
-                selected_text: row.get(5)?,
-                image_data: row.get(6)?,
-                position_json: row.get(7)?,
-                page_number: row.get(8)?,
-                created_date: row.get(9)?,
-                modified_date: row.get(10)?,
-                source_file: row.get(11)?,
-            })
-        },
+        annotation_from_row,
     )
     .map_err(|e| match e {
         rusqlite::Error::QueryReturnedNoRows => {
@@ -203,29 +177,12 @@ pub fn list_all_annotations(
     conn: &Connection,
     paper_id: &str,
 ) -> Result<Vec<AnnotationRow>, DbError> {
-    let mut stmt = conn.prepare(
-        "SELECT id, paper_id, type, color, comment, selected_text, image_data,
-                position_json, page_number, created_date, modified_date,
-                COALESCE(source_file, 'paper.pdf')
+    let mut stmt = conn.prepare(&format!(
+        "SELECT {ANNOTATION_COLUMNS}
          FROM annotations WHERE paper_id = ?1
-         ORDER BY page_number ASC, created_date ASC",
-    )?;
-    let rows = stmt.query_map(params![paper_id], |row| {
-        Ok(AnnotationRow {
-            id: row.get(0)?,
-            paper_id: row.get(1)?,
-            annotation_type: row.get(2)?,
-            color: row.get(3)?,
-            comment: row.get(4)?,
-            selected_text: row.get(5)?,
-            image_data: row.get(6)?,
-            position_json: row.get(7)?,
-            page_number: row.get(8)?,
-            created_date: row.get(9)?,
-            modified_date: row.get(10)?,
-            source_file: row.get(11)?,
-        })
-    })?;
+         ORDER BY page_number ASC, created_date ASC"
+    ))?;
+    let rows = stmt.query_map(params![paper_id], annotation_from_row)?;
     let mut annotations = Vec::new();
     for row in rows {
         annotations.push(row?);
@@ -306,27 +263,12 @@ pub fn update_annotation_type(
     }
 
     conn.query_row(
-        "SELECT id, paper_id, type, color, comment, selected_text, image_data,
-                position_json, page_number, created_date, modified_date,
-                COALESCE(source_file, 'paper.pdf')
-         FROM annotations WHERE id = ?1",
+        &format!(
+            "SELECT {ANNOTATION_COLUMNS}
+         FROM annotations WHERE id = ?1"
+        ),
         params![id],
-        |row| {
-            Ok(AnnotationRow {
-                id: row.get(0)?,
-                paper_id: row.get(1)?,
-                annotation_type: row.get(2)?,
-                color: row.get(3)?,
-                comment: row.get(4)?,
-                selected_text: row.get(5)?,
-                image_data: row.get(6)?,
-                position_json: row.get(7)?,
-                page_number: row.get(8)?,
-                created_date: row.get(9)?,
-                modified_date: row.get(10)?,
-                source_file: row.get(11)?,
-            })
-        },
+        annotation_from_row,
     )
     .map_err(DbError::Sqlite)
 }

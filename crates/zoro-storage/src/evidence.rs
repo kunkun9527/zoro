@@ -191,7 +191,7 @@ pub fn make_anchor(
     }
     .ok_or("PDF attachment not found")?;
     let source = original(&list, &viewed)?;
-    let hash = super::zotero_sync::file_hash(&source.path)?;
+    let hash = super::file_digest::file_hash(&source.path)?;
     let loaded_match = hash == loaded_hash
         && !viewed.translated
         && bbox.is_none_or(zoro_core::evidence::valid_bbox);
@@ -239,7 +239,7 @@ pub fn resolve(database: &Database, data: &Path, anchor: &Anchor) -> Result<Reso
         .iter()
         .find(|s| s.attachment_id == anchor.attachment_id && !s.translated)
         .ok_or("Original attachment unavailable; reopen or restore the source file")?;
-    let current = super::zotero_sync::file_hash(&source.path)?;
+    let current = super::file_digest::file_hash(&source.path)?;
     let doc = lopdf::Document::load(&source.path)?;
     if !doc.get_pages().contains_key(&anchor.page) {
         return Err("Original page no longer exists".into());
@@ -326,7 +326,7 @@ pub fn search(
     let list = sources(database, data, paper)?;
     let selected = source_by_selector(&list, attachment).ok_or("Original PDF not found")?;
     let source = original(&list, &selected)?;
-    let hash = super::zotero_sync::file_hash(&source.path)?;
+    let hash = super::file_digest::file_hash(&source.path)?;
     let doc = lopdf::Document::load(&source.path)?;
     let mut hits = Vec::new();
     let limit = limit.clamp(1, 50);
@@ -490,7 +490,7 @@ mod tests {
         fixture(&path, "VDD is 1.8 V");
         let database = Database::open_in_memory().unwrap();
         database.conn.execute("INSERT INTO papers(id,slug,title,dir_path,added_date,modified_date) VALUES('p','p','p','papers/p','now','now')",[]).unwrap();
-        let hash = super::super::zotero_sync::file_hash(&path).unwrap();
+        let hash = super::super::file_digest::file_hash(&path).unwrap();
         let r = make_anchor(
             &database,
             data,
@@ -527,7 +527,7 @@ mod tests {
             "manual",
         )
         .unwrap();
-        let second_hash = super::super::zotero_sync::file_hash(&second).unwrap();
+        let second_hash = super::super::file_digest::file_hash(&second).unwrap();
         let other = make_anchor(
             &database,
             data,

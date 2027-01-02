@@ -2036,35 +2036,12 @@ pub async fn get_paper_pdf_path(
         .db
         .lock()
         .map_err(|e| format!("DB lock error: {}", e))?;
-    let row = papers::get_paper(&db.conn, &paper_id).map_err(|e| format!("{}", e))?;
-    let paper_dir = state.data_dir.join("library").join(&row.dir_path);
-
-    // Check the default paper.pdf location first
-    let pdf_path = paper_dir.join("paper.pdf");
-    if pdf_path.exists() {
-        return pdf_path
-            .to_str()
-            .map(|s| s.to_string())
-            .ok_or_else(|| "Invalid path encoding".to_string());
-    }
-
-    // Fall back to PDF attachments from the attachments table
-    // (Zotero connector saves PDFs under attachments/{name}.pdf)
-    if let Ok(atts) = attachments::get_paper_attachments(&db.conn, &paper_id) {
-        for att in &atts {
-            if att.file_type == "pdf" {
-                let att_path = paper_dir.join(&att.relative_path);
-                if att_path.exists() {
-                    return att_path
-                        .to_str()
-                        .map(|s| s.to_string())
-                        .ok_or_else(|| "Invalid path encoding".to_string());
-                }
-            }
-        }
-    }
-
-    Err(format!("PDF file not found: {}", pdf_path.display()))
+    zoro_storage::pdf_translation::primary_document_path(
+        &db.conn,
+        &state.data_dir,
+        &paper_id,
+        zoro_storage::pdf_translation::DocumentKind::Pdf,
+    )
 }
 
 #[tauri::command]
@@ -2152,35 +2129,12 @@ pub async fn get_paper_html_path(
         .db
         .lock()
         .map_err(|e| format!("DB lock error: {}", e))?;
-    let row = papers::get_paper(&db.conn, &paper_id).map_err(|e| format!("{}", e))?;
-    let paper_dir = state.data_dir.join("library").join(&row.dir_path);
-
-    // Only serve full-text HTML (paper.html); abs.html is an abstract page snapshot
-    // and should not be used in the HTML reader.
-    let html_path = paper_dir.join("paper.html");
-    if html_path.exists() {
-        return html_path
-            .to_str()
-            .map(|s| s.to_string())
-            .ok_or_else(|| "Invalid path encoding".to_string());
-    }
-
-    // Fall back to HTML attachments from the attachments table
-    if let Ok(atts) = attachments::get_paper_attachments(&db.conn, &paper_id) {
-        for att in &atts {
-            if att.file_type == "html" {
-                let att_path = paper_dir.join(&att.relative_path);
-                if att_path.exists() {
-                    return att_path
-                        .to_str()
-                        .map(|s| s.to_string())
-                        .ok_or_else(|| "Invalid path encoding".to_string());
-                }
-            }
-        }
-    }
-
-    Err(format!("HTML file not found: {}", html_path.display()))
+    zoro_storage::pdf_translation::primary_document_path(
+        &db.conn,
+        &state.data_dir,
+        &paper_id,
+        zoro_storage::pdf_translation::DocumentKind::Html,
+    )
 }
 
 /// Resolve the absolute path to a specific file within a paper's directory.
