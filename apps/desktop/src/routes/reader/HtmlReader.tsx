@@ -21,6 +21,7 @@ import type {
 import { useNoteStore } from "@/stores/noteStore";
 import { useTranslationStore } from "@/stores/translationStore";
 import { useIsDarkMode, useUiStore } from "@/stores/uiStore";
+import type { HtmlReaderTypography } from "@/stores/uiStore";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { writeText as tauriWriteText } from "@tauri-apps/plugin-clipboard-manager";
