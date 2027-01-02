@@ -37,3 +37,13 @@ test("all nine locales contain quality and collapsed advanced-mode labels",()=>{
   assert.match(controls,/<details\s+open=\{expanded\}/);
   assert.match(readFileSync(new URL("../src/stores/uiStore.ts",import.meta.url),"utf8"), /advancedSettings:\s*loadSetting<boolean>\("zoro-advanced-settings",\s*false\)/);
 });
+
+test("translation picker prioritizes checked local PDFs, never unavailable attachments",()=>{
+  const pdf={is_local:true,file_type:"pdf",translation_source:"attachments/paper.pdf"};
+  const checked={...pdf,filename:"paper.zh_0123456789abcdef0123456789abcdef.pdf"};
+  const unchecked={...pdf,filename:"paper.zh_unchecked_0123456789abcdef0123456789abcdef.pdf"};
+  const remote={...checked,filename:"remote.pdf",is_local:false};
+  const html={...checked,filename:"not.pdf",file_type:"html"};
+  const original={is_local:true,file_type:"pdf",filename:"paper.pdf",relative_path:"attachments/paper.pdf"};
+  assert.deepEqual(translationsForPdf([original,checked,unchecked,remote,html],"attachments/paper.pdf").map(x=>x.filename),[checked.filename,unchecked.filename]);
+});

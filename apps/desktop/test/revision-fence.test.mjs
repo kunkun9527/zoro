@@ -39,3 +39,12 @@ test("iframe messages require frame, trusted origin and current session",()=>{
   assert.equal(isReaderMessage(event,frame,origin,"session-1"),false);
   assert.equal(isReaderMessage({...event,data:null},frame,origin,session),false);
 });
+
+test("an old clean read cannot cross a completed edit, even if no newer read exists",()=>{
+  const f=new RevisionFence(), old=f.startRead();
+  const first=f.edit(), second=f.edit();
+  assert.equal(f.ack(second),true);
+  assert.equal(f.canApply(old),false);
+  assert.equal(f.ack(first),false);
+  assert.equal(f.canApply(f.startRead()),true);
+});

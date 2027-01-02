@@ -57,3 +57,21 @@ test("rapid window changes retain only the latest queued translation work",async
 	await first;
 	assert.deepEqual(calls,["first","latest"]);
 });
+
+test("cancel pending visible work, let current I/O finish, and accept the next viewport",async()=>{
+  const calls=[];
+  let finish;
+  const q=createLatestWindowWork(error=>{throw error});
+  const first=q.schedule(async current=>{
+    calls.push("first");
+    await new Promise(resolve=>{finish=resolve});
+    assert.equal(current(),false);
+  });
+  q.schedule(async()=>{calls.push("canceled")});
+  q.cancel();
+  finish();
+  await first;
+  assert.deepEqual(calls,["first"]);
+  await q.schedule(async()=>{calls.push("next")});
+  assert.deepEqual(calls,["first","next"]);
+});

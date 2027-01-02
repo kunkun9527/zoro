@@ -20,3 +20,14 @@ test("evidence links require a complete validated identity",()=>{
   assert.equal(parseEvidenceLink(href.replace("zoro-evidence:","https:")),null);
   assert.equal(parseEvidenceLink("zoro-evidence://cite?anchor=%7B%7D"),null);
 });
+
+test("evidence enum fields must be actual strings, and fractional pages are invalid",()=>{
+  const anchor={paper_id:"p",attachment_id:"a",source_hash:"a".repeat(64),page:1,bbox:[0,0,.5,.5],kind:"figure",label:"fixture",text_anchor:null,source_type:"original_data"};
+  const parse=(value)=>parseEvidenceLink("zoro-evidence://cite?anchor="+encodeURIComponent(JSON.stringify(value)));
+  assert.equal(parse({...anchor,kind:["figure"]}),null);
+  assert.equal(parse({...anchor,source_type:["original_data"]}),null);
+  assert.equal(parse({...anchor,page:1.5}),null);
+  assert.equal(parse({...anchor,page:0}),null);
+  assert.equal(rotateBbox([.2,.3,1.2,.5],90),null);
+  assert.equal(rotateBbox([.2,.3,.4,.5],45),null);
+});

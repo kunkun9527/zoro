@@ -45,3 +45,12 @@ test("advanced model reset clears all four task overrides and preserves all six 
     assert.ok(values.translating.includes("{{count}}"));
   }
 });
+
+test("theme cycling preserves the documented order and tied palette matches are stable",()=>{
+  assert.equal(nextTheme("system"),"light");
+  assert.equal(nextTheme("light"),"dark");
+  assert.equal(nextTheme("dark"),"system");
+  const items=[{id:"first",label:"same"},{id:"second",label:"same"}];
+  assert.deepEqual(filterCommands(items,"same").map(x=>x.id),["first","second"]);
+  assert.deepEqual(filterCommands([{id:"prefs",label:"Settings",keywords:"preferences"}],"preferences").map(x=>x.id),["prefs"]);
+});
