@@ -59,19 +59,7 @@ fn open_source(dir: &Path) -> Result<Connection> {
 fn digest(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
-pub fn file_hash(path: &Path) -> std::io::Result<String> {
-    let mut file = fs::File::open(path)?;
-    let mut hasher = Sha256::new();
-    let mut buf = [0u8; 65536];
-    loop {
-        let n = file.read(&mut buf)?;
-        if n == 0 {
-            break;
-        }
-        hasher.update(&buf[..n]);
-    }
-    Ok(format!("{:x}", hasher.finalize()))
-}
+pub use super::file_digest::file_hash;
 fn identity(conn: &Connection, dir: &Path, id: i64) -> String {
     if let Ok(group) = conn.query_row("SELECT groupID FROM groups WHERE libraryID=?1", [id], |r| {
         r.get::<_, i64>(0)
