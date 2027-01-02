@@ -375,3 +375,5 @@ WebDAV conflicts are copied and verified before replacing the official version. 
 ## Academic research workflow
 
 See [academic translation, original evidence, and Zotero interoperability](research-workflow.md) for the additive schema, evidence citation contract, and read-only sync boundaries.
+
+See [PDF rendering and windowing](pdf-rendering-and-windowing.md) for the unified offline renderer and large-list design.

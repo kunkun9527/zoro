@@ -344,3 +344,5 @@ WebDAV 先保存且核对冲突版本，再替换正式副本；有强 ETag 时�
 ## 学术精读工作流
 
 参见[学术翻译、原文证据与 Zotero 只读互通](research-workflow.md)，包含兼容数据库迁移、证据引用契约及只读增量同步边界。
+
+参见 [PDF 内核与大文献库窗口化](pdf-rendering-and-windowing.md)，了解统一离线渲染与大列表设计。

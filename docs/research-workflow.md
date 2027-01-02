@@ -32,3 +32,5 @@ Incremental synchronization records library + item key + attachment key → pape
 ## CI and installation
 
 See [deployment](deployment.md). The Windows x64 CI gate compiles real MSVC Rust code, both sidecars and runs fmt/Clippy/tests, TypeScript and frontend unit tests. The optional manual CI input can build unsigned NSIS and MSI artifacts without publishing a GitHub Release. The actual release workflow preserves signing requirements and verifies both x64 and ARM64 package names and nonzero release assets before publishing.
+
+PDF rendering and library windowing are described in [PDF rendering and windowing](pdf-rendering-and-windowing.md).
