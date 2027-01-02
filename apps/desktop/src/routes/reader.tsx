@@ -2,13 +2,9 @@
 // Licensed under the AGPL-3.0 license.
 // See LICENSE file in the project root for full license information.
 
-import { isReaderMessage } from "@/lib/revisionFence";
 import { BilingualText } from "@/components/BilingualText";
 import { DisplayModeToggle } from "@/components/DisplayModeToggle";
 import { AnnotationToolbar } from "@/components/reader/AnnotationToolbar";
-import { ResearchPanel } from "@/components/research/ResearchPanel";
-import { ResearchSelection } from "@/components/research/ResearchSelection";
-import { useResearchStore } from "@/stores/researchStore";
 import { BilingualPdfViewer } from "@/components/reader/BilingualPdfViewer";
 import { FeedAnnotationPlaceholder } from "@/components/reader/FeedAnnotationPlaceholder";
 import { HighlightPopup } from "@/components/reader/HighlightPopup";
@@ -17,8 +13,17 @@ import { PdfAnnotationViewer } from "@/components/reader/PdfAnnotationViewer";
 import { PdfSearchBar } from "@/components/reader/PdfSearchBar";
 import { SidebarTabPanel } from "@/components/reader/SidebarTabPanel";
 import { ZoomControls } from "@/components/reader/ZoomControls";
+import { ResearchPanel } from "@/components/research/ResearchPanel";
+import { ResearchSelection } from "@/components/research/ResearchSelection";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import {
+	DropdownMenu,
+	DropdownMenuContent,
+	DropdownMenuItem,
+	DropdownMenuSeparator,
+	DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import {
 	ResizableHandle,
 	ResizablePanel,
@@ -33,6 +38,8 @@ import * as commands from "@/lib/commands";
 import type { FeedItemResponse, PaperResponse } from "@/lib/commands";
 import { getHtmlAnnotationScript } from "@/lib/htmlAnnotation";
 import { getAllAvailableTabs } from "@/lib/readerTabs";
+import { isReaderMessage } from "@/lib/revisionFence";
+import { originalPdfFor, translationsForPdf } from "@/lib/translationFiles";
 import { cn } from "@/lib/utils";
 import { emitParagraphHover, emitTextSelected } from "@/plugins/PluginManager";
 import { PluginSlot } from "@/plugins/PluginSlot";
@@ -46,28 +53,23 @@ import type {
 import { ANNOTATION_COLORS } from "@/stores/annotationStore";
 import { useLibraryStore } from "@/stores/libraryStore";
 import { useNoteStore } from "@/stores/noteStore";
+import {
+	type PromptIndicator,
+	useQuickPromptStore,
+} from "@/stores/quickPromptStore";
+import { useResearchStore } from "@/stores/researchStore";
 import { useTabStore } from "@/stores/tabStore";
 import {
 	useTranslatedText,
 	useTranslationLoading,
 	useTranslationStore,
 } from "@/stores/translationStore";
-import {
-	DropdownMenu,
-	DropdownMenuContent,
-	DropdownMenuItem,
-	DropdownMenuSeparator,
-	DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
-import {
-	useQuickPromptStore,
-	type PromptIndicator,
-} from "@/stores/quickPromptStore";
 import { useIsDarkMode, useUiStore } from "@/stores/uiStore";
 import type {
 	HtmlReaderFontFamily,
 	HtmlReaderTypography,
 } from "@/stores/uiStore";
+import { IconFileTypePdf } from "@tabler/icons-react";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { writeText as tauriWriteText } from "@tauri-apps/plugin-clipboard-manager";
@@ -95,7 +97,6 @@ import {
 	Underline,
 	Zap,
 } from "lucide-react";
-import { IconFileTypePdf } from "@tabler/icons-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useGroupRef, usePanelRef } from "react-resizable-panels";
@@ -123,12 +124,16 @@ export function Reader({
 		useShallow((s) => s.tabs.find((t) => t.id === tabId)),
 	);
 	const isActive = activeTabId === tabId;
-	const paper = useLibraryStore(
+	const listedPaper = useLibraryStore(
 		useShallow((s) =>
 			paperId ? (s.papers.find((p) => p.id === paperId) ?? null) : null,
 		),
 	);
-	const fetchPaper = useLibraryStore((s) => s.fetchPaper);
+	const [fetchedPaper, setFetchedPaper] = useState<Awaited<
+		ReturnType<typeof commands.getPaper>
+	> | null>(null);
+	const paper =
+		listedPaper ?? (fetchedPaper?.id === paperId ? fetchedPaper : null);
 	const resetReaderState = useAnnotationStore((s) => s.resetReaderState);
 	const setHtmlHeadings = useAnnotationStore((s) => s.setHtmlHeadings);
 	const setPdfDocument = useAnnotationStore((s) => s.setPdfDocument);
@@ -214,51 +219,15 @@ export function Reader({
 	const bilingualSyncScroll = tab?.bilingualSyncScroll ?? true;
 	const bilingualTranslationFile = tab?.bilingualTranslationFile;
 
-	// Determine the "source" PDF stem so we can find its translations.
-	// E.g. if pdfFilename is "s41586-025-09422-z.pdf", stem is "s41586-025-09422-z".
-	// Translations are named "{stem}.{lang}.pdf".
-	const sourcePdfStem = useMemo(() => {
-		const fname = pdfFilename || "paper.pdf";
-		return fname.replace(/\.pdf$/i, "");
-	}, [pdfFilename]);
-
-	const translationPdfs = useMemo(() => {
-		if (!paper?.attachments) return [];
-		const stem = sourcePdfStem;
-		// Match {stem}.{lang}.pdf pattern
-		const pattern = new RegExp(
-			`^${stem.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\.\\w+\\.pdf$`,
-			"i",
-		);
-		return paper.attachments
-			.filter(
-				(a) =>
-					pattern.test(a.filename) &&
-					a.filename !== `${stem}.pdf` &&
-					a.is_local,
-			)
-			.reverse()
-			.sort(
-				(a, b) =>
-					Number(a.filename.includes("_unchecked_")) -
-					Number(b.filename.includes("_unchecked_")),
-			);
-	}, [paper?.attachments, sourcePdfStem]);
-
-	// Check if the currently opened PDF is itself a translation file,
-	// so we can offer switching to bilingual mode with the original.
-	const isOpeningTranslation = useMemo(() => {
-		if (!pdfFilename) return false;
-		// A translation file matches {something}.{lang}.pdf (has at least 2 dots)
-		return /^.+\.\w+\.pdf$/i.test(pdfFilename);
-	}, [pdfFilename]);
-
-	// The original PDF filename when viewing a translation
-	const originalPdfFilename = useMemo(() => {
-		if (!isOpeningTranslation || !pdfFilename) return undefined;
-		// "paper.zh.pdf" -> "paper.pdf", "s41586-025-09422-z.zh.pdf" -> "s41586-025-09422-z.pdf"
-		return pdfFilename.replace(/\.\w+\.pdf$/i, ".pdf");
-	}, [isOpeningTranslation, pdfFilename]);
+	const translationPdfs = useMemo(
+		() => translationsForPdf(paper?.attachments ?? [], pdfFilename),
+		[paper?.attachments, pdfFilename],
+	);
+	const originalPdfFilename = useMemo(
+		() => originalPdfFor(paper?.attachments ?? [], pdfFilename),
+		[paper?.attachments, pdfFilename],
+	);
+	const isOpeningTranslation = originalPdfFilename !== undefined;
 
 	const translationAnns = useLocalAnnotations(
 		bilingualMode && bilingualTranslationFile ? paperId : null,
@@ -322,11 +291,35 @@ export function Reader({
 		[tabId, updateTab],
 	);
 
+	// Palette, CLI and evidence navigation can reach papers outside the current
+	// library filter. A reader owns that metadata; never repopulate or change
+	// the Home selection just to open another paper.
 	useEffect(() => {
-		if (paperId && !paper) {
-			fetchPaper(paperId);
-		}
-	}, [paperId, paper, fetchPaper]);
+		if (!paperId || listedPaper || !isActive) return;
+		let cancelled = false;
+		let generation = 0;
+		const refresh = () => {
+			const request = ++generation;
+			void commands
+				.getPaper(paperId)
+				.then((value) => {
+					if (!cancelled && request === generation) setFetchedPaper(value);
+				})
+				.catch(() => {
+					/* A missing paper retains the existing unavailable state. */
+				});
+		};
+		refresh();
+		const updated = listen<{ paperId: string }>("paper-updated", (event) => {
+			if (event.payload.paperId === paperId) refresh();
+		});
+		const changed = listen("library-changed", refresh);
+		return () => {
+			cancelled = true;
+			void updated.then((stop) => stop());
+			void changed.then((stop) => stop());
+		};
+	}, [paperId, listedPaper, isActive]);
 
 	useEffect(() => {
 		return () => {
@@ -835,7 +828,7 @@ function ReaderToolbar({
 	];
 
 	return (
-		<header className="flex h-12 items-center gap-2 border-b px-3 shrink-0">
+		<header className="zoro-reader-toolbar flex h-12 items-center gap-2 border-b px-3 shrink-0">
 			{/* Toggle left sidebar */}
 			<button
 				type="button"
@@ -1138,12 +1131,33 @@ function ReaderToolbar({
 					</>
 				)}
 
+			{paper?.attachments.find(
+				(a) =>
+					a.filename ===
+					(bilingualMode ? bilingualTranslationFile : pdfFilename),
+			)?.quality_warnings?.length ? (
+				<span
+					className="max-w-72 truncate text-xs text-amber-700 dark:text-amber-400"
+					title={paper.attachments
+						.find(
+							(a) =>
+								a.filename ===
+								(bilingualMode ? bilingualTranslationFile : pdfFilename),
+						)
+						?.quality_warnings?.join("\n")}
+				>
+					{t("reader.translationNeedsReview")}
+				</span>
+			) : null}
 			{/* Translate (PDF & HTML) */}
 			{!isFeedReaderMode && paper && (
 				<TranslateToolbar
 					paperId={paper.id}
 					readerMode={readerMode}
-					pdfFilename={pdfFilename}
+					isRetranslation={translationPdfs.length > 0 || isOpeningTranslation}
+					pdfFilename={
+						originalPdfFor(paper.attachments, pdfFilename) ?? pdfFilename
+					}
 					onHtmlChanged={onHtmlChanged}
 				/>
 			)}
@@ -1413,11 +1427,13 @@ function ReaderToolbar({
 function TranslateToolbar({
 	paperId,
 	readerMode,
+	isRetranslation,
 	pdfFilename,
 	onHtmlChanged,
 }: {
 	paperId: string;
 	readerMode: "pdf" | "html";
+	isRetranslation: boolean;
 	pdfFilename?: string;
 	onHtmlChanged: () => void;
 }) {
@@ -1501,7 +1517,7 @@ function TranslateToolbar({
 		if (!translating) {
 			return readerMode === "html"
 				? t("reader.translateBilingual")
-				: t("reader.translatePdf");
+				: t(isRetranslation ? "reader.retranslatePdf" : "reader.translatePdf");
 		}
 		const label = t("paper.translating");
 		if (readerMode === "html" && progress && progress.total > 0) {

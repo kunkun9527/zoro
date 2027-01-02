@@ -8,6 +8,7 @@
 pub mod config;
 pub mod error;
 pub mod health;
+pub mod pdf_translation;
 pub mod router;
 pub mod server;
 

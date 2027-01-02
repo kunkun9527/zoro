@@ -81,10 +81,16 @@ pub fn prefs(conn: &Connection) -> Result<WorkflowPrefs, DbError> {
         .optional()?;
     data.map(|v| serde_json::from_str(&v).map_err(DbError::from))
         .transpose()
-        .map(Option::unwrap_or_default)
+        .map(|prefs: Option<WorkflowPrefs>| {
+            let mut prefs = prefs.unwrap_or_default();
+            prefs.trim_identifiers();
+            prefs
+        })
 }
 pub fn save_prefs(conn: &Connection, prefs: &WorkflowPrefs) -> Result<(), DbError> {
-    conn.execute("INSERT INTO research_prefs(id,data) VALUES(1,?1) ON CONFLICT(id) DO UPDATE SET data=excluded.data",[serde_json::to_string(prefs)?])?;
+    let mut prefs = prefs.clone();
+    prefs.trim_identifiers();
+    conn.execute("INSERT INTO research_prefs(id,data) VALUES(1,?1) ON CONFLICT(id) DO UPDATE SET data=excluded.data",[serde_json::to_string(&prefs)?])?;
     Ok(())
 }
 pub fn profiles(conn: &Connection) -> Result<Vec<Profile>, DbError> {

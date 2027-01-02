@@ -120,7 +120,7 @@ strategy:
     │
     ▼
 版本号同步 ──▶ 自动更新 package.json 和 tauri.conf.json 中的版本号
-    │            node -e "..." 将 tag 中的版本写入配置文件
+    │            node scripts/check-versions.mjs 校验已提交版本与 tag 一致
     │
     ▼
 pnpm install ──▶ 安装前端依赖
@@ -335,4 +335,7 @@ Release 工作流自动生成中英双语下载指南，格式如下：
 
 ### Windows 云端安装包
 
-合入通过的 PR 后，在 GitHub Actions → CI → Run workflow（main）勾选 build_windows_installer。Windows x64 任务实际生成 NSIS 与 MSI，利用 scripts/verify-windows-artifacts.mjs 校验并上传 zoro-windows-x64-installers（含 SHA-256 清单）。该路径为未签名 CI 制品，不发布 updater Release。正式签名发布应使用新版本 tag，并设置与 Tauri 公钥相匹配的签名私钥 secret。目前继承的 updater 地址/公钥仍属于上游；如需 fork 自动更新，须先换成 fork 发布地址和匹配公钥。不提交私钥。Release 任务不会公开缺少任何预期 Windows 安装包的草稿。
+合入通过的 PR 后，在 GitHub Actions → CI → Run workflow（main）勾选 build_windows_installer。Windows x64 任务实际生成 NSIS 与 MSI，利用 scripts/verify-windows-artifacts.mjs 校验并上传 zoro-windows-x64-installers（含 SHA-256 清单）。该路径为未签名 CI 制品，不发布 updater Release。正式签名发布应使用新版本 tag，并设置与 Tauri 公钥相匹配的签名私钥 secret。更新地址已切换至 fork；正式签名发布前须替换为 fork 自有且匹配的验证公钥。不提交私钥。Release 任务不会公开缺少任何预期 Windows 安装包的草稿。
+
+
+从 0.2.0 起，发布前必须保证 tag 与已提交版本一致；`node scripts/check-versions.mjs` 核对全部项目清单、Rust workspace 版本、Cargo.lock 与 fork 更新地址。更新源已切换至 fork；目前继承的验证公钥须在发布正式签名更新前替换为 fork 自有配套公钥。没有签名更新清单时启动静默，手动检查保留可诊断错误。

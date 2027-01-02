@@ -3,7 +3,7 @@
   <h1 align="center">Zoro</h1>
   <p align="center"><strong>Read papers in your language. Let AI manage your library.</strong></p>
   <p align="center">
-    <a href="./README.zh-CN.md">中文</a> · <a href="https://github.com/ruihanglix/zoro/releases">Download</a> · <a href="./docs/development.md">Development</a>
+    <a href="./README.zh-CN.md">中文</a> · <a href="https://github.com/kunkun9527/zoro/releases">Download</a> · <a href="./docs/development.md">Development</a>
   </p>
 </p>
 
@@ -19,7 +19,7 @@ Zoro is an AI-native literature management tool built for non-English-speaking r
 
 ## Download
 
-Download the installer for your platform from the [Releases](https://github.com/ruihanglix/zoro/releases) page:
+Download the installer for your platform from the [Releases](https://github.com/kunkun9527/zoro/releases) page:
 
 | Platform | File |
 |---|---|
@@ -73,7 +73,6 @@ Zoro is designed from the storage layer to the protocol layer for AI agents.
 
 **Built-in AI Assistant** — In-app agent panel with multi-turn conversations. Ask questions, summarize, translate, or analyze the current paper directly. Supports image input, tool calls, and chain-of-thought display.
 
-**MCP Server** — Built-in [Model Context Protocol](https://modelcontextprotocol.io/) server with ~35 tools. Claude Desktop, Cursor, OpenCode, and other AI tools can search, browse, and manage your papers. One toggle in Settings to enable. See the [MCP Server docs](./docs/mcp-server.md) for details.
 
 **The Filesystem Is the API** — Every paper lives in its own directory with a structured `metadata.json`. AI agents can read your library by simply navigating the filesystem — no special SDK needed. The `attachments/` directory is agent-writable, allowing agents to generate summaries, translations, and reports.
 

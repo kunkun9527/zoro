@@ -1,6 +1,6 @@
 # Zoro CLI 命令行工具
 
-`zoro` CLI 让你直接在终端中管理 Zoro 文献库。它同时面向**人类用户**（彩色表格输出）和 **AI Agent**（通过 `--json` 输出 JSON）。与 MCP 服务器不同，CLI 不要求 Agent 支持 MCP 协议——任何能执行 shell 命令的 Agent 都可以使用。
+`zoro` CLI 让你直接在终端中管理 Zoro 文献库。它同时面向**人类用户**（彩色表格输出）和 **AI Agent**（通过 `--json` 输出 JSON）。任何能执行 shell 命令的 Agent 都可以使用。
 
 ## 快速开始
 
@@ -50,32 +50,18 @@ zoro status
 
 CLI 二进制作为 sidecar 内置在 Zoro 桌面应用中。可以在桌面应用的 **设置 → Install CLI** 中安装，或直接运行 sidecar 二进制的 `install-cli` 子命令。
 
-## 混合模式 Backend
+## 本地 SQLite 与可选桌面通知
 
-CLI 会自动检测使用哪种后端：
-
-1. **HTTP 连接器**（默认）：如果 Zoro 桌面应用正在运行，CLI 通过 `localhost:23120` 连接其 HTTP 连接器
-2. **本地 SQLite**（回退）：如果应用未运行，CLI 直接打开 `~/.zoro/library.db`
-
-使用 `--local` 标志强制本地模式：
+无论桌面端是否运行，文献库操作始终直连同一 SQLite 数据库（WAL、5 秒 busy timeout）；默认库跟随桌面端数据目录重定向。写入后通过本机回环接口通知相同数据目录的桌面端；`--local` 跳过通知，显式 `open` 仍要求桌面端运行。
 
 ```bash
-# 始终使用直连 SQLite
-zoro --local search "transformer"
+zoro --json status
+zoro --json evidence my-paper "supply voltage" --page 2
+zoro --json compare save comparison.json
+zoro --json compare list
 ```
 
-查看当前模式：
-
-```bash
-$ zoro status
-Zoro Library Status
-────────────────────────────────────────
-  Mode: Local (direct DB)
-  Data dir: /Users/you/.zoro
-  Papers: 42
-  Collections: 5
-  Tags: 12
-```
+证据检索返回原文页锚点和摘录，不臆造数据。比对 JSON 含 `id`、`title`、`rows`；每行含 `metric`、可空的 `value`、`unit`、`conditions` 及原文检索返回的 `evidence` 锚点。本地 PDF 导入真实文件；DOI/URL/arXiv 参数创建元数据条目，不把它当已下载附件。导出维持选定的原始 BibTeX/RIS/JSON 格式。
 
 ## 全局参数
 
@@ -83,7 +69,7 @@ Zoro Library Status
 |------|------|
 | `--json` | 输出 JSON 格式（供 Agent/脚本使用） |
 | `--data-dir <path>` | 自定义数据目录（默认 `~/.zoro`，也可通过 `ZORO_DATA_DIR` 环境变量设置） |
-| `--local` | 强制使用本地 SQLite 后端（跳过 HTTP 连接器检测） |
+| `--local` | 跳过可选桌面刷新通知 |
 
 ## 命令
 
@@ -242,9 +228,8 @@ crates/zoro-cli/
     ├── config.rs            # 数据目录解析
     ├── output.rs            # 输出格式化（表格/JSON）
     ├── backend/
-    │   ├── mod.rs           # Backend trait + 自动检测
+    │   ├── mod.rs           # 本地数据库与可选 UI 通知
     │   ├── local.rs         # LocalBackend（直连 SQLite）
-    │   └── http.rs          # HttpBackend（连接器 API）
     └── commands/
         ├── mod.rs
         ├── papers.rs        # search, list, get, add, delete
@@ -256,7 +241,7 @@ crates/zoro-cli/
         └── install_cli.rs   # 安装到系统 PATH
 ```
 
-复用与桌面应用和 MCP 服务器相同的 Rust crate：
+复用与桌面应用相同的 Rust crate：
 - `zoro-core` — 领域模型、BibTeX/RIS 生成
 - `zoro-db` — SQLite 查询、FTS5 搜索
 - `zoro-storage` — 论文目录管理
@@ -265,5 +250,4 @@ crates/zoro-cli/
 ## 另请参阅
 
 - [Agent 集成指南](agent-integration.md) — 基于文件系统的访问模式
-- [MCP 服务器](mcp-server.md) — 支持 MCP 协议的 Agent 集成
 - [架构概览](architecture.md) — 系统设计

@@ -30,7 +30,7 @@ impl HuggingFaceDailyPapers {
         let response = self
             .client
             .get(&url)
-            .header("User-Agent", "Zoro/0.1.0")
+            .header("User-Agent", concat!("Zoro/", env!("CARGO_PKG_VERSION")))
             .send()
             .await?;
 
@@ -214,7 +214,7 @@ pub async fn fetch_latest_date(
 
         let response = client
             .get(&url)
-            .header("User-Agent", "Zoro/0.1.0")
+            .header("User-Agent", concat!("Zoro/", env!("CARGO_PKG_VERSION")))
             .send()
             .await?;
 
@@ -305,7 +305,7 @@ impl SubscriptionSource for HuggingFaceDailyPapers {
         let response = self
             .client
             .get(url)
-            .header("User-Agent", "Zoro/0.1.0")
+            .header("User-Agent", concat!("Zoro/", env!("CARGO_PKG_VERSION")))
             .send()
             .await?;
 

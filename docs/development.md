@@ -250,7 +250,7 @@ This usually means system libraries are missing. Check the error message for the
 
 ### Port 23120 already in use
 
-The connector server binds to `127.0.0.1:23120`. If another instance is running, the connector will fail to start (logged as an error but does not crash the app). Kill the other instance or change the port in `~/.zoro/config.toml`:
+The connector server binds to `127.0.0.1:23120`. A second desktop launch for the same canonical data directory and configured port asks the existing process to show, unminimize, and focus its main window. The OS file lock prevents duplicate writers during startup; a different library or port remains an independent instance. If an unrelated service occupies the port, the connector reports that conflict rather than treating it as Zoro. A different port can be configured in `~/.zoro/config.toml`:
 
 ```toml
 [connector]
@@ -289,3 +289,13 @@ INSERT INTO papers_fts(papers_fts) VALUES('rebuild');
 Run `cargo test --workspace --exclude zoro-desktop --locked` and `cargo clippy --workspace --exclude zoro-desktop --all-targets --all-features --locked -- -D warnings` where Linux GUI development libraries are unavailable; these do not replace full desktop verification on supported machines. The synthetic PDF fixture creates inline masks, vector geometry, malformed bytes, and a large font stream at test time; no copyrighted PDF is included. For an authorized pair on your own disk, `cargo run -p zoro-metadata --example quality_probe -- SOURCE CANDIDATE` prints structural metrics. `pnpm --filter @zoro/desktop test` uses Node's built-in test runner (Node 22.18+ / 24 with TypeScript type stripping), no model or network.
 
 Legacy `ai.pdf_translation.extra_args` supports balanced single/double quotes and preserves ordinary Windows backslashes. Advanced configurations may set `extra_argv` as a TOML string array; editing the legacy text field switches back to parsing it. The host owns input, output, target language, provider and monolingual full-document publication. Options overriding those managed arguments are not silently forwarded. Unknown engine options otherwise pass through. A 64 MiB per-page decoded-content budget and 32-level Form inspection depth prevent pathological PDFs from making inspection unbounded; exceeding either yields unchecked. Suspect detection is intentionally conservative: a large loss of drawing operators combined with image/text loss or a previously populated page becoming empty. Growth above 5x and 8 MiB is an inspection warning, not proof of corruption.
+
+
+### Desktop lifecycle and appearance (0.2.0)
+
+- General settings: **Hide to system tray when closing the window** (default off). Minimize retains normal OS behavior. Use Open / Quit from the tray menu. Linux tray click behavior depends on the desktop indicator implementation; the menu remains the fallback. If tray initialization fails, closing retains normal exit behavior.
+- Running PDF translations are tracked by the backend before task spawn. Exit with active tasks prompts to hide and continue, keep the window, or force quit; updater installation waits for PDF tasks to finish. A published translation shows an in-app link to its exact PDF version.
+- Window state is stored independently in `window-state.json` in the active library directory. Restore uses physical work-area bounds, valid negative coordinates and primary-monitor recentering when the previous display disappears. No setting is required.
+- New configuration enables daily file logs with existing seven-day retention. Existing explicit log preferences (including old files without the field) remain compatible. Model identifiers, provider URLs and BabelDOC command identifiers are trimmed on config read/write; prompts and secrets are not modified.
+- Appearance uses three material layers and light/dark/system; system changes apply immediately. The top bar theme button cycles modes. Ctrl/Cmd+K opens the searchable command palette, except within the existing rich-text link editor/terminal. Select a paper, settings, theme, advanced mode or current-reader translation; keyboard arrows and Enter operate the selection. Native browser child views are hidden while the modal is visible.
+- Advanced settings are shared across settings sections. The six individual task/review/extraction overrides follow the global default when empty. “Clear all model overrides” changes only those six values, leaving quality, terminology and provider settings intact.

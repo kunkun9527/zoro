@@ -88,7 +88,7 @@ export function PaperList() {
 	return (
 		<div className="flex h-full flex-col">
 			{/* Toolbar */}
-			<div className="flex items-center gap-2 border-b px-3 py-1.5 select-none">
+			<div className="flex items-center gap-2 border-b px-4 py-2 select-none bg-card">
 				<span className="text-xs text-muted-foreground tabular-nums">
 					{papers.length} {t("library.papers")}
 				</span>

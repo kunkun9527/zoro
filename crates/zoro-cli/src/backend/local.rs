@@ -26,6 +26,29 @@ impl LocalBackend {
         }
     }
 
+    pub fn evidence(
+        &self,
+        paper: &str,
+        attachment: Option<&str>,
+        query: &str,
+        page: Option<u32>,
+        limit: usize,
+    ) -> Result<zoro_storage::evidence::SearchReport, Box<dyn std::error::Error>> {
+        let row = self.resolve_paper(paper)?;
+        let db = self.db.lock().map_err(|e| BackendError(e.to_string()))?;
+        zoro_storage::evidence::search(&db, &self.data_dir, &row.id, attachment, query, page, limit)
+    }
+    pub fn comparisons(&self) -> Result<Vec<zoro_core::evidence::Comparison>, BackendError> {
+        let db = self.db.lock().map_err(|e| BackendError(e.to_string()))?;
+        Ok(zoro_db::queries::evidence::comparisons(&db.conn)?)
+    }
+    pub fn save_comparison(
+        &self,
+        comparison: &zoro_core::evidence::Comparison,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let db = self.db.lock().map_err(|e| BackendError(e.to_string()))?;
+        zoro_storage::evidence::save_comparison(&db, &self.data_dir, comparison)
+    }
     /// Resolve a paper ID or slug to the actual paper row.
     fn resolve_paper(&self, id_or_slug: &str) -> Result<papers::PaperRow, BackendError> {
         let db = self
@@ -263,10 +286,31 @@ impl Backend for LocalBackend {
                 .file_stem()
                 .map(|s| s.to_string_lossy().to_string())
                 .unwrap_or_else(|| source.to_string());
-            return self.add_paper_with_metadata(&filename, None, None, Some(source));
+            if !path.is_file()
+                || !path
+                    .extension()
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("pdf"))
+            {
+                return Err(BackendError("Local source must be a PDF file".into()));
+            }
+            let metadata = zoro_metadata::pdf_extract::extract_pdf_metadata(path)
+                .map_err(|e| BackendError(e.to_string()))?;
+            return self.add_paper_with_metadata(
+                metadata.title.as_deref().unwrap_or(&filename),
+                metadata.doi.as_deref(),
+                metadata.arxiv_id.as_deref(),
+                None,
+                Some(path),
+            );
         }
 
-        self.add_paper_with_metadata(&title, doi.as_deref(), arxiv_id.as_deref(), url.as_deref())
+        self.add_paper_with_metadata(
+            &title,
+            doi.as_deref(),
+            arxiv_id.as_deref(),
+            url.as_deref(),
+            None,
+        )
     }
 
     fn delete_paper(&self, id_or_slug: &str) -> Result<(), BackendError> {
@@ -276,24 +320,23 @@ impl Backend for LocalBackend {
             .lock()
             .map_err(|e| BackendError(format!("DB lock: {}", e)))?;
         papers::delete_paper(&db.conn, &row.id)?;
-        drop(db); // Release before filesystem operations
-
-        // Clean up paper directory
-        let papers_dir = self.data_dir.join("library/papers");
-        let _ = zoro_storage::paper_dir::delete_paper_dir(&papers_dir, &row.slug);
+        zoro_storage::sync::rebuild_library_index(&db, &self.data_dir);
+        drop(db);
+        if let (Ok(library), Ok(dir)) = (
+            self.data_dir.join("library").canonicalize(),
+            self.data_dir
+                .join("library")
+                .join(&row.dir_path)
+                .canonicalize(),
+        ) {
+            if dir.starts_with(library.join("papers")) && dir != library.join("papers") {
+                if let Err(error) = std::fs::remove_dir_all(&dir) {
+                    tracing::warn!(%error,"Database paper removed; folder retained for recovery");
+                }
+            }
+        }
 
         Ok(())
-    }
-
-    fn open_paper(&self, id_or_slug: &str) -> Result<(), BackendError> {
-        let _row = self.resolve_paper(id_or_slug)?;
-        // Try to open via deep link or just print info
-        // For now, print a message; deep link support requires platform-specific code
-        Err(BackendError(
-            "Opening papers in the desktop app requires the Zoro app to be running. \
-             Use --local flag and the desktop app's connector instead."
-                .to_string(),
-        ))
     }
 
     fn list_collections(&self) -> Result<Vec<CollectionInfo>, BackendError> {
@@ -327,6 +370,7 @@ impl Backend for LocalBackend {
             .lock()
             .map_err(|e| BackendError(format!("DB lock: {}", e)))?;
         let row = collections::create_collection(&db.conn, name, None, description)?;
+        zoro_storage::sync::rebuild_library_index(&db, &self.data_dir);
         Ok(CollectionInfo {
             id: row.id,
             name: row.name,
@@ -348,6 +392,8 @@ impl Backend for LocalBackend {
             .lock()
             .map_err(|e| BackendError(format!("DB lock: {}", e)))?;
         collections::add_paper_to_collection(&db.conn, &paper.id, &coll.id)?;
+        zoro_storage::sync::sync_paper_metadata(&db, &self.data_dir, &paper.id);
+        zoro_storage::sync::rebuild_library_index(&db, &self.data_dir);
         Ok(())
     }
 
@@ -363,6 +409,8 @@ impl Backend for LocalBackend {
             .lock()
             .map_err(|e| BackendError(format!("DB lock: {}", e)))?;
         collections::remove_paper_from_collection(&db.conn, &paper.id, &coll.id)?;
+        zoro_storage::sync::sync_paper_metadata(&db, &self.data_dir, &paper.id);
+        zoro_storage::sync::rebuild_library_index(&db, &self.data_dir);
         Ok(())
     }
 
@@ -393,6 +441,8 @@ impl Backend for LocalBackend {
             .lock()
             .map_err(|e| BackendError(format!("DB lock: {}", e)))?;
         tags::add_tag_to_paper(&db.conn, &paper.id, tag_name, "cli")?;
+        zoro_storage::sync::sync_paper_metadata(&db, &self.data_dir, &paper.id);
+        zoro_storage::sync::rebuild_library_index(&db, &self.data_dir);
         Ok(())
     }
 
@@ -407,6 +457,8 @@ impl Backend for LocalBackend {
             .lock()
             .map_err(|e| BackendError(format!("DB lock: {}", e)))?;
         tags::remove_tag_from_paper(&db.conn, &paper.id, tag_name)?;
+        zoro_storage::sync::sync_paper_metadata(&db, &self.data_dir, &paper.id);
+        zoro_storage::sync::rebuild_library_index(&db, &self.data_dir);
         Ok(())
     }
 
@@ -515,8 +567,14 @@ impl LocalBackend {
         doi: Option<&str>,
         arxiv_id: Option<&str>,
         url: Option<&str>,
+        pdf: Option<&std::path::Path>,
     ) -> Result<PaperInfo, BackendError> {
         let slug_base = slug::slugify(title);
+        let slug_base = if slug_base.is_empty() {
+            "paper".to_string()
+        } else {
+            slug_base
+        };
         let dir_path = format!("papers/{}", slug_base);
 
         let input = papers::CreatePaperInput {
@@ -545,17 +603,58 @@ impl LocalBackend {
             added_date: None,
         };
 
-        let db = self
+        let mut db = self
             .db
             .lock()
             .map_err(|e| BackendError(format!("DB lock: {}", e)))?;
-        let row = papers::insert_paper(&db.conn, &input)?;
-
-        // Create paper directory
-        let papers_dir = self.data_dir.join("library/papers");
-        let _ = zoro_storage::paper_dir::create_paper_dir(&papers_dir, &row.slug);
+        let tx = db.begin_immediate()?;
+        let mut row = papers::insert_paper(&tx, &input)?;
+        let dir_path = format!("papers/{}", row.slug);
+        if row.dir_path != dir_path {
+            tx.execute(
+                "UPDATE papers SET dir_path=?1 WHERE id=?2",
+                (&dir_path, &row.id),
+            )
+            .map_err(|e| BackendError(e.to_string()))?;
+            row.dir_path = dir_path;
+        }
+        let dir = self.data_dir.join("library").join(&row.dir_path);
+        // Never overwrite an existing folder, including orphaned data.
+        std::fs::create_dir(&dir)
+            .map_err(|e| BackendError(format!("Could not create paper folder: {e}")))?;
+        let writing = (|| -> Result<(), Box<dyn std::error::Error>> {
+            std::fs::create_dir(dir.join("attachments"))?;
+            std::fs::create_dir(dir.join("notes"))?;
+            if let Some(pdf) = pdf {
+                let content = std::fs::read(pdf)?;
+                zoro_storage::paper_dir::atomic_write(&dir.join("paper.pdf"), &content, false)?;
+                zoro_db::queries::attachments::insert_attachment(
+                    &tx,
+                    &row.id,
+                    "paper.pdf",
+                    "pdf",
+                    Some("application/pdf"),
+                    Some(content.len() as i64),
+                    "paper.pdf",
+                    "cli",
+                )?;
+            }
+            // Do not claim a metadata-only import has a downloaded PDF.
+            tx.execute(
+                "UPDATE papers SET pdf_downloaded=?1,html_downloaded=0 WHERE id=?2",
+                (pdf.is_some(), &row.id),
+            )?;
+            Ok(())
+        })();
+        if let Err(error) = writing {
+            let _ = std::fs::remove_dir_all(&dir);
+            return Err(BackendError(error.to_string()));
+        }
+        // If commit outcome is uncertain, retain the unique folder for recovery.
+        tx.commit().map_err(|e| BackendError(e.to_string()))?;
+        zoro_storage::sync::sync_paper_metadata(&db, &self.data_dir, &row.id);
+        zoro_storage::sync::rebuild_library_index(&db, &self.data_dir);
         drop(db);
-
         Ok(self.paper_row_to_info(&row))
     }
 }

@@ -20,6 +20,52 @@ fn find_cli_sidecar() -> Option<PathBuf> {
 
 /// Check if `zoro` is available on the system PATH.
 fn find_installed_cli() -> Option<PathBuf> {
+    #[cfg(target_os = "windows")]
+    {
+        // Installer updates the user PATH, not this already-running process.
+        if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+            let installed = PathBuf::from(local)
+                .join("Zoro")
+                .join("bin")
+                .join("zoro.exe");
+            if installed.is_file() {
+                return Some(installed);
+            }
+        }
+        if let Ok(output) = std::process::Command::new("reg")
+            .args(["query", r"HKCU\Environment", "/v", "Path"])
+            .output()
+        {
+            if output.status.success() {
+                for line in String::from_utf8_lossy(&output.stdout).lines() {
+                    let Some((_, value)) = line
+                        .split_once("REG_EXPAND_SZ")
+                        .or_else(|| line.split_once("REG_SZ"))
+                    else {
+                        continue;
+                    };
+                    for dir in std::env::split_paths(value.trim()) {
+                        let raw = dir.to_string_lossy();
+                        // Expand standard %NAME% environment references explicitly.
+                        let mut expanded = String::new();
+                        for (i, part) in raw.split('%').enumerate() {
+                            if i % 2 == 1 {
+                                expanded.push_str(
+                                    &std::env::var(part).unwrap_or_else(|_| format!("%{part}%")),
+                                );
+                            } else {
+                                expanded.push_str(part);
+                            }
+                        }
+                        let candidate = PathBuf::from(expanded).join("zoro.exe");
+                        if candidate.is_file() {
+                            return Some(candidate);
+                        }
+                    }
+                }
+            }
+        }
+    }
     which::which("zoro").ok()
 }
 

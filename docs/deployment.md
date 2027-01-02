@@ -58,14 +58,7 @@ The release builds for 6 platform/architecture combinations:
 
 ### Version Synchronization
 
-When triggered by a git tag, the release workflow automatically syncs the version from the tag to:
-- `apps/desktop/package.json`
-- `apps/desktop/src-tauri/tauri.conf.json`
-
-```bash
-VERSION="${GITHUB_REF#refs/tags/v}"
-# Updates both JSON files with the extracted version
-```
+The tag must match the committed project version. `node scripts/check-versions.mjs` verifies all application/package manifests, workspace Rust version and Cargo.lock, plus updater endpoint. Release rejects a mismatching tag before creating a draft; it no longer rewrites a subset of version fields.
 
 ### Release Output
 
@@ -266,4 +259,4 @@ See [academic translation, original evidence, and Zotero interoperability](resea
 
 ### Windows cloud packaging
 
-After merging the accepted PR, open Actions → CI → Run workflow (main), check `build_windows_installer`. The Windows x64 job builds both actual NSIS and MSI installers, checks them with `scripts/verify-windows-artifacts.mjs`, and uploads `zoro-windows-x64-installers` with SHA-256 manifest. This is an unsigned CI artifact, not an updater release. For a signed public release, use a new version tag; set the private signing-key secret matching your configured Tauri public key first. The inherited updater endpoint and public key still point at the upstream project; change them to your fork’s endpoint and matching public key before enabling fork auto-updates. Never commit private keys. The Release job does not publish a draft missing any expected Windows package.
+After merging the accepted PR, open Actions → CI → Run workflow (main), check `build_windows_installer`. The Windows x64 job builds both actual NSIS and MSI installers, checks them with `scripts/verify-windows-artifacts.mjs`, and uploads `zoro-windows-x64-installers` with SHA-256 manifest. This is an unsigned CI artifact, not an updater release. For a signed public release, use a new version tag; set the private signing-key secret matching your configured Tauri public key first. The updater endpoint is the fork release feed. The inherited verification public key must be replaced with your fork’s own matching public key before shipping signed updater releases; startup silently ignores missing metadata. Manual update checks still surface actionable errors. Never commit private keys. The Release job does not publish a draft missing any expected Windows package.

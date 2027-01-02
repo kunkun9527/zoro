@@ -12,3 +12,5 @@ pub mod slug_utils;
 pub mod research;
 
 pub mod evidence;
+
+pub mod desktop;

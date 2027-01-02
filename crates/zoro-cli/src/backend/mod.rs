@@ -2,7 +2,6 @@
 // Licensed under the AGPL-3.0 license.
 // See LICENSE file in the project root for full license information.
 
-pub mod http;
 pub mod local;
 
 use std::path::Path;
@@ -81,7 +80,7 @@ pub struct ExportResult {
     pub content: String,
 }
 
-/// Backend trait abstracting data access — either local SQLite or HTTP connector.
+/// Local library data operations.
 pub trait Backend {
     fn mode_name(&self) -> &str;
     fn data_dir_display(&self) -> String;
@@ -98,7 +97,6 @@ pub trait Backend {
     fn get_paper(&self, id_or_slug: &str) -> Result<PaperInfo, BackendError>;
     fn add_paper(&self, source: &str) -> Result<PaperInfo, BackendError>;
     fn delete_paper(&self, id_or_slug: &str) -> Result<(), BackendError>;
-    fn open_paper(&self, id_or_slug: &str) -> Result<(), BackendError>;
 
     // Collections
     fn list_collections(&self) -> Result<Vec<CollectionInfo>, BackendError>;
@@ -160,37 +158,35 @@ impl From<zoro_db::DbError> for BackendError {
     }
 }
 
-/// Connect to the best available backend.
-/// Tries HTTP connector first (if not forced local), then falls back to direct SQLite.
-pub async fn connect(
-    data_dir: &Path,
-    force_local: bool,
-) -> Result<Box<dyn Backend>, Box<dyn std::error::Error>> {
-    if !force_local {
-        // Try HTTP connector
-        if let Ok(resp) = reqwest::get("http://127.0.0.1:23120/connector/ping").await {
-            if resp.status().is_success() {
-                tracing::info!("Connected to Zoro app via HTTP connector");
-                return Ok(Box::new(http::HttpBackend::new(
-                    23120,
-                    data_dir.to_path_buf(),
-                )));
-            }
-        }
-    }
-
-    // Fall back to direct SQLite
-    tracing::info!("Using local SQLite backend");
-
-    // Ensure data directory exists
+/// Data operations always share the same SQLite library as the desktop.
+pub fn connect(data_dir: &Path) -> Result<local::LocalBackend, Box<dyn std::error::Error>> {
     zoro_storage::init_data_dir(data_dir)?;
+    let db = zoro_db::Database::open(&data_dir.join("library.db"))?;
+    Ok(local::LocalBackend::new(db, data_dir.to_path_buf()))
+}
 
-    let db_path = data_dir.join("library.db");
-    let db = zoro_db::Database::open(&db_path)
-        .map_err(|e| format!("Failed to open database at {:?}: {}", db_path, e))?;
-
-    Ok(Box::new(local::LocalBackend::new(
-        db,
-        data_dir.to_path_buf(),
-    )))
+/// Optional UI-only connector. No fallback of data operations to HTTP.
+pub async fn notify_desktop(data_dir: &Path, paper: Option<&str>) -> bool {
+    let port = std::fs::read_to_string(data_dir.join("config.toml"))
+        .ok()
+        .and_then(|s| toml::from_str::<toml::Value>(&s).ok())
+        .and_then(|v| v.get("connector")?.get("port")?.as_integer())
+        .and_then(|n| u16::try_from(n).ok())
+        .unwrap_or_else(|| zoro_core::models::AppConfig::default().connector.port);
+    let Ok(path) = data_dir.canonicalize() else {
+        return false;
+    };
+    let Ok(client) = reqwest::Client::builder()
+        .no_proxy()
+        .timeout(std::time::Duration::from_secs(2))
+        .build()
+    else {
+        return false;
+    };
+    client
+        .post(format!("http://127.0.0.1:{}/connector/cli", port))
+        .json(&serde_json::json!({"data_dir":path,"paper_id":paper}))
+        .send()
+        .await
+        .is_ok_and(|r| r.status().is_success())
 }

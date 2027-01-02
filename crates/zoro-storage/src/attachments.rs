@@ -13,7 +13,7 @@ pub async fn download_file(
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let response = client
         .get(url)
-        .header("User-Agent", "Zoro/0.1.0")
+        .header("User-Agent", concat!("Zoro/", env!("CARGO_PKG_VERSION")))
         .send()
         .await?;
 

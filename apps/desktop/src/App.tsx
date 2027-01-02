@@ -3,6 +3,7 @@
 // See LICENSE file in the project root for full license information.
 
 import { BackgroundTaskPanel } from "@/components/BackgroundTaskPanel";
+import { CommandPalette } from "@/components/CommandPalette";
 import { LogPanel } from "@/components/LogPanel";
 import { OnboardingOverlay } from "@/components/OnboardingOverlay";
 import { AgentPanel } from "@/components/agent/AgentPanel";
@@ -10,10 +11,10 @@ import { MainLayout } from "@/components/layout/MainLayout";
 import { TabBar } from "@/components/layout/TabBar";
 import { FileDropZone } from "@/components/library/FileDropZone";
 import { MetadataSearchDialog } from "@/components/library/MetadataSearchDialog";
-import * as commands from "@/lib/commands";
 import { useKeybindings } from "@/hooks/useKeybindings";
 import { useMenuEvents } from "@/hooks/useMenuEvents";
 import { useMountedTabs } from "@/hooks/useMountedTabs";
+import * as commands from "@/lib/commands";
 import i18n from "@/lib/i18n";
 import { injectPluginSharedDeps } from "@/plugins/PluginSharedDeps";
 import { usePluginStore } from "@/plugins/pluginStore";
@@ -29,8 +30,8 @@ import { useLibraryStore } from "@/stores/libraryStore";
 import { useTabStore } from "@/stores/tabStore";
 import { useTranslationStore } from "@/stores/translationStore";
 import { useUiStore } from "@/stores/uiStore";
-import { listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -53,6 +54,7 @@ export default function App() {
 	const loadAllEnabled = usePluginStore((s) => s.loadAllEnabled);
 	const tabs = useTabStore((s) => s.tabs);
 	const activeTabId = useTabStore((s) => s.activeTabId);
+	const paletteOpen = useUiStore((s) => s.commandPaletteOpen);
 	const metadataSearchPaperId = useUiStore((s) => s.metadataSearchPaperId);
 
 	// Global keyboard shortcuts
@@ -112,27 +114,20 @@ export default function App() {
 			},
 			"global.closeTab": () => {
 				const state = useTabStore.getState();
-				if (
-					state.activeTabId !== "home" &&
-					state.activeTabId !== "agent"
-				) {
+				if (state.activeTabId !== "home" && state.activeTabId !== "agent") {
 					state.closeTab(state.activeTabId);
 				}
 			},
 			"global.nextTab": () => {
 				const state = useTabStore.getState();
-				const idx = state.tabs.findIndex(
-					(t) => t.id === state.activeTabId,
-				);
+				const idx = state.tabs.findIndex((t) => t.id === state.activeTabId);
 				if (idx < state.tabs.length - 1) {
 					state.setActiveTab(state.tabs[idx + 1].id);
 				}
 			},
 			"global.prevTab": () => {
 				const state = useTabStore.getState();
-				const idx = state.tabs.findIndex(
-					(t) => t.id === state.activeTabId,
-				);
+				const idx = state.tabs.findIndex((t) => t.id === state.activeTabId);
 				if (idx > 0) {
 					state.setActiveTab(state.tabs[idx - 1].id);
 				}
@@ -160,6 +155,12 @@ export default function App() {
 		body: string;
 	} | null>(null);
 	const [updateInstalling, setUpdateInstalling] = useState(false);
+	const [updateError, setUpdateError] = useState("");
+	const [pdfNotice, setPdfNotice] = useState<{
+		paperId: string;
+		paperTitle: string;
+		outputFilename: string;
+	} | null>(null);
 
 	// Check for updates on startup (if auto-check is enabled)
 	useEffect(() => {
@@ -179,7 +180,8 @@ export default function App() {
 					body: result.body,
 				});
 			} catch {
-				// Silently ignore update check failures on startup
+				// Fork releases may not yet publish signed updater metadata.
+				// Startup is silent; manual checks still report their result.
 			}
 		};
 		// Delay the check slightly so the app loads first
@@ -200,12 +202,19 @@ export default function App() {
 
 	const handleInstallUpdate = useCallback(async () => {
 		setUpdateInstalling(true);
+		setUpdateError("");
 		try {
 			await commands.installUpdate();
-		} catch {
+		} catch (error) {
+			const message = String(error);
+			setUpdateError(
+				message.includes("PDF translation is running;")
+					? t("desktop.updateBusy")
+					: message,
+			);
 			setUpdateInstalling(false);
 		}
-	}, []);
+	}, [t]);
 
 	useEffect(() => {
 		fetchPapers();
@@ -220,9 +229,7 @@ export default function App() {
 		}
 		// Sync native menu language with UI language on startup
 		const lang = useUiStore.getState().language;
-		if (lang !== "en") {
-			invoke("set_menu_language", { lang }).catch(() => {});
-		}
+		invoke("set_menu_language", { lang }).catch(() => {});
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [
 		fetchPapers,
@@ -257,13 +264,30 @@ export default function App() {
 			fetchCollections();
 			fetchTags();
 		});
+		const unlistenCli = listen<{ id: string; title: string; hasPdf: boolean }>(
+			"cli-open-paper",
+			(event) => {
+				const { id, title, hasPdf } = event.payload;
+				useTabStore.getState().openTab({
+					type: "reader",
+					paperId: id,
+					title,
+					readerMode: hasPdf ? "pdf" : "html",
+				});
+			},
+		);
 		const unlistenUpdated = listen("paper-updated", () => {
 			fetchPapers();
 		});
 		// When a PDF translation completes, refresh paper data so the new
 		// attachment appears in the library list and reader toolbars.
-		const unlistenPdfComplete = listen("pdf-translation-complete", () => {
+		const unlistenPdfComplete = listen<{
+			paperId: string;
+			paperTitle: string;
+			outputFilename: string;
+		}>("pdf-translation-complete", (event) => {
 			fetchPapers();
+			setPdfNotice(event.payload);
 		});
 		// When the background filesystem scanner detects changes (e.g. AI agent
 		// wrote a file, manual copy, etc.), refresh the library view.
@@ -272,6 +296,7 @@ export default function App() {
 		});
 		return () => {
 			unlistenSaved.then((fn) => fn());
+			unlistenCli.then((fn) => fn());
 			unlistenUpdated.then((fn) => fn());
 			unlistenPdfComplete.then((fn) => fn());
 			unlistenLibChanged.then((fn) => fn());
@@ -360,7 +385,10 @@ export default function App() {
 							className="absolute inset-0"
 							style={{ display: activeTabId === tab.id ? "flex" : "none" }}
 						>
-							<StandaloneNoteEditor paperId={tab.paperId ?? ""} tabId={tab.id} />
+							<StandaloneNoteEditor
+								paperId={tab.paperId ?? ""}
+								tabId={tab.id}
+							/>
 						</div>
 					);
 				})}
@@ -377,7 +405,7 @@ export default function App() {
 							<Webview
 								url={tab.url ?? ""}
 								feedItem={tab.feedItem}
-								isActive={activeTabId === tab.id}
+								isActive={activeTabId === tab.id && !paletteOpen}
 							/>
 						</div>
 					);
@@ -386,6 +414,46 @@ export default function App() {
 
 			<FileDropZone />
 			<BackgroundTaskPanel />
+			<CommandPalette />
+			{pdfNotice && (
+				<aside className="zoro-pdf-notice" aria-live="polite">
+					<div className="min-w-0">
+						<div className="text-sm font-medium">
+							{t("desktop.translationComplete")}
+						</div>
+						<div
+							className="truncate text-xs text-muted-foreground"
+							title={pdfNotice.paperTitle}
+						>
+							{pdfNotice.paperTitle}
+						</div>
+					</div>
+					<button
+						className="text-xs font-medium text-primary hover:underline shrink-0"
+						type="button"
+						onClick={() => {
+							useTabStore.getState().openTab({
+								type: "reader",
+								paperId: pdfNotice.paperId,
+								title: pdfNotice.paperTitle,
+								readerMode: "pdf",
+								pdfFilename: pdfNotice.outputFilename,
+							});
+							setPdfNotice(null);
+						}}
+					>
+						{t("desktop.openTranslation")}
+					</button>
+					<button
+						className="text-xs text-muted-foreground shrink-0"
+						type="button"
+						onClick={() => setPdfNotice(null)}
+						aria-label={t("desktop.dismiss")}
+					>
+						×
+					</button>
+				</aside>
+			)}
 			{metadataSearchPaperId && <MetadataSearchDialog />}
 			{debugMode && <LogPanel />}
 			{showOnboarding && (
@@ -425,6 +493,11 @@ export default function App() {
 							</svg>
 						</button>
 					</div>
+					{updateError && (
+						<p role="alert" className="text-xs text-destructive">
+							{updateError}
+						</p>
+					)}
 					<div className="flex items-center gap-2">
 						<button
 							type="button"

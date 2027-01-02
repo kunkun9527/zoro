@@ -1,46 +1,74 @@
+import {
+	AdvancedDetails,
+	DesktopSelect,
+	SegmentedControl,
+	Switch,
+} from "@/components/ui/desktop-controls";
 // Copyright (c) 2026 Ruihang Li and the Zoro Team
 // Licensed under the AGPL-3.0 license.
 // See LICENSE file in the project root for full license information.
 
-import { VirtualRows } from "@/components/ui/virtual-rows";
-import { RevisionFence } from "@/lib/revisionFence";
+import { KeyboardShortcutsSettings } from "@/components/KeyboardShortcutsSettings";
+import { ZoteroImportDialog } from "@/components/library/ZoteroImportDialog";
 import { ResearchSettings } from "@/components/research/ResearchSettings";
 import { ZoteroSyncSettings } from "@/components/research/ZoteroSyncSettings";
-import { ZoteroImportDialog } from "@/components/library/ZoteroImportDialog";
-import { KeyboardShortcutsSettings } from "@/components/KeyboardShortcutsSettings";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Separator } from "@/components/ui/separator";
+import { VirtualRows } from "@/components/ui/virtual-rows";
 import * as commands from "@/lib/commands";
 import type {
 	AiConfigResponse,
 	AiProviderResponse,
 	GlossaryTermResponse,
-	McpStatusResponse,
 	StorageInfoResponse,
 	SyncConfig,
 	SyncStatus,
 } from "@/lib/commands";
+import { emptyModelOverrides } from "@/lib/desktopPreferences";
 import { supportedLanguages } from "@/lib/i18n";
 import type { SupportedLanguage } from "@/lib/i18n";
 import { logger } from "@/lib/logger";
+import { getAllAvailableTabs, getTabLabel } from "@/lib/readerTabs";
+import { RevisionFence } from "@/lib/revisionFence";
 import { cn, confirmAction } from "@/lib/utils";
 import { createPluginSDK } from "@/plugins/PluginManager";
 import { usePluginStore } from "@/plugins/pluginStore";
 import { useAcpProxyStore } from "@/stores/acpProxyStore";
 import { useLabStore } from "@/stores/labStore";
 import { useLibraryStore } from "@/stores/libraryStore";
+import {
+	PRESET_COLORS,
+	type PromptIndicator,
+	type QuickPrompt,
+	useQuickPromptStore,
+} from "@/stores/quickPromptStore";
+import { useTabStore } from "@/stores/tabStore";
 import { useTranslationStore } from "@/stores/translationStore";
 import { useUiStore } from "@/stores/uiStore";
 import type {
+	BilingualLayout,
 	CitationPreviewMode,
 	HtmlReaderFontFamily,
-	BilingualLayout,
 	Theme,
 } from "@/stores/uiStore";
-import { useTabStore } from "@/stores/tabStore";
-import { getTabLabel, getAllAvailableTabs } from "@/lib/readerTabs";
+import {
+	DndContext,
+	type DragEndEvent,
+	KeyboardSensor,
+	PointerSensor,
+	closestCenter,
+	useSensor,
+	useSensors,
+} from "@dnd-kit/core";
+import {
+	SortableContext,
+	sortableKeyboardCoordinates,
+	useSortable,
+	verticalListSortingStrategy,
+} from "@dnd-kit/sortable";
+import { CSS } from "@dnd-kit/utilities";
 import { listen } from "@tauri-apps/api/event";
 import {
 	AlertCircle,
@@ -70,7 +98,6 @@ import {
 	Monitor,
 	Moon,
 	Pencil,
-	Play,
 	Plus,
 	Puzzle,
 	RefreshCw,
@@ -78,7 +105,6 @@ import {
 	Rss,
 	Search,
 	SlidersHorizontal,
-	Square,
 	Star,
 	Sun,
 	Terminal,
@@ -86,37 +112,33 @@ import {
 	X,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
-import {
-	useQuickPromptStore,
-	PRESET_COLORS,
-	type QuickPrompt,
-	type PromptIndicator,
-} from "@/stores/quickPromptStore";
-import {
-	DndContext,
-	closestCenter,
-	KeyboardSensor,
-	PointerSensor,
-	useSensor,
-	useSensors,
-	type DragEndEvent,
-} from "@dnd-kit/core";
-import {
-	SortableContext,
-	sortableKeyboardCoordinates,
-	useSortable,
-	verticalListSortingStrategy,
-} from "@dnd-kit/sortable";
-import { CSS } from "@dnd-kit/utilities";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { version as appVersion } from "../../package.json";
+
+function AdvancedModeButton() {
+	const { t } = useTranslation();
+	const enabled = useUiStore((s) => s.advancedSettings);
+	const change = useUiStore((s) => s.setAdvancedSettings);
+	return (
+		<Button
+			className="ml-auto"
+			variant={enabled ? "secondary" : "ghost"}
+			size="sm"
+			aria-pressed={enabled}
+			onClick={() => change(!enabled)}
+		>
+			<SlidersHorizontal className="h-3.5 w-3.5 mr-1.5" />
+			{t("desktop.advancedMode")}
+		</Button>
+	);
+}
 
 type SettingsSection =
 	| "ai-general"
 	| "ai-chat"
 	| "ai-translation"
 	| "ai-pdf-translation"
-	| "ai-mcp"
 	| "ai-cli"
 	| "ai-lab"
 	| "general"
@@ -148,7 +170,6 @@ const NAV_GROUPS: NavGroup[] = [
 				labelKey: "settings.navPdfTranslation",
 				icon: FileText,
 			},
-			{ id: "ai-mcp", labelKey: "settings.navMcpServer", icon: Terminal },
 			{ id: "ai-cli", labelKey: "settings.navCli", icon: Terminal },
 			{ id: "ai-lab", labelKey: "settings.navLab", icon: FlaskConical },
 		],
@@ -256,18 +277,53 @@ function GlossarySection({
 		}
 	}, [aiConfig?.nativeLang, loadTerms]);
 
-	const activeTerms = useMemo(() => terms.filter((term) => term.occurrenceCount >= glossaryThreshold || term.source === "manual"), [terms, glossaryThreshold]);
-	const candidateTerms = useMemo(() => terms.filter((term) => term.occurrenceCount < glossaryThreshold && term.source !== "manual"), [terms, glossaryThreshold]);
-	const filterBySearch = useCallback((list: GlossaryTermResponse[]) => {
-		const q = searchQuery.toLowerCase();
-		return !q.trim() ? list : list.filter((term) => term.sourceTerm.toLowerCase().includes(q) || term.translatedTerm.toLowerCase().includes(q));
-	}, [searchQuery]);
-	const filteredActive = useMemo(() => filterBySearch(activeTerms), [filterBySearch, activeTerms]);
-	const filteredCandidates = useMemo(() => filterBySearch(candidateTerms), [filterBySearch, candidateTerms]);
+	const activeTerms = useMemo(
+		() =>
+			terms.filter(
+				(term) =>
+					term.occurrenceCount >= glossaryThreshold || term.source === "manual",
+			),
+		[terms, glossaryThreshold],
+	);
+	const candidateTerms = useMemo(
+		() =>
+			terms.filter(
+				(term) =>
+					term.occurrenceCount < glossaryThreshold && term.source !== "manual",
+			),
+		[terms, glossaryThreshold],
+	);
+	const filterBySearch = useCallback(
+		(list: GlossaryTermResponse[]) => {
+			const q = searchQuery.toLowerCase();
+			return !q.trim()
+				? list
+				: list.filter(
+						(term) =>
+							term.sourceTerm.toLowerCase().includes(q) ||
+							term.translatedTerm.toLowerCase().includes(q),
+					);
+		},
+		[searchQuery],
+	);
+	const filteredActive = useMemo(
+		() => filterBySearch(activeTerms),
+		[filterBySearch, activeTerms],
+	);
+	const filteredCandidates = useMemo(
+		() => filterBySearch(candidateTerms),
+		[filterBySearch, candidateTerms],
+	);
 	const activeViewport = useRef<HTMLDivElement>(null);
 	const candidateViewport = useRef<HTMLDivElement>(null);
-	const activeKey = useCallback((i:number)=>filteredActive[i].id,[filteredActive]);
-	const candidateKey = useCallback((i:number)=>filteredCandidates[i].id,[filteredCandidates]);
+	const activeKey = useCallback(
+		(i: number) => filteredActive[i].id,
+		[filteredActive],
+	);
+	const candidateKey = useCallback(
+		(i: number) => filteredCandidates[i].id,
+		[filteredCandidates],
+	);
 
 	const handleAdd = async () => {
 		if (!addSource.trim() || !addTranslated.trim()) return;
@@ -451,9 +507,12 @@ function GlossarySection({
 			</p>
 
 			<div className="flex items-center gap-4">
-				<label className="flex items-center gap-2 text-sm cursor-pointer">
-					<input
-						type="checkbox"
+				<label
+					className="flex items-center gap-2 text-sm cursor-pointer"
+					htmlFor="zoro-settings-control-1"
+				>
+					<Switch
+						id="zoro-settings-control-1"
 						checked={glossaryEnabled}
 						onChange={(e) => {
 							setGlossaryEnabled(e.target.checked);
@@ -550,8 +609,14 @@ function GlossarySection({
 							</p>
 						)}
 						<div className="max-h-[280px] overflow-y-auto" ref={activeViewport}>
-                            <VirtualRows count={filteredActive.length} getKey={activeKey} estimate={37} scrollRef={activeViewport} renderRow={(i)=>renderTermRow({term:filteredActive[i]})}/>
-                        </div>
+							<VirtualRows
+								count={filteredActive.length}
+								getKey={activeKey}
+								estimate={37}
+								scrollRef={activeViewport}
+								renderRow={(i) => renderTermRow({ term: filteredActive[i] })}
+							/>
+						</div>
 					</div>
 
 					{/* Candidates (collapsed by default) */}
@@ -573,9 +638,23 @@ function GlossarySection({
 								</span>
 							</button>
 							{showCandidates && (
-								<div className="max-h-[200px] overflow-y-auto" ref={candidateViewport}>
-                                    <VirtualRows count={filteredCandidates.length} getKey={candidateKey} estimate={37} scrollRef={candidateViewport} renderRow={(i)=>renderTermRow({term:filteredCandidates[i],showPromote:true})}/>
-                                </div>
+								<div
+									className="max-h-[200px] overflow-y-auto"
+									ref={candidateViewport}
+								>
+									<VirtualRows
+										count={filteredCandidates.length}
+										getKey={candidateKey}
+										estimate={37}
+										scrollRef={candidateViewport}
+										renderRow={(i) =>
+											renderTermRow({
+												term: filteredCandidates[i],
+												showPromote: true,
+											})
+										}
+									/>
+								</div>
 							)}
 						</div>
 					)}
@@ -617,13 +696,19 @@ export function Settings() {
 		s.tabs.find((tab) => tab.id === "settings"),
 	);
 	const [section, setSection] = useState<SettingsSection>(
-		(settingsTab?.settingsSection as SettingsSection) || "ai-general",
+		settingsTab?.settingsSection === "ai-mcp"
+			? "ai-cli"
+			: settingsTab?.settingsSection || "ai-general",
 	);
 
 	// When the settingsSection on the tab changes (e.g. reader opens settings to a specific section), sync it
 	useEffect(() => {
 		if (settingsTab?.settingsSection) {
-			setSection(settingsTab.settingsSection as SettingsSection);
+			setSection(
+				settingsTab.settingsSection === "ai-mcp"
+					? "ai-cli"
+					: settingsTab.settingsSection,
+			);
 		}
 	}, [settingsTab?.settingsSection]);
 
@@ -678,7 +763,13 @@ export function Settings() {
 	const setShowBackgroundTasks = useUiStore((s) => s.setShowBackgroundTasks);
 
 	// Log persistence config
-	const [logToFile, setLogToFile] = useState(false);
+	const [logToFile, setLogToFile] = useState(true);
+	const [closeToTray, setCloseToTray] = useState<boolean | null>(null);
+	const [traySaving, setTraySaving] = useState(false);
+	const [trayError, setTrayError] = useState("");
+	const [resettingModels, setResettingModels] = useState(false);
+	const [resetModelStatus, setResetModelStatus] = useState("");
+	const aiSaveQueue = useRef<Promise<void>>(Promise.resolve());
 	const [logRetentionDays, setLogRetentionDays] = useState(7);
 	const [logConfigLoaded, setLogConfigLoaded] = useState(false);
 
@@ -692,13 +783,11 @@ export function Settings() {
 	const aiSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 	const pdfSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 	const chatSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-	const mcpSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 	const retentionSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
 		null,
 	);
 	const aiConfigLoadedRef = useRef(false);
 	const chatConfigLoadedRef = useRef(false);
-	const mcpConfigLoadedRef = useRef(false);
 	const storageInfoLoadedRef = useRef(false);
 	const pdfConfigLoadedRef = useRef(false);
 	const [pdfHydrated, setPdfHydrated] = useState(false);
@@ -723,7 +812,9 @@ export function Settings() {
 	const [htmlFetchDelaySecs, setHtmlFetchDelaySecs] = useState(3);
 	const [htmlFetchConfigLoaded, setHtmlFetchConfigLoaded] = useState(false);
 	const [fetchAllMissingLoading, setFetchAllMissingLoading] = useState(false);
-	const [fetchAllMissingResult, setFetchAllMissingResult] = useState<number | null>(null);
+	const [fetchAllMissingResult, setFetchAllMissingResult] = useState<
+		number | null
+	>(null);
 
 	const theme = useUiStore((s) => s.theme);
 	const setTheme = useUiStore((s) => s.setTheme);
@@ -889,13 +980,6 @@ export function Settings() {
 	);
 	const [chatActivePreset, setChatActivePreset] = useState("");
 	const [chatConfirmToolCalls, setChatConfirmToolCalls] = useState(true);
-
-	// MCP Server state
-	const [mcpStatus, setMcpStatus] = useState<McpStatusResponse | null>(null);
-	const [mcpPort, setMcpPort] = useState(23121);
-	const [mcpTransport, setMcpTransport] = useState("http");
-	const [, setMcpSaving] = useState(false);
-	const [mcpStarting, setMcpStarting] = useState(false);
 
 	// CLI state
 	const [cliStatus, setCliStatus] = useState<commands.CliStatusResponse | null>(
@@ -1085,18 +1169,6 @@ export function Settings() {
 		}
 	}, []);
 
-	const loadMcpStatus = useCallback(async () => {
-		try {
-			const status = await commands.getMcpStatus();
-			setMcpStatus(status);
-			setMcpPort(status.port);
-			setMcpTransport(status.transport);
-			mcpConfigLoadedRef.current = true;
-		} catch (err) {
-			logger.error("settings", "Failed to load MCP status", err);
-		}
-	}, []);
-
 	const loadCliStatus = useCallback(async () => {
 		try {
 			const status = await commands.checkCliInstalled();
@@ -1114,11 +1186,15 @@ export function Settings() {
 				logger.error("settings", "Failed to get connector status", e),
 			);
 		commands
+			.getCloseToTray()
+			.then(setCloseToTray)
+			.catch((e: unknown) => setTrayError(String(e)));
+		commands
 			.getLogConfig()
 			.then((cfg) => {
-			setLogToFile(cfg.logToFile);
-			setLogRetentionDays(cfg.logRetentionDays);
-			setLogConfigLoaded(true);
+				setLogToFile(cfg.logToFile);
+				setLogRetentionDays(cfg.logRetentionDays);
+				setLogConfigLoaded(true);
 			})
 			.catch((e: unknown) =>
 				logger.error("settings", "Failed to load log config", e),
@@ -1126,10 +1202,10 @@ export function Settings() {
 		commands
 			.getProxyConfig()
 			.then((cfg) => {
-			setProxyEnabled(cfg.enabled);
-			setProxyUrl(cfg.url);
-			setProxyNoProxy(cfg.noProxy);
-			setProxyConfigLoaded(true);
+				setProxyEnabled(cfg.enabled);
+				setProxyUrl(cfg.url);
+				setProxyNoProxy(cfg.noProxy);
+				setProxyConfigLoaded(true);
 			})
 			.catch((e: unknown) =>
 				logger.error("settings", "Failed to load proxy config", e),
@@ -1137,10 +1213,10 @@ export function Settings() {
 		commands
 			.getHtmlFetchConfig()
 			.then((cfg) => {
-			setAutoFetchArxivHtml(cfg.autoFetchArxivHtml);
-			setHtmlFetchConcurrency(cfg.htmlFetchConcurrency);
-			setHtmlFetchDelaySecs(cfg.htmlFetchDelaySecs);
-			setHtmlFetchConfigLoaded(true);
+				setAutoFetchArxivHtml(cfg.autoFetchArxivHtml);
+				setHtmlFetchConcurrency(cfg.htmlFetchConcurrency);
+				setHtmlFetchDelaySecs(cfg.htmlFetchDelaySecs);
+				setHtmlFetchConfigLoaded(true);
 			})
 			.catch((e: unknown) =>
 				logger.error("settings", "Failed to load HTML fetch config", e),
@@ -1150,7 +1226,6 @@ export function Settings() {
 		fetchSyncStatus();
 		loadAiConfig();
 		loadChatConfig();
-		loadMcpStatus();
 		loadCliStatus();
 		fetchCollections();
 		fetchTags();
@@ -1176,7 +1251,6 @@ export function Settings() {
 		fetchSyncStatus,
 		loadAiConfig,
 		loadChatConfig,
-		loadMcpStatus,
 		fetchCollections,
 		fetchTags,
 	]);
@@ -1190,7 +1264,7 @@ export function Settings() {
 				// Initialize lab store on mount
 				await labInitialize();
 			} catch (err) {
-			logger.error("settings", "Failed to initialize lab store", err);
+				logger.error("settings", "Failed to initialize lab store", err);
 			}
 		};
 		syncLabProxy();
@@ -1610,113 +1684,148 @@ export function Settings() {
 		}
 	};
 
-	const handleAiSave = async () => {
-		setAiSaving(true);
-		try {
-			// All user-configured providers (exclude internal lab providers and __main__)
-			const userProviders = aiProviders.filter(
-				(p) => p.id !== "__main__" && p.id !== "__acp_proxy__" && !p.id.startsWith("__lab_"),
-			);
+	const handleAiSave = async (propagateError = false) => {
+		const save = async () => {
+			setAiSaving(true);
+			try {
+				// All user-configured providers (exclude internal lab providers and __main__)
+				const userProviders = aiProviders.filter(
+					(p) =>
+						p.id !== "__main__" &&
+						p.id !== "__acp_proxy__" &&
+						!p.id.startsWith("__lab_"),
+				);
 
-			// __main__ provider holds the primary (fallback) base_url and api_key.
-			// The backend's resolve_for_model() will override these when the global
-			// default model belongs to a different provider.
-			const mainP = aiProviders.find((p) => p.id === "__main__");
+				// __main__ provider holds the primary (fallback) base_url and api_key.
+				// The backend's resolve_for_model() will override these when the global
+				// default model belongs to a different provider.
+				const mainP = aiProviders.find((p) => p.id === "__main__");
 
-			// Fetch lab proxy models from /v1/models endpoint (same as regular providers)
-			let labProxyModels: string[] = [];
-			if (labEnabled && labProxyStatus?.running) {
-				try {
-					const proxyBaseUrl = `http://127.0.0.1:${labProxyStatus.port}/v1`;
-					const resp = await commands.httpProxyGet(
-						`${proxyBaseUrl}/models`,
-						{},
-					);
-					if (resp.status >= 200 && resp.status < 300) {
-						const json = JSON.parse(resp.body);
-						if (Array.isArray(json.data)) {
-							labProxyModels = json.data
-								.map((m: { id?: string }) => m.id ?? "")
-								.filter(Boolean);
+				// Fetch lab proxy models from /v1/models endpoint (same as regular providers)
+				let labProxyModels: string[] = [];
+				if (labEnabled && labProxyStatus?.running) {
+					try {
+						const proxyBaseUrl = `http://127.0.0.1:${labProxyStatus.port}/v1`;
+						const resp = await commands.httpProxyGet(
+							`${proxyBaseUrl}/models`,
+							{},
+						);
+						if (resp.status >= 200 && resp.status < 300) {
+							const json = JSON.parse(resp.body);
+							if (Array.isArray(json.data)) {
+								labProxyModels = json.data
+									.map((m: { id?: string }) => m.id ?? "")
+									.filter(Boolean);
+							}
 						}
+					} catch (fetchErr) {
+						logger.warn(
+							"settings",
+							"Failed to fetch proxy models during save",
+							fetchErr,
+						);
 					}
-				} catch (fetchErr) {
-					logger.warn(
-						"settings",
-						"Failed to fetch proxy models during save",
-						fetchErr,
-					);
 				}
-			}
 
-			await commands.updateAiConfig({
-				provider: "",
-				baseUrl: mainP?.baseUrl || "",
-				apiKey: mainP ? pendingProviderKeys[mainP.id] || undefined : undefined,
-				model: globalDefaultModel || "",
-				nativeLang:
-					aiNativeLang === "__custom__" ? customNativeLang : aiNativeLang,
-				autoTranslate: aiAutoTranslate,
-				htmlConcurrency: htmlConcurrency,
-				translationPrompts: {
-					titleSystem: promptTitleSystem,
-					titleUser: promptTitleUser,
-					abstractSystem: promptAbstractSystem,
-					abstractUser: promptAbstractUser,
-				},
-				providers: [
-					// Persist __main__ provider's models list so it survives
-					// global default model changes (the models array is independent
-					// of config.ai.model which only stores the global default).
-					...(mainP
-						? [
-								{
-									id: mainP.id,
-									name: mainP.name,
-									baseUrl: mainP.baseUrl,
-									apiKey: pendingProviderKeys[mainP.id] || undefined,
-									models: mainP.models,
-									format: mainP.format,
-									headers: mainP.headers,
-								},
-							]
-						: []),
-					// All user-configured providers (treated equally)
-					...userProviders.map((p) => ({
-						id: p.id,
-						name: p.name,
-						baseUrl: p.baseUrl,
-						apiKey: pendingProviderKeys[p.id] || undefined,
-						models: p.models,
-						format: p.format,
-						headers: p.headers,
-					})),
-					// Auto-inject lab proxy provider (when lab is enabled and proxy is running)
-					...(labEnabled && labProxyStatus?.running && labProxyModels.length > 0
-						? [
-								{
-									id: "__lab_proxy__",
-									name: "Lab LLM Proxy 🧑‍🔬",
-									baseUrl: `http://127.0.0.1:${labProxyStatus.port}/v1`,
-									apiKey: "",
-									models: labProxyModels,
-								},
-							]
-						: []),
-				],
-				taskModelDefaults: {
-					quickTranslation: taskQuickModel,
-					normalTranslation: taskNormalModel,
-					heavyTranslation: taskHeavyModel,
-					glossaryExtraction: taskGlossaryModel,
-				},
-			});
+				await commands.updateAiConfig({
+					provider: "",
+					baseUrl: mainP?.baseUrl || "",
+					apiKey: mainP
+						? pendingProviderKeys[mainP.id] || undefined
+						: undefined,
+					model: globalDefaultModel || "",
+					nativeLang:
+						aiNativeLang === "__custom__" ? customNativeLang : aiNativeLang,
+					autoTranslate: aiAutoTranslate,
+					htmlConcurrency: htmlConcurrency,
+					translationPrompts: {
+						titleSystem: promptTitleSystem,
+						titleUser: promptTitleUser,
+						abstractSystem: promptAbstractSystem,
+						abstractUser: promptAbstractUser,
+					},
+					providers: [
+						// Persist __main__ provider's models list so it survives
+						// global default model changes (the models array is independent
+						// of config.ai.model which only stores the global default).
+						...(mainP
+							? [
+									{
+										id: mainP.id,
+										name: mainP.name,
+										baseUrl: mainP.baseUrl,
+										apiKey: pendingProviderKeys[mainP.id] || undefined,
+										models: mainP.models,
+										format: mainP.format,
+										headers: mainP.headers,
+									},
+								]
+							: []),
+						// All user-configured providers (treated equally)
+						...userProviders.map((p) => ({
+							id: p.id,
+							name: p.name,
+							baseUrl: p.baseUrl,
+							apiKey: pendingProviderKeys[p.id] || undefined,
+							models: p.models,
+							format: p.format,
+							headers: p.headers,
+						})),
+						// Auto-inject lab proxy provider (when lab is enabled and proxy is running)
+						...(labEnabled &&
+						labProxyStatus?.running &&
+						labProxyModels.length > 0
+							? [
+									{
+										id: "__lab_proxy__",
+										name: "Lab LLM Proxy 🧑‍🔬",
+										baseUrl: `http://127.0.0.1:${labProxyStatus.port}/v1`,
+										apiKey: "",
+										models: labProxyModels,
+									},
+								]
+							: []),
+					],
+					taskModelDefaults: {
+						quickTranslation: taskQuickModel,
+						normalTranslation: taskNormalModel,
+						heavyTranslation: taskHeavyModel,
+						glossaryExtraction: taskGlossaryModel,
+					},
+				});
+				await loadAiConfig();
+				await fetchAiConfig(); // Refresh the global store
+			} catch (err) {
+				logger.error("settings", "Failed to save AI config", err);
+				if (propagateError) throw err;
+			} finally {
+				setAiSaving(false);
+			}
+		};
+		aiSaveQueue.current = aiSaveQueue.current.then(save, save);
+		await aiSaveQueue.current;
+	};
+	const resetModels = async () => {
+		if (resettingModels) return;
+		setResettingModels(true);
+		setResetModelStatus("");
+		if (aiSaveTimerRef.current) clearTimeout(aiSaveTimerRef.current);
+		try {
+			// Flush debounced non-model edits first; a reset must never discard them.
+			await handleAiSave(true);
+			await commands.clearModelOverrides();
+			const empty = emptyModelOverrides();
+			setTaskQuickModel(empty.quickTranslation);
+			setTaskNormalModel(empty.normalTranslation);
+			setTaskHeavyModel(empty.heavyTranslation);
+			setTaskGlossaryModel(empty.glossaryExtraction);
 			await loadAiConfig();
-			await fetchAiConfig(); // Refresh the global store
-		} catch (err) {
-			logger.error("settings", "Failed to save AI config", err);
+			await fetchAiConfig();
+			setResetModelStatus(t("research.saved"));
+		} catch (e) {
+			setResetModelStatus(String(e));
 		} finally {
-			setAiSaving(false);
+			setResettingModels(false);
 		}
 	};
 
@@ -1780,13 +1889,13 @@ export function Settings() {
 		const revision = pdfFence.current.current;
 		if (revision === pdfFence.current.saved) return;
 		const payload = {
-					enabled: pdfEnabled,
-					babeldocCommand: pdfBabeldocCmd,
-					useAiConfig: pdfUseAiConfig,
-					customApiKey: pdfCustomApiKey || undefined,
-					customBaseUrl: pdfCustomBaseUrl,
-					customModel: pdfCustomModel,
-					qps: pdfQps,
+			enabled: pdfEnabled,
+			babeldocCommand: pdfBabeldocCmd,
+			useAiConfig: pdfUseAiConfig,
+			customApiKey: pdfCustomApiKey || undefined,
+			customBaseUrl: pdfCustomBaseUrl,
+			customModel: pdfCustomModel,
+			qps: pdfQps,
 			extraArgs: pdfArgsEdited.current ? pdfExtraArgs : undefined,
 		};
 		const save = async () => {
@@ -1795,37 +1904,32 @@ export function Settings() {
 				await commands.updateAiConfig({ pdfTranslation: payload });
 				if (pdfFence.current.ack(revision)) {
 					pdfArgsEdited.current = false;
-			setPdfCustomApiKey("");
-			await fetchAiConfig();
+					setPdfCustomApiKey("");
+					await fetchAiConfig();
 				}
-		} catch (err) {
-			logger.error("settings", "Failed to save PDF translation config", err);
-		} finally {
-			setPdfSaving(false);
-		}
+			} catch (err) {
+				logger.error("settings", "Failed to save PDF translation config", err);
+			} finally {
+				setPdfSaving(false);
+			}
 		};
 		pdfSaveQueue.current = pdfSaveQueue.current.then(save, save);
 		await pdfSaveQueue.current;
-	}, [pdfEnabled, pdfBabeldocCmd, pdfUseAiConfig, pdfCustomApiKey, pdfCustomBaseUrl, pdfCustomModel, pdfQps, pdfExtraArgs, fetchAiConfig]);
-
-	const handleMcpSave = async () => {
-		setMcpSaving(true);
-		try {
-			const status = await commands.updateMcpConfig({
-				transport: mcpTransport,
-				port: mcpPort,
-			});
-			setMcpStatus(status);
-		} catch (err) {
-			logger.error("settings", "Failed to save MCP config", err);
-		} finally {
-			setMcpSaving(false);
-		}
-	};
+	}, [
+		pdfEnabled,
+		pdfBabeldocCmd,
+		pdfUseAiConfig,
+		pdfCustomApiKey,
+		pdfCustomBaseUrl,
+		pdfCustomModel,
+		pdfQps,
+		pdfExtraArgs,
+		fetchAiConfig,
+	]);
 
 	// Auto-save: AI General + Translation (debounce 1500ms)
 	useEffect(() => {
-		if (!aiConfigLoadedRef.current) return;
+		if (!aiConfigLoadedRef.current || resettingModels) return;
 		if (aiSaveTimerRef.current) clearTimeout(aiSaveTimerRef.current);
 		aiSaveTimerRef.current = setTimeout(() => {
 			handleAiSave();
@@ -1834,6 +1938,7 @@ export function Settings() {
 			if (aiSaveTimerRef.current) clearTimeout(aiSaveTimerRef.current);
 		};
 	}, [
+		resettingModels,
 		aiNativeLang,
 		customNativeLang,
 		aiAutoTranslate,
@@ -1884,87 +1989,19 @@ export function Settings() {
 		};
 	}, [chatActivePreset, chatConfirmToolCalls, chatPresets]);
 
-	// Auto-save: MCP (debounce 1500ms)
-	useEffect(() => {
-		if (!mcpConfigLoadedRef.current) return;
-		if (mcpSaveTimerRef.current) clearTimeout(mcpSaveTimerRef.current);
-		mcpSaveTimerRef.current = setTimeout(() => {
-			handleMcpSave();
-		}, 1500);
-		return () => {
-			if (mcpSaveTimerRef.current) clearTimeout(mcpSaveTimerRef.current);
-		};
-	}, [mcpTransport, mcpPort]);
-
 	// Auto-save: Storage retention (debounce 1500ms)
 	useEffect(() => {
 		if (!storageInfoLoadedRef.current) return;
-		if (retentionSaveTimerRef.current) clearTimeout(retentionSaveTimerRef.current);
+		if (retentionSaveTimerRef.current)
+			clearTimeout(retentionSaveTimerRef.current);
 		retentionSaveTimerRef.current = setTimeout(() => {
 			handleRetentionSave();
 		}, 1500);
 		return () => {
-			if (retentionSaveTimerRef.current) clearTimeout(retentionSaveTimerRef.current);
+			if (retentionSaveTimerRef.current)
+				clearTimeout(retentionSaveTimerRef.current);
 		};
 	}, [retentionDays]);
-
-	const handleMcpToggle = async (enabled: boolean) => {
-		setMcpStarting(true);
-		try {
-			await commands.updateMcpConfig({
-				enabled,
-				transport: mcpTransport,
-				port: mcpPort,
-			});
-			if (enabled) {
-				const status = await commands.startMcpServer();
-				setMcpStatus(status);
-			} else {
-				const status = await commands.stopMcpServer();
-				setMcpStatus(status);
-			}
-		} catch (err) {
-			logger.error("settings", "Failed to toggle MCP server", err);
-		} finally {
-			setMcpStarting(false);
-		}
-	};
-
-	const handleMcpStart = async () => {
-		setMcpStarting(true);
-		try {
-			const status = await commands.startMcpServer();
-			setMcpStatus(status);
-		} catch (err) {
-			logger.error("settings", "Failed to start MCP server", err);
-		} finally {
-			setMcpStarting(false);
-		}
-	};
-
-	const handleMcpStop = async () => {
-		setMcpStarting(true);
-		try {
-			const status = await commands.stopMcpServer();
-			setMcpStatus(status);
-		} catch (err) {
-			logger.error("settings", "Failed to stop MCP server", err);
-		} finally {
-			setMcpStarting(false);
-		}
-	};
-
-	const handleMcpRestart = async () => {
-		setMcpStarting(true);
-		try {
-			const status = await commands.restartMcpServer();
-			setMcpStatus(status);
-		} catch (err) {
-			logger.error("settings", "Failed to restart MCP server", err);
-		} finally {
-			setMcpStarting(false);
-		}
-	};
 
 	const handleInstallCli = async () => {
 		setCliLoading(true);
@@ -2058,9 +2095,9 @@ export function Settings() {
 	);
 
 	return (
-		<div className="flex h-full w-full">
+		<div className="zoro-settings-shell flex h-full w-full">
 			{/* Left sidebar nav */}
-			<nav className="w-48 shrink-0 border-r bg-muted/30 p-3 space-y-3 select-none overflow-y-auto">
+			<nav className="w-52 shrink-0 border-r bg-sidebar p-3 space-y-3 select-none overflow-y-auto">
 				{dynamicNavGroups.map((group) => (
 					<div key={group.groupLabelKey} className="space-y-0.5">
 						<p className="px-2 pb-1 text-xs font-semibold text-muted-foreground uppercase tracking-wider">
@@ -2074,7 +2111,7 @@ export function Settings() {
 								className={cn(
 									"flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-sm transition-colors",
 									section === item.id
-										? "bg-primary text-primary-foreground"
+										? "bg-accent text-primary font-medium"
 										: "text-muted-foreground hover:bg-accent hover:text-foreground",
 								)}
 							>
@@ -2099,6 +2136,7 @@ export function Settings() {
 						)}
 						{t(activeNav.labelKey)}
 					</h2>
+					<AdvancedModeButton />
 				</header>
 
 				<ScrollArea className="flex-1">
@@ -2106,28 +2144,32 @@ export function Settings() {
 						{section === "general" && (
 							<div className="grid grid-cols-1 lg:grid-cols-2 2xl:grid-cols-3 gap-4 items-start">
 								{/* Appearance */}
-								<div className="rounded-lg border bg-card/50 p-4 space-y-1.5">
+								<div className="zoro-settings-card p-4 space-y-1.5">
 									<p className="text-xs font-medium">
 										{t("settings.appearance")}
 									</p>
-									<div className="flex gap-1">
-										{THEME_OPTIONS.map((opt) => (
-											<button
-												key={opt.value}
-												type="button"
-												onClick={() => setTheme(opt.value)}
-												className={cn(
-													"flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs transition-colors",
-													theme === opt.value
-														? "border-primary bg-primary/10 text-primary"
-														: "border-border text-muted-foreground hover:bg-accent hover:text-foreground",
-												)}
-											>
-												<opt.icon className="h-3.5 w-3.5" />
-												{t(opt.labelKey)}
-											</button>
-										))}
-									</div>
+									<SegmentedControl
+										value={theme}
+										onChange={setTheme}
+										label={t("settings.appearance")}
+										options={[...THEME_OPTIONS]
+											.sort((a, b) =>
+												a.value === "system"
+													? -1
+													: b.value === "system"
+														? 1
+														: 0,
+											)
+											.map((opt) => ({
+												value: opt.value,
+												label: (
+													<>
+														<opt.icon className="h-3.5 w-3.5 shrink-0" />
+														<span>{t(opt.labelKey)}</span>
+													</>
+												),
+											}))}
+									/>
 									{/* Language selector */}
 									<div className="mt-3">
 										<label
@@ -2136,7 +2178,7 @@ export function Settings() {
 										>
 											{t("settings.language")}
 										</label>
-										<select
+										<DesktopSelect
 											id="ui-language"
 											value={language}
 											onChange={(e) =>
@@ -2149,7 +2191,7 @@ export function Settings() {
 													{lang.label}
 												</option>
 											))}
-										</select>
+										</DesktopSelect>
 										<p className="text-[11px] text-muted-foreground mt-1">
 											{t("settings.languageDescription")}
 										</p>
@@ -2206,7 +2248,7 @@ export function Settings() {
 								</div>
 
 								{/* Startup defaults */}
-								<div className="rounded-lg border bg-card/50 p-4 space-y-3">
+								<div className="zoro-settings-card p-4 space-y-3">
 									<p className="text-xs font-medium">
 										{t("settings.startupDefaults")}
 									</p>
@@ -2218,7 +2260,7 @@ export function Settings() {
 											>
 												{t("settings.defaultView")}
 											</label>
-											<select
+											<DesktopSelect
 												id="default-view"
 												value={defaultView}
 												onChange={(e) =>
@@ -2228,7 +2270,7 @@ export function Settings() {
 											>
 												<option value="library">{t("settings.library")}</option>
 												<option value="feed">{t("settings.feedLabel")}</option>
-											</select>
+											</DesktopSelect>
 										</div>
 										<div>
 											<label
@@ -2237,7 +2279,7 @@ export function Settings() {
 											>
 												{t("settings.libraryListMode")}
 											</label>
-											<select
+											<DesktopSelect
 												id="default-list-mode"
 												value={defaultListMode}
 												onChange={(e) =>
@@ -2247,7 +2289,7 @@ export function Settings() {
 											>
 												<option value="list">{t("settings.table")}</option>
 												<option value="card">{t("settings.cards")}</option>
-											</select>
+											</DesktopSelect>
 										</div>
 									</div>
 									<div className="grid grid-cols-2 gap-3">
@@ -2258,7 +2300,7 @@ export function Settings() {
 											>
 												{t("settings.defaultSortField")}
 											</label>
-											<select
+											<DesktopSelect
 												id="default-sort-by"
 												value={defaultSortBy}
 												onChange={(e) => setDefaultSortBy(e.target.value)}
@@ -2269,7 +2311,7 @@ export function Settings() {
 														{t(opt.labelKey)}
 													</option>
 												))}
-											</select>
+											</DesktopSelect>
 										</div>
 										<div>
 											<label
@@ -2278,7 +2320,7 @@ export function Settings() {
 											>
 												{t("settings.sortOrder")}
 											</label>
-											<select
+											<DesktopSelect
 												id="default-sort-order"
 												value={defaultSortOrder}
 												onChange={(e) => setDefaultSortOrder(e.target.value)}
@@ -2288,7 +2330,7 @@ export function Settings() {
 													{t("settings.newestFirst")}
 												</option>
 												<option value="asc">{t("settings.oldestFirst")}</option>
-											</select>
+											</DesktopSelect>
 										</div>
 									</div>
 									<p className="text-[11px] text-muted-foreground">
@@ -2297,22 +2339,28 @@ export function Settings() {
 								</div>
 
 								{/* Behavior */}
-								<div className="rounded-lg border bg-card/50 p-4 space-y-2">
+								<div className="zoro-settings-card p-4 space-y-2">
 									<p className="text-xs font-medium">
 										{t("settings.behavior")}
 									</p>
-									<label className="flex items-center gap-2 text-sm cursor-pointer">
-										<input
-											type="checkbox"
+									<label
+										className="flex items-center gap-2 text-sm cursor-pointer"
+										htmlFor="zoro-settings-control-2"
+									>
+										<Switch
+											id="zoro-settings-control-2"
 											checked={confirmBeforeDelete}
 											onChange={(e) => setConfirmBeforeDelete(e.target.checked)}
 											className="rounded"
 										/>
 										{t("settings.confirmBeforeDeleting")}
 									</label>
-									<label className="flex items-center gap-2 text-sm cursor-pointer">
-										<input
-											type="checkbox"
+									<label
+										className="flex items-center gap-2 text-sm cursor-pointer"
+										htmlFor="zoro-settings-control-3"
+									>
+										<Switch
+											id="zoro-settings-control-3"
 											checked={showUncategorized}
 											onChange={(e) => setShowUncategorized(e.target.checked)}
 											className="rounded"
@@ -2322,13 +2370,16 @@ export function Settings() {
 								</div>
 
 								{/* Downloads */}
-								<div className="rounded-lg border bg-card/50 p-4 space-y-2">
+								<div className="zoro-settings-card p-4 space-y-2">
 									<p className="text-xs font-medium">
 										{t("settings.downloads")}
 									</p>
-									<label className="flex items-center gap-2 text-sm cursor-pointer">
-										<input
-											type="checkbox"
+									<label
+										className="flex items-center gap-2 text-sm cursor-pointer"
+										htmlFor="zoro-settings-control-4"
+									>
+										<Switch
+											id="zoro-settings-control-4"
 											checked={autoFetchArxivHtml}
 											onChange={(e) => handleAutoFetchToggle(e.target.checked)}
 											disabled={!htmlFetchConfigLoaded}
@@ -2406,7 +2457,7 @@ export function Settings() {
 								</div>
 
 								{/* Column layout */}
-								<div className="rounded-lg border bg-card/50 p-4 space-y-2">
+								<div className="zoro-settings-card p-4 space-y-2">
 									<p className="text-xs font-medium">
 										{t("settings.columnLayout")}
 									</p>
@@ -2420,15 +2471,20 @@ export function Settings() {
 								</div>
 
 								{/* Network Proxy */}
-								<div className="rounded-lg border bg-card/50 p-4 space-y-2">
+								<div className="zoro-settings-card p-4 space-y-2">
 									<p className="text-xs font-medium">
 										{t("settings.networkProxy")}
 									</p>
-									<label className="flex items-center gap-2 text-sm cursor-pointer">
-										<input
-											type="checkbox"
+									<label
+										className="flex items-center gap-2 text-sm cursor-pointer"
+										htmlFor="zoro-settings-control-5"
+									>
+										<Switch
+											id="zoro-settings-control-5"
 											checked={proxyEnabled}
-											onChange={(e) => handleProxyEnabledToggle(e.target.checked)}
+											onChange={(e) =>
+												handleProxyEnabledToggle(e.target.checked)
+											}
 											disabled={!proxyConfigLoaded}
 											className="rounded"
 										/>
@@ -2523,14 +2579,52 @@ export function Settings() {
 									)}
 								</div>
 
+								<div className="zoro-settings-card p-4 space-y-2">
+									<label
+										className="flex items-center justify-between gap-3 text-sm font-medium"
+										htmlFor="zoro-settings-control-6"
+									>
+										{t("desktop.closeToTray")}
+										<Switch
+											id="zoro-settings-control-6"
+											checked={closeToTray === true}
+											disabled={closeToTray === null || traySaving}
+											onChange={async (e) => {
+												const value = e.target.checked;
+												setTraySaving(true);
+												setTrayError("");
+												try {
+													await commands.setCloseToTray(value);
+													setCloseToTray(value);
+												} catch (error) {
+													setTrayError(String(error));
+												} finally {
+													setTraySaving(false);
+												}
+											}}
+										/>
+									</label>
+									<p className="text-xs text-muted-foreground">
+										{t("desktop.closeToTrayDesc")}
+									</p>
+									{trayError && (
+										<p role="alert" className="text-xs text-destructive">
+											{trayError}
+										</p>
+									)}
+								</div>
+
 								{/* Developer */}
-								<div className="rounded-lg border bg-card/50 p-4 space-y-2">
+								<AdvancedDetails className="p-4 space-y-2">
 									<p className="text-xs font-medium">
 										{t("settings.developer")}
 									</p>
-									<label className="flex items-center gap-2 text-sm cursor-pointer">
-										<input
-											type="checkbox"
+									<label
+										className="flex items-center gap-2 text-sm cursor-pointer"
+										htmlFor="zoro-settings-control-7"
+									>
+										<Switch
+											id="zoro-settings-control-7"
 											checked={showBackgroundTasks}
 											onChange={(e) => setShowBackgroundTasks(e.target.checked)}
 											className="rounded"
@@ -2540,9 +2634,12 @@ export function Settings() {
 									<p className="text-[11px] text-muted-foreground ml-5">
 										{t("settings.showBackgroundTasksDesc")}
 									</p>
-									<label className="flex items-center gap-2 text-sm cursor-pointer">
-										<input
-											type="checkbox"
+									<label
+										className="flex items-center gap-2 text-sm cursor-pointer"
+										htmlFor="zoro-settings-control-8"
+									>
+										<Switch
+											id="zoro-settings-control-8"
 											checked={debugMode}
 											onChange={(e) => handleDebugToggle(e.target.checked)}
 											className="rounded"
@@ -2556,9 +2653,12 @@ export function Settings() {
 									)}
 									{import.meta.env.DEV && (
 										<>
-											<label className="flex items-center gap-2 text-sm cursor-pointer">
-												<input
-													type="checkbox"
+											<label
+												className="flex items-center gap-2 text-sm cursor-pointer"
+												htmlFor="zoro-settings-control-9"
+											>
+												<Switch
+													id="zoro-settings-control-9"
 													checked={disableNativeContextMenu}
 													onChange={(e) =>
 														setDisableNativeContextMenu(e.target.checked)
@@ -2574,9 +2674,12 @@ export function Settings() {
 									)}
 
 									{/* Log to file */}
-									<label className="flex items-center gap-2 text-sm cursor-pointer">
-										<input
-											type="checkbox"
+									<label
+										className="flex items-center gap-2 text-sm cursor-pointer"
+										htmlFor="zoro-settings-control-10"
+									>
+										<Switch
+											id="zoro-settings-control-10"
 											checked={logToFile}
 											onChange={(e) => handleLogToFileToggle(e.target.checked)}
 											disabled={!logConfigLoaded}
@@ -2608,10 +2711,10 @@ export function Settings() {
 											/>
 										</div>
 									)}
-								</div>
+								</AdvancedDetails>
 
 								{/* Restart Onboarding */}
-								<div className="rounded-lg border bg-card/50 p-4 space-y-2">
+								<div className="zoro-settings-card p-4 space-y-2">
 									<p className="text-xs font-medium">
 										{t("settings.restartOnboarding")}
 									</p>
@@ -2640,7 +2743,7 @@ export function Settings() {
 										{t("settings.nativeLang")}
 									</label>
 									<div className="flex gap-2 mt-1">
-										<select
+										<DesktopSelect
 											id="native-lang"
 											value={
 												[
@@ -2694,7 +2797,7 @@ export function Settings() {
 											<option value="__custom__">
 												{t("settings.customLang")}
 											</option>
-										</select>
+										</DesktopSelect>
 										{aiNativeLang === "__custom__" && (
 											<input
 												type="text"
@@ -2758,7 +2861,9 @@ export function Settings() {
 															</span>
 															{p.format && p.format !== "openai" && (
 																<span className="inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-medium bg-muted text-muted-foreground">
-																	{p.format === "anthropic" ? "Anthropic" : "Gemini"}
+																	{p.format === "anthropic"
+																		? "Anthropic"
+																		: "Gemini"}
 																</span>
 															)}
 														</div>
@@ -2870,7 +2975,7 @@ export function Settings() {
 												<label className="text-xs font-medium">
 													{t("settings.apiFormat")}
 												</label>
-												<select
+												<DesktopSelect
 													value={editingProvider.format}
 													onChange={(e) =>
 														setEditingProvider({
@@ -2886,7 +2991,7 @@ export function Settings() {
 													<option value="openai">OpenAI</option>
 													<option value="gemini">Gemini</option>
 													<option value="anthropic">Anthropic</option>
-												</select>
+												</DesktopSelect>
 												<p className="mt-0.5 text-[11px] text-muted-foreground">
 													{t("settings.apiFormatDesc")}
 												</p>
@@ -3158,7 +3263,8 @@ export function Settings() {
 													Custom Headers
 												</label>
 												<p className="text-[11px] text-muted-foreground mb-1">
-													Custom HTTP headers sent with every API request. Can override defaults like Authorization.
+													Custom HTTP headers sent with every API request. Can
+													override defaults like Authorization.
 												</p>
 												<div className="space-y-1.5">
 													{Object.entries(editingProvider.headers).map(
@@ -3177,8 +3283,7 @@ export function Settings() {
 																		};
 																		const val = newHeaders[key];
 																		delete newHeaders[key];
-																		newHeaders[e.target.value] =
-																			val;
+																		newHeaders[e.target.value] = val;
 																		setEditingProvider({
 																			...editingProvider,
 																			headers: newHeaders,
@@ -3337,7 +3442,7 @@ export function Settings() {
 											new Set(aiProviders.flatMap((p) => p.models)),
 										).sort();
 										return (
-											<select
+											<DesktopSelect
 												value={globalDefaultModel}
 												onChange={(e) => setGlobalDefaultModel(e.target.value)}
 												className="h-8 w-full rounded-md border bg-transparent px-2 text-sm"
@@ -3352,13 +3457,13 @@ export function Settings() {
 														{modelDisplayName(m)}
 													</option>
 												))}
-											</select>
+											</DesktopSelect>
 										);
 									})()}
 								</div>
 
 								{/* --- Task Model Defaults --- */}
-								<div className="space-y-3 border rounded-lg p-3">
+								<AdvancedDetails className="p-3">
 									<div>
 										<h4 className="text-sm font-medium">
 											{t("settings.taskModelOverrides")}
@@ -3382,11 +3487,16 @@ export function Settings() {
 										return (
 											<div className="grid gap-2.5">
 												<div className="flex items-center gap-3">
-													<label className="text-xs font-medium w-[140px] shrink-0 flex items-center gap-1.5">
+													<label
+														className="text-xs font-medium w-[140px] shrink-0 flex items-center gap-1.5"
+														htmlFor="zoro-taskQuickModel"
+													>
 														⚡ {t("settings.quickTranslation")}
 													</label>
-													<select
+													<DesktopSelect
+														id="zoro-taskQuickModel"
 														value={taskQuickModel}
+														disabled={resettingModels}
 														onChange={(e) => setTaskQuickModel(e.target.value)}
 														className="h-7 flex-1 rounded-md border bg-transparent px-2 text-xs"
 													>
@@ -3395,18 +3505,23 @@ export function Settings() {
 																{o.label}
 															</option>
 														))}
-													</select>
+													</DesktopSelect>
 												</div>
 												<p className="text-[10px] text-muted-foreground ml-[152px] -mt-1.5">
 													{t("settings.quickTranslationDesc")}
 												</p>
 
 												<div className="flex items-center gap-3">
-													<label className="text-xs font-medium w-[140px] shrink-0 flex items-center gap-1.5">
+													<label
+														className="text-xs font-medium w-[140px] shrink-0 flex items-center gap-1.5"
+														htmlFor="zoro-taskNormalModel"
+													>
 														🔄 {t("settings.normalTranslation")}
 													</label>
-													<select
+													<DesktopSelect
+														id="zoro-taskNormalModel"
 														value={taskNormalModel}
+														disabled={resettingModels}
 														onChange={(e) => setTaskNormalModel(e.target.value)}
 														className="h-7 flex-1 rounded-md border bg-transparent px-2 text-xs"
 													>
@@ -3415,18 +3530,23 @@ export function Settings() {
 																{o.label}
 															</option>
 														))}
-													</select>
+													</DesktopSelect>
 												</div>
 												<p className="text-[10px] text-muted-foreground ml-[152px] -mt-1.5">
 													{t("settings.normalTranslationDesc")}
 												</p>
 
 												<div className="flex items-center gap-3">
-													<label className="text-xs font-medium w-[140px] shrink-0 flex items-center gap-1.5">
+													<label
+														className="text-xs font-medium w-[140px] shrink-0 flex items-center gap-1.5"
+														htmlFor="zoro-taskHeavyModel"
+													>
 														🐢 {t("settings.heavyTranslation")}
 													</label>
-													<select
+													<DesktopSelect
+														id="zoro-taskHeavyModel"
 														value={taskHeavyModel}
+														disabled={resettingModels}
 														onChange={(e) => setTaskHeavyModel(e.target.value)}
 														className="h-7 flex-1 rounded-md border bg-transparent px-2 text-xs"
 													>
@@ -3435,18 +3555,23 @@ export function Settings() {
 																{o.label}
 															</option>
 														))}
-													</select>
+													</DesktopSelect>
 												</div>
 												<p className="text-[10px] text-muted-foreground ml-[152px] -mt-1.5">
 													{t("settings.heavyTranslationDesc")}
 												</p>
 
 												<div className="flex items-center gap-3">
-													<label className="text-xs font-medium w-[140px] shrink-0 flex items-center gap-1.5">
+													<label
+														className="text-xs font-medium w-[140px] shrink-0 flex items-center gap-1.5"
+														htmlFor="zoro-taskGlossaryModel"
+													>
 														📖 {t("settings.glossaryExtraction")}
 													</label>
-													<select
+													<DesktopSelect
+														id="zoro-taskGlossaryModel"
 														value={taskGlossaryModel}
+														disabled={resettingModels}
 														onChange={(e) =>
 															setTaskGlossaryModel(e.target.value)
 														}
@@ -3457,7 +3582,7 @@ export function Settings() {
 																{o.label}
 															</option>
 														))}
-													</select>
+													</DesktopSelect>
 												</div>
 												<p className="text-[10px] text-muted-foreground ml-[152px] -mt-1.5">
 													{t("settings.glossaryExtractionDesc")}
@@ -3465,7 +3590,26 @@ export function Settings() {
 											</div>
 										);
 									})()}
-								</div>
+									<p className="text-xs text-muted-foreground">
+										{t("desktop.resetModelsDesc")}
+									</p>
+									<Button
+										variant="outline"
+										size="sm"
+										disabled={resettingModels}
+										onClick={() => void resetModels()}
+									>
+										{t("desktop.resetModels")}
+									</Button>
+									{resetModelStatus && (
+										<p
+											aria-live="polite"
+											className="text-xs text-muted-foreground"
+										>
+											{resetModelStatus}
+										</p>
+									)}
+								</AdvancedDetails>
 
 								{aiTestResult && (
 									<div
@@ -3506,152 +3650,156 @@ export function Settings() {
 
 						{section === "ai-translation" && (
 							<div className="space-y-5">
-								<div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)] gap-6">
-									{/* Left column: Translation config */}
-									<div className="space-y-3">
-										<label className="flex items-center gap-2 text-sm cursor-pointer">
-											<input
-												type="checkbox"
-												checked={aiAutoTranslate}
-												onChange={(e) => setAiAutoTranslate(e.target.checked)}
-												className="rounded"
+								<label
+									className="flex items-center gap-2 text-sm cursor-pointer"
+									htmlFor="zoro-settings-control-11"
+								>
+									<Switch
+										id="zoro-settings-control-11"
+										checked={aiAutoTranslate}
+										onChange={(e) => setAiAutoTranslate(e.target.checked)}
+										className="rounded"
+									/>
+									{t("settings.autoTranslate")}
+								</label>
+								<p className="text-[11px] text-muted-foreground ml-5">
+									{t("settings.autoTranslateDesc")}
+								</p>
+								<ResearchSettings
+									advancedContent={
+										<>
+											<div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)] gap-6">
+												{/* Left column: Translation config */}
+												<div className="space-y-3">
+													<div>
+														<label
+															className="text-xs font-medium"
+															htmlFor="html-concurrency"
+														>
+															{t("settings.htmlConcurrency")}
+														</label>
+														<div className="flex items-center gap-2 mt-1">
+															<input
+																id="html-concurrency"
+																type="number"
+																min={1}
+																value={htmlConcurrency}
+																onChange={(e) =>
+																	setHtmlConcurrency(
+																		Math.max(
+																			1,
+																			Number.parseInt(e.target.value) || 8,
+																		),
+																	)
+																}
+																className="h-8 w-20 rounded-md border bg-transparent px-2 text-sm"
+															/>
+															<span className="text-xs text-muted-foreground">
+																{t("settings.parallelRequests")}
+															</span>
+														</div>
+														<p className="text-[11px] text-muted-foreground mt-1">
+															{t("settings.htmlConcurrencyDesc")}
+														</p>
+													</div>
+												</div>
+												<div className="space-y-3">
+													<div className="flex items-center justify-between">
+														<p className="text-xs font-medium">
+															{t("settings.customTranslationPrompts")}
+														</p>
+														<Button
+															variant="ghost"
+															size="sm"
+															className="text-xs h-7"
+															onClick={handleResetPrompts}
+														>
+															<RotateCcw className="mr-1 h-3 w-3" />
+															{t("settings.resetToDefaults")}
+														</Button>
+													</div>
+													<p className="text-[11px] text-muted-foreground">
+														{t("settings.promptVariablesDesc")}
+													</p>
+													<div className="space-y-3">
+														<div className="space-y-2">
+															<p className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wide">
+																{t("settings.promptTitle")}
+															</p>
+															<div>
+																<label className="text-[11px] font-medium">
+																	{t("settings.systemPrompt")}
+																	<textarea
+																		value={promptTitleSystem}
+																		onChange={(e) =>
+																			setPromptTitleSystem(e.target.value)
+																		}
+																		rows={4}
+																		className="mt-0.5 w-full rounded-md border bg-transparent px-2 py-1 text-xs font-mono resize-y"
+																	/>
+																</label>
+															</div>
+															<div>
+																<label className="text-[11px] font-medium">
+																	{t("settings.userPrompt")}
+																	<textarea
+																		value={promptTitleUser}
+																		onChange={(e) =>
+																			setPromptTitleUser(e.target.value)
+																		}
+																		rows={3}
+																		className="mt-0.5 w-full rounded-md border bg-transparent px-2 py-1 text-xs font-mono resize-y"
+																	/>
+																</label>
+															</div>
+														</div>
+														<div className="space-y-2">
+															<p className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wide">
+																{t("settings.promptAbstract")}
+															</p>
+															<div>
+																<label className="text-[11px] font-medium">
+																	{t("settings.systemPrompt")}
+																	<textarea
+																		value={promptAbstractSystem}
+																		onChange={(e) =>
+																			setPromptAbstractSystem(e.target.value)
+																		}
+																		rows={4}
+																		className="mt-0.5 w-full rounded-md border bg-transparent px-2 py-1 text-xs font-mono resize-y"
+																	/>
+																</label>
+															</div>
+															<div>
+																<label className="text-[11px] font-medium">
+																	{t("settings.userPrompt")}
+																	<textarea
+																		value={promptAbstractUser}
+																		onChange={(e) =>
+																			setPromptAbstractUser(e.target.value)
+																		}
+																		rows={3}
+																		className="mt-0.5 w-full rounded-md border bg-transparent px-2 py-1 text-xs font-mono resize-y"
+																	/>
+																</label>
+															</div>
+														</div>
+													</div>
+												</div>
+											</div>
+											<GlossarySection
+												aiConfig={aiConfig}
+												glossaryEnabled={glossaryEnabled}
+												setGlossaryEnabled={setGlossaryEnabled}
+												glossaryThreshold={glossaryThreshold}
+												setGlossaryThreshold={setGlossaryThreshold}
+												onSaveGlossaryConfig={handleGlossaryConfigSave}
 											/>
-											{t("settings.autoTranslate")}
-										</label>
-										<p className="text-[11px] text-muted-foreground ml-5">
-											{t("settings.autoTranslateDesc")}
-										</p>
-
-										<div>
-											<label
-												className="text-xs font-medium"
-												htmlFor="html-concurrency"
-											>
-												{t("settings.htmlConcurrency")}
-											</label>
-											<div className="flex items-center gap-2 mt-1">
-												<input
-													id="html-concurrency"
-													type="number"
-													min={1}
-													value={htmlConcurrency}
-													onChange={(e) =>
-														setHtmlConcurrency(
-															Math.max(1, Number.parseInt(e.target.value) || 8),
-														)
-													}
-													className="h-8 w-20 rounded-md border bg-transparent px-2 text-sm"
-												/>
-												<span className="text-xs text-muted-foreground">
-													{t("settings.parallelRequests")}
-												</span>
-											</div>
-											<p className="text-[11px] text-muted-foreground mt-1">
-												{t("settings.htmlConcurrencyDesc")}
-											</p>
-										</div>
-									</div>
-									<div className="space-y-3">
-										<div className="flex items-center justify-between">
-											<p className="text-xs font-medium">
-												{t("settings.customTranslationPrompts")}
-											</p>
-											<Button
-												variant="ghost"
-												size="sm"
-												className="text-xs h-7"
-												onClick={handleResetPrompts}
-											>
-												<RotateCcw className="mr-1 h-3 w-3" />
-												{t("settings.resetToDefaults")}
-											</Button>
-										</div>
-										<p className="text-[11px] text-muted-foreground">
-											{t("settings.promptVariablesDesc")}
-										</p>
-										<div className="space-y-3">
-											<div className="space-y-2">
-												<p className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wide">
-													{t("settings.promptTitle")}
-												</p>
-												<div>
-													<label className="text-[11px] font-medium">
-														{t("settings.systemPrompt")}
-														<textarea
-															value={promptTitleSystem}
-															onChange={(e) =>
-																setPromptTitleSystem(e.target.value)
-															}
-															rows={4}
-															className="mt-0.5 w-full rounded-md border bg-transparent px-2 py-1 text-xs font-mono resize-y"
-														/>
-													</label>
-												</div>
-												<div>
-													<label className="text-[11px] font-medium">
-														{t("settings.userPrompt")}
-														<textarea
-															value={promptTitleUser}
-															onChange={(e) =>
-																setPromptTitleUser(e.target.value)
-															}
-															rows={3}
-															className="mt-0.5 w-full rounded-md border bg-transparent px-2 py-1 text-xs font-mono resize-y"
-														/>
-													</label>
-												</div>
-											</div>
-											<div className="space-y-2">
-												<p className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wide">
-													{t("settings.promptAbstract")}
-												</p>
-												<div>
-													<label className="text-[11px] font-medium">
-														{t("settings.systemPrompt")}
-														<textarea
-															value={promptAbstractSystem}
-															onChange={(e) =>
-																setPromptAbstractSystem(e.target.value)
-															}
-															rows={4}
-															className="mt-0.5 w-full rounded-md border bg-transparent px-2 py-1 text-xs font-mono resize-y"
-														/>
-													</label>
-												</div>
-												<div>
-													<label className="text-[11px] font-medium">
-														{t("settings.userPrompt")}
-														<textarea
-															value={promptAbstractUser}
-															onChange={(e) =>
-																setPromptAbstractUser(e.target.value)
-															}
-															rows={3}
-															className="mt-0.5 w-full rounded-md border bg-transparent px-2 py-1 text-xs font-mono resize-y"
-														/>
-													</label>
-												</div>
-											</div>
-										</div>
-									</div>
-								</div>
-
-								<Separator className="my-4" />
-
-								<ResearchSettings />
-								{/* Glossary */}
-								<GlossarySection
-									aiConfig={aiConfig}
-									glossaryEnabled={glossaryEnabled}
-									setGlossaryEnabled={setGlossaryEnabled}
-									glossaryThreshold={glossaryThreshold}
-									setGlossaryThreshold={setGlossaryThreshold}
-									onSaveGlossaryConfig={handleGlossaryConfigSave}
+										</>
+									}
 								/>
-
 							</div>
 						)}
-
 						{section === "ai-pdf-translation" && (
 							<div className="space-y-5">
 								{/* PDF Translation Service */}
@@ -3665,9 +3813,12 @@ export function Settings() {
 										})}
 									</p>
 
-									<label className="flex items-center gap-2 text-sm cursor-pointer">
-										<input
-											type="checkbox"
+									<label
+										className="flex items-center gap-2 text-sm cursor-pointer"
+										htmlFor="zoro-settings-control-12"
+									>
+										<Switch
+											id="zoro-settings-control-12"
 											checked={pdfEnabled}
 											onChange={(e) => {
 												markPdfDirty();
@@ -3678,249 +3829,231 @@ export function Settings() {
 										{t("settings.enablePdfTranslation")}
 									</label>
 
-									{pdfEnabled && (
-										<div className="space-y-3 pl-1">
-											<div>
-												<label
-													className="text-xs font-medium"
-													htmlFor="pdf-babeldoc-cmd"
-												>
-													{t("settings.pdfServerCommand")}
-												</label>
-												<input
-													id="pdf-babeldoc-cmd"
-													type="text"
-													value={pdfBabeldocCmd}
-													onChange={(e) => {
-														markPdfDirty();
-														setPdfBabeldocCmd(e.target.value);
-													}}
-													placeholder="babeldoc"
-													className="mt-1 h-8 w-full rounded-md border bg-transparent px-2 text-sm font-mono"
-												/>
-												<p className="text-[11px] text-muted-foreground mt-1">
-													{t("settings.pdfServerCommandDesc")}
-												</p>
-											</div>
-
-											<label className="flex items-center gap-2 text-sm cursor-pointer">
-												<input
-													type="checkbox"
-													checked={pdfUseAiConfig}
-													onChange={(e) => {
-														markPdfDirty();
-														setPdfUseAiConfig(e.target.checked);
-													}}
-													className="rounded"
-												/>
-												{t("settings.useMainAiConfig")}
-											</label>
-
-											{!pdfUseAiConfig && (
-												<div className="space-y-2 rounded-md border p-3">
-													<p className="text-[11px] font-medium text-muted-foreground">
-														{t("settings.customApiConfigForPdf")}
-													</p>
-													<div>
-														<label
-															className="text-xs font-medium"
-															htmlFor="pdf-base-url"
-														>
-															{t("settings.apiBaseUrl")}
-														</label>
-														<input
-															id="pdf-base-url"
-															type="url"
-															value={pdfCustomBaseUrl}
-															onChange={(e) => {
-																markPdfDirty();
-																setPdfCustomBaseUrl(e.target.value);
-															}}
-															placeholder="https://api.openai.com/v1"
-															className="mt-1 h-8 w-full rounded-md border bg-transparent px-2 text-sm"
-														/>
-													</div>
-													<div className="grid grid-cols-2 gap-3">
-														<div>
-															<label
-																className="text-xs font-medium"
-																htmlFor="pdf-api-key"
-															>
-																{t("settings.apiKey")}{" "}
-																{aiConfig?.pdfTranslation?.customApiKeySet && (
-																	<span className="text-green-600">
-																		({t("settings.set")})
-																	</span>
-																)}
-															</label>
-															<input
-																id="pdf-api-key"
-																type="password"
-																value={pdfCustomApiKey}
-																onChange={(e) => {
-																	markPdfDirty();
-																	setPdfCustomApiKey(e.target.value);
-																}}
-																placeholder={
-																	aiConfig?.pdfTranslation?.customApiKeySet
-																		? "••••••••"
-																		: "sk-..."
-																}
-																className="mt-1 h-8 w-full rounded-md border bg-transparent px-2 text-sm"
-															/>
-														</div>
-														<div>
-															<label
-																className="text-xs font-medium"
-																htmlFor="pdf-model"
-															>
-																{t("settings.model")}
-															</label>
-															<input
-																id="pdf-model"
-																type="text"
-																value={pdfCustomModel}
-																onChange={(e) => {
-																	markPdfDirty();
-																	setPdfCustomModel(e.target.value);
-																}}
-																placeholder="gpt-4o-mini"
-																className="mt-1 h-8 w-full rounded-md border bg-transparent px-2 text-sm"
-															/>
-														</div>
-													</div>
-												</div>
-											)}
-
-											<div>
-												<label
-													className="text-xs font-medium"
-													htmlFor="pdf-qps"
-												>
-													{t("settings.qps")}
-												</label>
-												<div className="flex items-center gap-2 mt-1">
+									<ResearchSettings
+										advancedContent={
+											<div className="space-y-3 pl-1">
+												<div>
+													<label
+														className="text-xs font-medium"
+														htmlFor="pdf-babeldoc-cmd"
+													>
+														{t("settings.pdfServerCommand")}
+													</label>
 													<input
-														id="pdf-qps"
-														type="number"
-														min={1}
-														max={20}
-														value={pdfQps}
+														id="pdf-babeldoc-cmd"
+														type="text"
+														value={pdfBabeldocCmd}
 														onChange={(e) => {
 															markPdfDirty();
-															setPdfQps(
-																Math.max(
-																	1,
-																	Math.min(
-																		20,
-																		Number.parseInt(e.target.value) || 4,
-																	),
-																),
-															);
+															setPdfBabeldocCmd(e.target.value);
 														}}
-														className="h-8 w-20 rounded-md border bg-transparent px-2 text-sm"
+														placeholder="babeldoc"
+														className="mt-1 h-8 w-full rounded-md border bg-transparent px-2 text-sm font-mono"
 													/>
-													<span className="text-xs text-muted-foreground">
-														{t("settings.requestsPerSec")}
-													</span>
+													<p className="text-[11px] text-muted-foreground mt-1">
+														{t("settings.pdfServerCommandDesc")}
+													</p>
 												</div>
-											</div>
 
-											<div>
 												<label
-													className="text-xs font-medium"
-													htmlFor="pdf-extra-args"
+													className="flex items-center gap-2 text-sm cursor-pointer"
+													htmlFor="zoro-settings-control-13"
 												>
-													{t("settings.pdfExtraArgs")}
+													<Switch
+														id="zoro-settings-control-13"
+														checked={pdfUseAiConfig}
+														onChange={(e) => {
+															markPdfDirty();
+															setPdfUseAiConfig(e.target.checked);
+														}}
+														className="rounded"
+													/>
+													{t("settings.useMainAiConfig")}
 												</label>
-												<input
-													id="pdf-extra-args"
-													type="text"
-													value={pdfExtraArgs}
-													onChange={(e) => {
-														markPdfDirty();
-														pdfArgsEdited.current = true;
-														setPdfExtraArgs(e.target.value);
-													}}
-													placeholder="--no-dual"
-													className="mt-1 h-8 w-full rounded-md border bg-transparent px-2 text-sm font-mono"
-												/>
-												<p className="text-[11px] text-muted-foreground mt-1">
-													{t("settings.pdfExtraArgsDesc")}
-												</p>
-											</div>
 
-											<div className="flex items-center gap-2 flex-wrap">
-												<Button
-													variant="outline"
-													size="sm"
-													onClick={handlePdfTest}
-													disabled={pdfTesting}
-												>
-													{pdfTesting ? (
-														<>
-															<Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
-															{t("settings.testing")}
-														</>
-													) : (
-														t("common.test")
-													)}
-												</Button>
-											</div>
+												{!pdfUseAiConfig && (
+													<div className="space-y-2 rounded-md border p-3">
+														<p className="text-[11px] font-medium text-muted-foreground">
+															{t("settings.customApiConfigForPdf")}
+														</p>
+														<div>
+															<label
+																className="text-xs font-medium"
+																htmlFor="pdf-base-url"
+															>
+																{t("settings.apiBaseUrl")}
+															</label>
+															<input
+																id="pdf-base-url"
+																type="url"
+																value={pdfCustomBaseUrl}
+																onChange={(e) => {
+																	markPdfDirty();
+																	setPdfCustomBaseUrl(e.target.value);
+																}}
+																placeholder="https://api.openai.com/v1"
+																className="mt-1 h-8 w-full rounded-md border bg-transparent px-2 text-sm"
+															/>
+														</div>
+														<div className="grid grid-cols-2 gap-3">
+															<div>
+																<label
+																	className="text-xs font-medium"
+																	htmlFor="pdf-api-key"
+																>
+																	{t("settings.apiKey")}{" "}
+																	{aiConfig?.pdfTranslation
+																		?.customApiKeySet && (
+																		<span className="text-green-600">
+																			({t("settings.set")})
+																		</span>
+																	)}
+																</label>
+																<input
+																	id="pdf-api-key"
+																	type="password"
+																	value={pdfCustomApiKey}
+																	onChange={(e) => {
+																		markPdfDirty();
+																		setPdfCustomApiKey(e.target.value);
+																	}}
+																	placeholder={
+																		aiConfig?.pdfTranslation?.customApiKeySet
+																			? "••••••••"
+																			: "sk-..."
+																	}
+																	className="mt-1 h-8 w-full rounded-md border bg-transparent px-2 text-sm"
+																/>
+															</div>
+															<div>
+																<label
+																	className="text-xs font-medium"
+																	htmlFor="pdf-model"
+																>
+																	{t("settings.model")}
+																</label>
+																<input
+																	id="pdf-model"
+																	type="text"
+																	value={pdfCustomModel}
+																	onChange={(e) => {
+																		markPdfDirty();
+																		setPdfCustomModel(e.target.value);
+																	}}
+																	placeholder="gpt-4o-mini"
+																	className="mt-1 h-8 w-full rounded-md border bg-transparent px-2 text-sm"
+																/>
+															</div>
+														</div>
+													</div>
+												)}
 
-											{pdfTestResult && (
-												<div
-													className={`mt-2 rounded-md p-3 text-xs whitespace-pre-wrap ${
-														pdfTestResult.ok
-															? "bg-green-50 text-green-800 dark:bg-green-950 dark:text-green-200"
-															: "bg-red-50 text-red-800 dark:bg-red-950 dark:text-red-200"
-													}`}
-												>
-													{pdfTestResult.msg}
+												<div>
+													<label
+														className="text-xs font-medium"
+														htmlFor="pdf-qps"
+													>
+														{t("settings.qps")}
+													</label>
+													<div className="flex items-center gap-2 mt-1">
+														<input
+															id="pdf-qps"
+															type="number"
+															min={1}
+															max={20}
+															value={pdfQps}
+															onChange={(e) => {
+																markPdfDirty();
+																setPdfQps(
+																	Math.max(
+																		1,
+																		Math.min(
+																			20,
+																			Number.parseInt(e.target.value) || 4,
+																		),
+																	),
+																);
+															}}
+															className="h-8 w-20 rounded-md border bg-transparent px-2 text-sm"
+														/>
+														<span className="text-xs text-muted-foreground">
+															{t("settings.requestsPerSec")}
+														</span>
+													</div>
 												</div>
-											)}
 
-											<Separator />
+												<div>
+													<label
+														className="text-xs font-medium"
+														htmlFor="pdf-extra-args"
+													>
+														{t("settings.pdfExtraArgs")}
+													</label>
+													<input
+														id="pdf-extra-args"
+														type="text"
+														value={pdfExtraArgs}
+														onChange={(e) => {
+															markPdfDirty();
+															pdfArgsEdited.current = true;
+															setPdfExtraArgs(e.target.value);
+														}}
+														placeholder="--no-dual"
+														className="mt-1 h-8 w-full rounded-md border bg-transparent px-2 text-sm font-mono"
+													/>
+													<p className="text-[11px] text-muted-foreground mt-1">
+														{t("settings.pdfExtraArgsDesc")}
+													</p>
+												</div>
 
-											<div className="space-y-2">
-												<p className="text-xs font-medium">
-													{t("settings.installPdfServer")}
-												</p>
-												<p className="text-[11px] text-muted-foreground">
-													{t("settings.installPdfServerDesc")}
-												</p>
-												<div className="rounded-md bg-muted p-3 text-xs select-all whitespace-pre-wrap break-all">
-													Install the PDF translation server package (requires
-													Python 3.12+) into an isolated environment so it does
-													not pollute other projects. The recommended way is{" "}
-													<code className="bg-background px-0.5 rounded">
-														uv tool install --python 3.12 BabelDOC
-													</code>
-													, which automatically creates a dedicated virtualenv
-													and puts the{" "}
-													<code className="bg-background px-0.5 rounded">
-														babeldoc
-													</code>{" "}
-													command on PATH. Alternatively, create a venv manually
-													(e.g.{" "}
-													<code className="bg-background px-0.5 rounded">
-														python3.12 -m venv ~/.babeldoc-venv &&
-														~/.babeldoc-venv/bin/pip install BabelDOC
-													</code>
-													) and set the PDF Translation Server Command above to
-													the full path{" "}
-													<code className="bg-background px-0.5 rounded">
-														~/.babeldoc-venv/bin/babeldoc
-													</code>
-													. After installation, verify with{" "}
-													<code className="bg-background px-0.5 rounded">
-														babeldoc --help
-													</code>
-													.
+												<div className="flex items-center gap-2 flex-wrap">
+													<Button
+														variant="outline"
+														size="sm"
+														onClick={handlePdfTest}
+														disabled={pdfTesting}
+													>
+														{pdfTesting ? (
+															<>
+																<Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+																{t("settings.testing")}
+															</>
+														) : (
+															t("common.test")
+														)}
+													</Button>
+												</div>
+
+												{pdfTestResult && (
+													<div
+														className={`mt-2 rounded-md p-3 text-xs whitespace-pre-wrap ${
+															pdfTestResult.ok
+																? "bg-green-50 text-green-800 dark:bg-green-950 dark:text-green-200"
+																: "bg-red-50 text-red-800 dark:bg-red-950 dark:text-red-200"
+														}`}
+													>
+														{pdfTestResult.msg}
+													</div>
+												)}
+
+												<Separator />
+
+												<div className="space-y-2">
+													<p className="text-xs font-medium">
+														{t("settings.installPdfServer")}
+													</p>
+													<p className="text-[11px] text-muted-foreground">
+														{t("settings.installPdfServerDesc")}
+													</p>
+													<div className="rounded-md bg-muted p-3 text-xs select-all whitespace-pre-wrap break-all">
+														<code>uv tool install --python 3.12 BabelDOC</code>
+														<br />
+														<code>babeldoc --help</code>
+													</div>
 												</div>
 											</div>
-										</div>
-									)}
+										}
+									/>
 								</div>
 							</div>
 						)}
@@ -4078,492 +4211,313 @@ export function Settings() {
 										</button>
 									</div>
 								</div>
-
 							</div>
 						)}
 
 						{section === "connector-export" && (
 							<div className="grid grid-cols-1 lg:grid-cols-2 2xl:grid-cols-3 gap-4 items-start">
 								{connectorStatus && (
-								<div className="rounded-lg border bg-card/50 p-4 space-y-3 text-sm">
-								<div className="flex items-center gap-2">
-									<span>{t("settings.zoroConnector")}</span>
-									<Badge
-										variant={connectorStatus.running ? "default" : "secondary"}
-									>
-										{connectorStatus.running
-											? t("settings.running")
-											: t("settings.stopped")}
-									</Badge>
-									<code className="bg-muted px-1 rounded text-xs">
-										:{connectorStatus.port}
-									</code>
-								</div>
-
-								<Separator />
-
-								<div className="space-y-2">
-									<label className="flex items-center gap-2 cursor-pointer">
-										<input
-											type="checkbox"
-											checked={connectorStatus.zotero_compat_enabled}
-											disabled={zoteroCompatSaving}
-											onChange={(e) =>
-												handleZoteroCompatToggle(e.target.checked)
-											}
-											className="rounded"
-										/>
-										<span>{t("settings.enableZoteroCompat")}</span>
-									</label>
-									<p className="text-[11px] text-muted-foreground ml-5">
-										{t("settings.zoteroCompatDesc", {
-											port: connectorStatus.zotero_compat_port,
-										})}
-									</p>
-									{connectorStatus.zotero_compat_enabled && (
-										<div className="flex items-center gap-2 ml-5">
-											<span className="text-xs">{t("settings.status")}:</span>
+									<div className="zoro-settings-card p-4 space-y-3 text-sm">
+										<div className="flex items-center gap-2">
+											<span>{t("settings.zoroConnector")}</span>
 											<Badge
 												variant={
-													connectorStatus.zotero_compat_running
-														? "default"
-														: "secondary"
+													connectorStatus.running ? "default" : "secondary"
 												}
 											>
-												{connectorStatus.zotero_compat_running
+												{connectorStatus.running
 													? t("settings.running")
 													: t("settings.stopped")}
 											</Badge>
 											<code className="bg-muted px-1 rounded text-xs">
-												:{connectorStatus.zotero_compat_port}
+												:{connectorStatus.port}
 											</code>
 										</div>
-									)}
-									{connectorStatus.zotero_compat_error && (
-										<div className="flex items-start gap-2 ml-5 rounded-md border border-amber-500/30 bg-amber-50 p-2 text-xs text-amber-700 dark:bg-amber-950 dark:text-amber-300">
-											<AlertCircle className="h-3.5 w-3.5 shrink-0 mt-0.5" />
-											<span>{connectorStatus.zotero_compat_error}</span>
-										</div>
-									)}
-								</div>
-							</div>
-						)}
 
-						{section === "ai-mcp" && (
-							<div className="space-y-5">
-								{/* Status overview */}
-								<div className="space-y-3">
-									<div className="flex items-center gap-3">
-										<span className="text-sm">{t("settings.mcpServer")}:</span>
-										<Badge
-											variant={mcpStatus?.running ? "default" : "secondary"}
-										>
-											{mcpStatus?.running
-												? (mcpStatus.transport === "http" && mcpStatus.listening === false ? t("settings.mcpAwaitingListener") : t("settings.running"))
-												: t("settings.stopped")}
-										</Badge>
-										{mcpStatus?.running && mcpStatus.pid && (
-											<span className="text-xs text-muted-foreground">
-												PID {mcpStatus.pid}
-											</span>
-										)}
-									</div>
-									{mcpStatus?.diagnostic_tail && <pre className="whitespace-pre-wrap break-all text-xs text-muted-foreground">{mcpStatus.diagnostic_tail}</pre>}
-									{mcpStatus && !mcpStatus.binary_found && (
-										<div className="flex items-center gap-2 rounded-md border border-amber-500/30 bg-amber-50 p-2 text-xs text-amber-700 dark:bg-amber-950 dark:text-amber-300">
-											<AlertCircle className="h-3.5 w-3.5 shrink-0" />
-											{t("settings.mcpBinaryNotFound")}
-										</div>
-									)}
-								</div>
+										<Separator />
 
-								<Separator />
-
-								{/* Auto-start toggle */}
-								<div className="space-y-2">
-									<label className="flex items-center gap-2 text-sm cursor-pointer">
-										<input
-											type="checkbox"
-											checked={mcpStatus?.enabled ?? false}
-											disabled={mcpStarting || !mcpStatus?.binary_found}
-											onChange={(e) => handleMcpToggle(e.target.checked)}
-											className="rounded"
-										/>
-										<span>{t("settings.autoStartMcp")}</span>
-									</label>
-									<p className="text-[11px] text-muted-foreground ml-5">
-										{t("settings.autoStartMcpDesc")}
-									</p>
-								</div>
-
-								<Separator />
-
-								{/* Config */}
-								<div className="space-y-3">
-									<p className="text-xs font-medium">
-										{t("settings.configuration")}
-									</p>
-									<div className="grid grid-cols-2 gap-3">
-										<div>
+										<div className="space-y-2">
 											<label
-												className="text-xs text-muted-foreground"
-												htmlFor="mcp-transport"
+												className="flex items-center gap-2 cursor-pointer"
+												htmlFor="zoro-settings-control-14"
 											>
-												{t("settings.transport")}
+												<Switch
+													id="zoro-settings-control-14"
+													checked={connectorStatus.zotero_compat_enabled}
+													disabled={zoteroCompatSaving}
+													onChange={(e) =>
+														handleZoteroCompatToggle(e.target.checked)
+													}
+													className="rounded"
+												/>
+												<span>{t("settings.enableZoteroCompat")}</span>
 											</label>
-											<select
-												id="mcp-transport"
-												value={mcpTransport}
-												onChange={(e) => setMcpTransport(e.target.value)}
-												className="mt-1 h-8 w-full rounded-md border bg-transparent px-2 text-sm"
-											>
-												<option value="http">HTTP (Streamable)</option>
-												<option value="stdio">{t("settings.stdio")}</option>
-											</select>
+											<p className="text-[11px] text-muted-foreground ml-5">
+												{t("settings.zoteroCompatDesc", {
+													port: connectorStatus.zotero_compat_port,
+												})}
+											</p>
+											{connectorStatus.zotero_compat_enabled && (
+												<div className="flex items-center gap-2 ml-5">
+													<span className="text-xs">
+														{t("settings.status")}:
+													</span>
+													<Badge
+														variant={
+															connectorStatus.zotero_compat_running
+																? "default"
+																: "secondary"
+														}
+													>
+														{connectorStatus.zotero_compat_running
+															? t("settings.running")
+															: t("settings.stopped")}
+													</Badge>
+													<code className="bg-muted px-1 rounded text-xs">
+														:{connectorStatus.zotero_compat_port}
+													</code>
+												</div>
+											)}
+											{connectorStatus.zotero_compat_error && (
+												<div className="flex items-start gap-2 ml-5 rounded-md border border-amber-500/30 bg-amber-50 p-2 text-xs text-amber-700 dark:bg-amber-950 dark:text-amber-300">
+													<AlertCircle className="h-3.5 w-3.5 shrink-0 mt-0.5" />
+													<span>{connectorStatus.zotero_compat_error}</span>
+												</div>
+											)}
 										</div>
-										<div>
-											<label
-												className="text-xs text-muted-foreground"
-												htmlFor="mcp-port"
-											>
-												{t("settings.httpPort")}
-											</label>
-											<input
-												id="mcp-port"
-												type="number"
-												min={1024}
-												max={65535}
-												value={mcpPort}
-												onChange={(e) =>
-													setMcpPort(
-														Math.max(
-															1024,
-															Number.parseInt(e.target.value) || 23121,
-														),
-													)
-												}
-												disabled={mcpTransport !== "http"}
-												className="mt-1 h-8 w-full rounded-md border bg-transparent px-2 text-sm disabled:opacity-50"
-											/>
-										</div>
-									</div>
-								</div>
-
-								<Separator />
-
-								{/* Controls */}
-								<div className="space-y-3">
-									<p className="text-xs font-medium">
-										{t("settings.controls")}
-									</p>
-									<div className="flex items-center gap-2 flex-wrap">
-										{mcpStatus?.running ? (
-											<>
-												<Button
-													variant="outline"
-													size="sm"
-													onClick={handleMcpStop}
-													disabled={mcpStarting}
-												>
-													{mcpStarting ? (
-														<Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
-													) : (
-														<Square className="mr-1.5 h-3.5 w-3.5" />
-													)}
-													{t("settings.stop")}
-												</Button>
-												<Button
-													variant="outline"
-													size="sm"
-													onClick={handleMcpRestart}
-													disabled={mcpStarting}
-												>
-													{mcpStarting ? (
-														<Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
-													) : (
-														<RefreshCw className="mr-1.5 h-3.5 w-3.5" />
-													)}
-													{t("settings.restart")}
-												</Button>
-											</>
-										) : (
-											<Button
-												variant="default"
-												size="sm"
-												onClick={handleMcpStart}
-												disabled={mcpStarting || !mcpStatus?.binary_found}
-											>
-												{mcpStarting ? (
-													<Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
-												) : (
-													<Play className="mr-1.5 h-3.5 w-3.5" />
-												)}
-												{t("settings.start")}
-											</Button>
-										)}
-									</div>
-								</div>
-
-								<Separator />
-
-								{/* Connection info */}
-								{mcpStatus?.running && mcpTransport === "http" && (
-									<div className="space-y-2">
-										<p className="text-xs font-medium">
-											{t("settings.connectionInfo")}
-										</p>
-										<div className="space-y-1.5">
-											<div className="flex items-center gap-2 text-xs">
-												<span className="text-muted-foreground">
-													{t("settings.endpoint")}:
-												</span>
-												<code className="bg-muted px-1.5 py-0.5 rounded">
-													http://127.0.0.1:{mcpStatus.port}/mcp
-												</code>
-											</div>
-										</div>
-										<p className="text-[11px] text-muted-foreground">
-											{t("settings.connectionInfoDesc")}
-										</p>
 									</div>
 								)}
 
-								{/* Usage hint */}
-								<div className="space-y-2">
-									<p className="text-xs font-medium">
-										{t("settings.aboutMcp")}
-									</p>
-									<p className="text-[11px] text-muted-foreground leading-relaxed">
-										{t("settings.aboutMcpDesc")}
-									</p>
-								</div>
-							</div>
-						)}
+								{section === "ai-cli" && (
+									<div className="space-y-5">
+										{/* Status */}
+										<div className="space-y-3">
+											<div className="flex items-center gap-3">
+												<span className="text-sm">
+													{t("settings.cliCommand")}:
+												</span>
+												<Badge
+													variant={
+														cliStatus?.installed ? "default" : "secondary"
+													}
+												>
+													{cliStatus?.installed
+														? t("settings.installed")
+														: t("settings.notInstalled")}
+												</Badge>
+											</div>
+											{cliStatus?.installed && cliStatus.path && (
+												<div className="flex items-center gap-2 text-xs">
+													<span className="text-muted-foreground">
+														{t("settings.cliPath")}:
+													</span>
+													<code className="bg-muted px-1.5 py-0.5 rounded">
+														{cliStatus.path}
+													</code>
+												</div>
+											)}
+											{cliStatus && !cliStatus.sidecar_found && (
+												<div className="flex items-center gap-2 rounded-md border border-amber-500/30 bg-amber-50 p-2 text-xs text-amber-700 dark:bg-amber-950 dark:text-amber-300">
+													<AlertCircle className="h-3.5 w-3.5 shrink-0" />
+													{t("settings.cliBinaryNotFound")}
+												</div>
+											)}
+										</div>
 
-						{section === "ai-cli" && (
-							<div className="space-y-5">
-								{/* Status */}
-								<div className="space-y-3">
-									<div className="flex items-center gap-3">
-										<span className="text-sm">{t("settings.cliCommand")}:</span>
-										<Badge
-											variant={cliStatus?.installed ? "default" : "secondary"}
-										>
-											{cliStatus?.installed
-												? t("settings.installed")
-												: t("settings.notInstalled")}
-										</Badge>
+										<Separator />
+
+										{/* Install / Uninstall */}
+										<div className="space-y-3">
+											<div className="flex items-center gap-2">
+												{cliStatus?.installed ? (
+													<Button
+														variant="outline"
+														size="sm"
+														onClick={handleUninstallCli}
+														disabled={cliLoading}
+													>
+														{cliLoading ? (
+															<Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+														) : (
+															<Trash2 className="mr-1.5 h-3.5 w-3.5" />
+														)}
+														{t("settings.uninstallCli")}
+													</Button>
+												) : (
+													<Button
+														variant="default"
+														size="sm"
+														onClick={handleInstallCli}
+														disabled={cliLoading || !cliStatus?.sidecar_found}
+													>
+														{cliLoading ? (
+															<Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+														) : (
+															<Download className="mr-1.5 h-3.5 w-3.5" />
+														)}
+														{t("settings.installCli")}
+													</Button>
+												)}
+											</div>
+										</div>
+
+										<Separator />
+
+										{/* About */}
+										<div className="space-y-2">
+											<p className="text-xs font-medium">
+												{t("settings.aboutCli")}
+											</p>
+											<p className="text-[11px] text-muted-foreground leading-relaxed">
+												{t("settings.aboutCliDesc")}
+											</p>
+										</div>
 									</div>
-									{cliStatus?.installed && cliStatus.path && (
-										<div className="flex items-center gap-2 text-xs">
-											<span className="text-muted-foreground">
-												{t("settings.cliPath")}:
-											</span>
-											<code className="bg-muted px-1.5 py-0.5 rounded">
-												{cliStatus.path}
-											</code>
-										</div>
-									)}
-									{cliStatus && !cliStatus.sidecar_found && (
-										<div className="flex items-center gap-2 rounded-md border border-amber-500/30 bg-amber-50 p-2 text-xs text-amber-700 dark:bg-amber-950 dark:text-amber-300">
-											<AlertCircle className="h-3.5 w-3.5 shrink-0" />
-											{t("settings.cliBinaryNotFound")}
-										</div>
-									)}
-								</div>
-
-								<Separator />
-
-								{/* Install / Uninstall */}
-								<div className="space-y-3">
-									<div className="flex items-center gap-2">
-										{cliStatus?.installed ? (
+								)}
+								<div className="zoro-settings-card p-4 space-y-5">
+									<div className="space-y-2">
+										<h3 className="text-sm font-semibold">
+											{t("settings.export")}
+										</h3>
+										<div className="flex items-center gap-2">
 											<Button
 												variant="outline"
 												size="sm"
-												onClick={handleUninstallCli}
-												disabled={cliLoading}
+												onClick={handleExportAll}
 											>
-												{cliLoading ? (
-													<Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
-												) : (
-													<Trash2 className="mr-1.5 h-3.5 w-3.5" />
-												)}
-												{t("settings.uninstallCli")}
+												{t("settings.exportAllBibtex")}
 											</Button>
-										) : (
 											<Button
-												variant="default"
+												variant="outline"
 												size="sm"
-												onClick={handleInstallCli}
-												disabled={cliLoading || !cliStatus?.sidecar_found}
+												onClick={handleExportRis}
 											>
-												{cliLoading ? (
-													<Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
-												) : (
-													<Download className="mr-1.5 h-3.5 w-3.5" />
-												)}
-												{t("settings.installCli")}
+												{t("settings.exportAllRis")}
 											</Button>
+										</div>
+										{exportResult && (
+											<div className="space-y-1">
+												<p className="text-[11px] font-medium text-muted-foreground">
+													{t("settings.bibtexOutput")}:
+												</p>
+												<pre className="max-h-32 overflow-auto rounded-md bg-muted p-2 text-[11px] font-mono">
+													{exportResult}
+												</pre>
+											</div>
+										)}
+										{exportRisResult && (
+											<div className="space-y-1">
+												<p className="text-[11px] font-medium text-muted-foreground">
+													{t("settings.risOutput")}:
+												</p>
+												<pre className="max-h-32 overflow-auto rounded-md bg-muted p-2 text-[11px] font-mono">
+													{exportRisResult}
+												</pre>
+											</div>
 										)}
 									</div>
-								</div>
 
-								<Separator />
+									<Separator />
 
-								{/* About */}
-								<div className="space-y-2">
-									<p className="text-xs font-medium">
-										{t("settings.aboutCli")}
-									</p>
-									<p className="text-[11px] text-muted-foreground leading-relaxed">
-										{t("settings.aboutCliDesc")}
-									</p>
-								</div>
-							</div>
-								)}
-								<div className="rounded-lg border bg-card/50 p-4 space-y-5">
-								<div className="space-y-2">
-									<h3 className="text-sm font-semibold">
-										{t("settings.export")}
-									</h3>
-									<div className="flex items-center gap-2">
+									<div className="space-y-2">
+										<h3 className="text-sm font-semibold">
+											{t("zoteroImport.sectionTitle")}
+										</h3>
+										<p className="text-[11px] text-muted-foreground">
+											{t("zoteroImport.sectionDesc")}
+										</p>
 										<Button
 											variant="outline"
 											size="sm"
-											onClick={handleExportAll}
+											onClick={() => setZoteroImportOpen(true)}
 										>
-											{t("settings.exportAllBibtex")}
+											{t("zoteroImport.importFromZotero")}
 										</Button>
+										<ZoteroSyncSettings />
+										<ZoteroImportDialog
+											open={zoteroImportOpen}
+											onClose={() => setZoteroImportOpen(false)}
+										/>
+									</div>
+
+									<Separator />
+
+									<div className="space-y-2">
+										<h3 className="text-sm font-semibold">
+											{t("settings.libraryStatistics")}
+										</h3>
+										<div className="grid grid-cols-3 gap-2 text-xs">
+											<div className="rounded-md border p-2.5">
+												<p className="text-muted-foreground">
+													{t("settings.papers")}
+												</p>
+												<p className="text-lg font-semibold">
+													{storageInfo?.total_papers ?? 0}
+												</p>
+											</div>
+											<div className="rounded-md border p-2.5">
+												<p className="text-muted-foreground">
+													{t("settings.collections")}
+												</p>
+												<p className="text-lg font-semibold">
+													{collections.length}
+												</p>
+											</div>
+											<div className="rounded-md border p-2.5">
+												<p className="text-muted-foreground">
+													{t("paper.tags")}
+												</p>
+												<p className="text-lg font-semibold">{tags.length}</p>
+											</div>
+										</div>
+									</div>
+
+									<Separator />
+
+									<div className="space-y-2">
+										<h3 className="text-sm font-semibold">
+											{t("settings.cache")}
+										</h3>
 										<Button
 											variant="outline"
 											size="sm"
-											onClick={handleExportRis}
+											className="text-destructive hover:text-destructive"
+											onClick={handleClearTranslations}
+											disabled={clearingTranslations}
 										>
-											{t("settings.exportAllRis")}
+											<Trash2 className="mr-1.5 h-3.5 w-3.5" />
+											{clearingTranslations
+												? t("settings.clearing")
+												: t("settings.clearTranslationCache")}
 										</Button>
+										<p className="text-[11px] text-muted-foreground">
+											{t("settings.clearTranslationCacheDesc")}
+										</p>
 									</div>
-									{exportResult && (
-										<div className="space-y-1">
-											<p className="text-[11px] font-medium text-muted-foreground">
-												{t("settings.bibtexOutput")}:
-											</p>
-											<pre className="max-h-32 overflow-auto rounded-md bg-muted p-2 text-[11px] font-mono">
-												{exportResult}
-											</pre>
-										</div>
-									)}
-									{exportRisResult && (
-										<div className="space-y-1">
-											<p className="text-[11px] font-medium text-muted-foreground">
-												{t("settings.risOutput")}:
-											</p>
-											<pre className="max-h-32 overflow-auto rounded-md bg-muted p-2 text-[11px] font-mono">
-												{exportRisResult}
-											</pre>
-										</div>
-									)}
-								</div>
 
-								<Separator />
+									<Separator />
 
-								<div className="space-y-2">
-									<h3 className="text-sm font-semibold">
-										{t("zoteroImport.sectionTitle")}
-									</h3>
-									<p className="text-[11px] text-muted-foreground">
-										{t("zoteroImport.sectionDesc")}
-									</p>
-									<Button
-										variant="outline"
-										size="sm"
-										onClick={() => setZoteroImportOpen(true)}
-									>
-										{t("zoteroImport.importFromZotero")}
-									</Button>
-									<ZoteroSyncSettings />
-									<ZoteroImportDialog
-										open={zoteroImportOpen}
-										onClose={() => setZoteroImportOpen(false)}
-									/>
-								</div>
-
-								<Separator />
-
-								<div className="space-y-2">
-									<h3 className="text-sm font-semibold">
-										{t("settings.libraryStatistics")}
-									</h3>
-									<div className="grid grid-cols-3 gap-2 text-xs">
-										<div className="rounded-md border p-2.5">
-											<p className="text-muted-foreground">
-												{t("settings.papers")}
-											</p>
-											<p className="text-lg font-semibold">
-												{storageInfo?.total_papers ?? 0}
-											</p>
-										</div>
-										<div className="rounded-md border p-2.5">
-											<p className="text-muted-foreground">
-												{t("settings.collections")}
-											</p>
-											<p className="text-lg font-semibold">
-												{collections.length}
-											</p>
-										</div>
-										<div className="rounded-md border p-2.5">
-											<p className="text-muted-foreground">{t("paper.tags")}</p>
-											<p className="text-lg font-semibold">{tags.length}</p>
+									<div className="space-y-2">
+										<h3 className="text-sm font-semibold">
+											{t("settings.dataDirectory")}
+										</h3>
+										<div className="flex items-center gap-2">
+											<code className="bg-muted px-2 py-0.5 rounded text-xs">
+												{storageInfo?.data_dir ?? "~/.zoro/"}
+											</code>
+											<Button
+												variant="outline"
+												size="sm"
+												onClick={handleChangeDataDir}
+												disabled={changingDataDir}
+											>
+												<FolderOpen className="mr-1.5 h-3.5 w-3.5" />
+												{changingDataDir
+													? t("settings.changingDataDir")
+													: t("settings.changeDataDir")}
+											</Button>
 										</div>
 									</div>
-								</div>
-
-								<Separator />
-
-								<div className="space-y-2">
-									<h3 className="text-sm font-semibold">
-										{t("settings.cache")}
-									</h3>
-									<Button
-										variant="outline"
-										size="sm"
-										className="text-destructive hover:text-destructive"
-										onClick={handleClearTranslations}
-										disabled={clearingTranslations}
-									>
-										<Trash2 className="mr-1.5 h-3.5 w-3.5" />
-										{clearingTranslations
-											? t("settings.clearing")
-											: t("settings.clearTranslationCache")}
-									</Button>
-									<p className="text-[11px] text-muted-foreground">
-										{t("settings.clearTranslationCacheDesc")}
-									</p>
-								</div>
-
-								<Separator />
-
-								<div className="space-y-2">
-									<h3 className="text-sm font-semibold">
-										{t("settings.dataDirectory")}
-									</h3>
-									<div className="flex items-center gap-2">
-										<code className="bg-muted px-2 py-0.5 rounded text-xs">
-											{storageInfo?.data_dir ?? "~/.zoro/"}
-										</code>
-										<Button
-											variant="outline"
-											size="sm"
-											onClick={handleChangeDataDir}
-											disabled={changingDataDir}
-										>
-											<FolderOpen className="mr-1.5 h-3.5 w-3.5" />
-											{changingDataDir
-												? t("settings.changingDataDir")
-												: t("settings.changeDataDir")}
-										</Button>
-									</div>
-								</div>
 								</div>
 							</div>
 						)}
@@ -4641,469 +4595,489 @@ export function Settings() {
 						{section === "storage-sync" && (
 							<div className="grid grid-cols-1 lg:grid-cols-2 2xl:grid-cols-3 gap-4 items-start">
 								{storageInfo && (
-								<div className="rounded-lg border bg-card/50 p-4 space-y-3">
-								<div className="text-sm">
-									<span className="text-xs text-muted-foreground">
-										{t("settings.dataDirectory")}:
-									</span>
-									<code className="ml-2 bg-muted px-1.5 py-0.5 rounded text-xs">
-										{storageInfo.data_dir}
-									</code>
-									<Button
-										variant="outline"
-										size="sm"
-										className="ml-2 h-6 px-2 text-xs"
-										onClick={handleChangeDataDir}
-										disabled={changingDataDir}
-									>
-										<FolderOpen className="mr-1 h-3 w-3" />
-										{changingDataDir
-											? t("settings.changingDataDir")
-											: t("settings.changeDataDir")}
-									</Button>
-								</div>
-
-								<div className="grid grid-cols-2 gap-2 text-xs">
-									<div className="rounded-md border p-2">
-										<p className="text-muted-foreground">
-											{t("settings.papersInLibrary")}
-										</p>
-										<p className="text-lg font-semibold">
-											{storageInfo.total_papers}
-										</p>
-									</div>
-									<div className="rounded-md border p-2">
-										<p className="text-muted-foreground">
-											{t("settings.feedCacheItems")}
-										</p>
-										<p className="text-lg font-semibold">
-											{storageInfo.feed_cache_items}
-										</p>
-										<p className="text-[10px] text-muted-foreground">
-											{t("settings.ofTotal", {
-												count: storageInfo.feed_total_items,
-											})}
-										</p>
-									</div>
-								</div>
-
-								<div className="space-y-1.5">
-									<label
-										className="text-xs font-medium"
-										htmlFor="retention-days"
-									>
-										{t("settings.autoDeleteCachedFeedItems")}
-									</label>
-									<div className="flex items-center gap-2">
-										<input
-											id="retention-days"
-											type="number"
-											min={1}
-											max={365}
-											value={retentionDays}
-											onChange={(e) =>
-												setRetentionDays(
-													Math.max(1, Number.parseInt(e.target.value) || 7),
-												)
-											}
-											className="h-8 w-20 rounded-md border bg-transparent px-2 text-sm"
-										/>
-										<span className="text-xs text-muted-foreground">
-											{t("settings.days")}
-										</span>
-									</div>
-									<p className="text-[11px] text-muted-foreground">
-										{t("settings.itemsNeverDeleted")}
-									</p>
-								</div>
-
-								<Button
-									variant="outline"
-									size="sm"
-									className="text-destructive hover:text-destructive"
-									onClick={handleClearCache}
-									disabled={clearingCache || storageInfo.feed_cache_items === 0}
-								>
-									<Trash2 className="mr-1.5 h-3.5 w-3.5" />
-									{clearingCache
-										? t("settings.clearing")
-										: t("settings.clearFeedCache", {
-												count: storageInfo.feed_cache_items,
-											})}
-								</Button>
-							</div>
-								)}
-								<div className="rounded-lg border bg-card/50 p-4 space-y-3 lg:col-span-1 2xl:col-span-2">
-								{syncStatus && (
-									<div className="flex items-center gap-2 text-sm flex-wrap">
-										<span>{t("settings.status")}:</span>
-										<Badge
-											variant={syncStatus.enabled ? "default" : "secondary"}
-										>
-											{syncStatus.syncing
-												? t("settings.syncing")
-												: syncStatus.enabled
-													? t("settings.enabled")
-													: t("settings.disabled")}
-										</Badge>
-										{syncStatus.last_sync_time && (
+									<div className="zoro-settings-card p-4 space-y-3">
+										<div className="text-sm">
 											<span className="text-xs text-muted-foreground">
-												{t("settings.lastSync")}:{" "}
-												{new Date(syncStatus.last_sync_time).toLocaleString()}
+												{t("settings.dataDirectory")}:
 											</span>
-										)}
-										{syncStatus.last_error && (
-											<span className="text-xs text-destructive flex items-center gap-1">
-												<AlertCircle className="h-3 w-3" />
-												{syncStatus.last_error.slice(0, 60)}
-											</span>
-										)}
+											<code className="ml-2 bg-muted px-1.5 py-0.5 rounded text-xs">
+												{storageInfo.data_dir}
+											</code>
+											<Button
+												variant="outline"
+												size="sm"
+												className="ml-2 h-6 px-2 text-xs"
+												onClick={handleChangeDataDir}
+												disabled={changingDataDir}
+											>
+												<FolderOpen className="mr-1 h-3 w-3" />
+												{changingDataDir
+													? t("settings.changingDataDir")
+													: t("settings.changeDataDir")}
+											</Button>
+										</div>
+
+										<div className="grid grid-cols-2 gap-2 text-xs">
+											<div className="rounded-md border p-2">
+												<p className="text-muted-foreground">
+													{t("settings.papersInLibrary")}
+												</p>
+												<p className="text-lg font-semibold">
+													{storageInfo.total_papers}
+												</p>
+											</div>
+											<div className="rounded-md border p-2">
+												<p className="text-muted-foreground">
+													{t("settings.feedCacheItems")}
+												</p>
+												<p className="text-lg font-semibold">
+													{storageInfo.feed_cache_items}
+												</p>
+												<p className="text-[10px] text-muted-foreground">
+													{t("settings.ofTotal", {
+														count: storageInfo.feed_total_items,
+													})}
+												</p>
+											</div>
+										</div>
+
+										<div className="space-y-1.5">
+											<label
+												className="text-xs font-medium"
+												htmlFor="retention-days"
+											>
+												{t("settings.autoDeleteCachedFeedItems")}
+											</label>
+											<div className="flex items-center gap-2">
+												<input
+													id="retention-days"
+													type="number"
+													min={1}
+													max={365}
+													value={retentionDays}
+													onChange={(e) =>
+														setRetentionDays(
+															Math.max(1, Number.parseInt(e.target.value) || 7),
+														)
+													}
+													className="h-8 w-20 rounded-md border bg-transparent px-2 text-sm"
+												/>
+												<span className="text-xs text-muted-foreground">
+													{t("settings.days")}
+												</span>
+											</div>
+											<p className="text-[11px] text-muted-foreground">
+												{t("settings.itemsNeverDeleted")}
+											</p>
+										</div>
+
+										<Button
+											variant="outline"
+											size="sm"
+											className="text-destructive hover:text-destructive"
+											onClick={handleClearCache}
+											disabled={
+												clearingCache || storageInfo.feed_cache_items === 0
+											}
+										>
+											<Trash2 className="mr-1.5 h-3.5 w-3.5" />
+											{clearingCache
+												? t("settings.clearing")
+												: t("settings.clearFeedCache", {
+														count: storageInfo.feed_cache_items,
+													})}
+										</Button>
 									</div>
 								)}
+								<div className="zoro-settings-card p-4 space-y-3 lg:col-span-1 2xl:col-span-2">
+									{syncStatus && (
+										<div className="flex items-center gap-2 text-sm flex-wrap">
+											<span>{t("settings.status")}:</span>
+											<Badge
+												variant={syncStatus.enabled ? "default" : "secondary"}
+											>
+												{syncStatus.syncing
+													? t("settings.syncing")
+													: syncStatus.enabled
+														? t("settings.enabled")
+														: t("settings.disabled")}
+											</Badge>
+											{syncStatus.last_sync_time && (
+												<span className="text-xs text-muted-foreground">
+													{t("settings.lastSync")}:{" "}
+													{new Date(syncStatus.last_sync_time).toLocaleString()}
+												</span>
+											)}
+											{syncStatus.last_error && (
+												<span className="text-xs text-destructive flex items-center gap-1">
+													<AlertCircle className="h-3 w-3" />
+													{syncStatus.last_error.slice(0, 60)}
+												</span>
+											)}
+										</div>
+									)}
 
-								<div className="space-y-2">
-									<div>
-										<label className="text-xs font-medium" htmlFor="sync-url">
-											{t("settings.webdavServerUrl")}
-										</label>
-										<input
-											id="sync-url"
-											type="url"
-											placeholder="https://dav.jianguoyun.com/dav/"
-											value={syncUrl}
-											onChange={(e) => setSyncUrl(e.target.value)}
-											className="mt-1 h-8 w-full rounded-md border bg-transparent px-2 text-sm"
-										/>
+									<div className="space-y-2">
+										<div>
+											<label className="text-xs font-medium" htmlFor="sync-url">
+												{t("settings.webdavServerUrl")}
+											</label>
+											<input
+												id="sync-url"
+												type="url"
+												placeholder="https://dav.jianguoyun.com/dav/"
+												value={syncUrl}
+												onChange={(e) => setSyncUrl(e.target.value)}
+												className="mt-1 h-8 w-full rounded-md border bg-transparent px-2 text-sm"
+											/>
+										</div>
+										<div className="grid grid-cols-2 gap-2">
+											<div>
+												<label
+													className="text-xs font-medium"
+													htmlFor="sync-user"
+												>
+													{t("settings.username")}
+												</label>
+												<input
+													id="sync-user"
+													type="text"
+													value={syncUsername}
+													onChange={(e) => setSyncUsername(e.target.value)}
+													className="mt-1 h-8 w-full rounded-md border bg-transparent px-2 text-sm"
+												/>
+											</div>
+											<div>
+												<label
+													className="text-xs font-medium"
+													htmlFor="sync-pass"
+												>
+													{t("settings.password")}
+												</label>
+												<input
+													id="sync-pass"
+													type="password"
+													placeholder={
+														syncPasswordSet
+															? t("settings.passwordKeepPlaceholder")
+															: ""
+													}
+													value={syncPassword}
+													onChange={(e) => setSyncPassword(e.target.value)}
+													className="mt-1 h-8 w-full rounded-md border bg-transparent px-2 text-sm"
+												/>
+											</div>
+										</div>
+										<div className="grid grid-cols-2 gap-2">
+											<div>
+												<label
+													className="text-xs font-medium"
+													htmlFor="sync-path"
+												>
+													{t("settings.remotePath")}
+												</label>
+												<input
+													id="sync-path"
+													type="text"
+													placeholder="/"
+													value={syncRemotePath}
+													onChange={(e) => setSyncRemotePath(e.target.value)}
+													className="mt-1 h-8 w-full rounded-md border bg-transparent px-2 text-sm"
+												/>
+											</div>
+											<div>
+												<label
+													className="text-xs font-medium"
+													htmlFor="sync-interval"
+												>
+													{t("settings.syncInterval")}
+												</label>
+												<input
+													id="sync-interval"
+													type="number"
+													min={1}
+													max={60}
+													value={syncInterval}
+													onChange={(e) =>
+														setSyncInterval(
+															Math.max(1, Number.parseInt(e.target.value) || 5),
+														)
+													}
+													className="mt-1 h-8 w-full rounded-md border bg-transparent px-2 text-sm"
+												/>
+											</div>
+										</div>
 									</div>
-									<div className="grid grid-cols-2 gap-2">
-										<div>
+
+									{/* Sync content options */}
+									<div className="space-y-3">
+										<h4 className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">
+											{t("settings.syncContentOptions")}
+										</h4>
+										<div className="grid grid-cols-2 gap-2">
 											<label
-												className="text-xs font-medium"
-												htmlFor="sync-user"
+												className="flex items-center gap-2 text-xs cursor-pointer"
+												htmlFor="zoro-settings-control-15"
 											>
-												{t("settings.username")}
+												<Switch
+													id="zoro-settings-control-15"
+													checked={syncCollections}
+													onChange={(e) => setSyncCollections(e.target.checked)}
+													className="h-3.5 w-3.5 rounded border"
+												/>
+												{t("settings.syncCollectionsLabel")}
 											</label>
-											<input
-												id="sync-user"
-												type="text"
-												value={syncUsername}
-												onChange={(e) => setSyncUsername(e.target.value)}
-												className="mt-1 h-8 w-full rounded-md border bg-transparent px-2 text-sm"
-											/>
+											<label
+												className="flex items-center gap-2 text-xs cursor-pointer"
+												htmlFor="zoro-settings-control-16"
+											>
+												<Switch
+													id="zoro-settings-control-16"
+													checked={syncTags}
+													onChange={(e) => setSyncTags(e.target.checked)}
+													className="h-3.5 w-3.5 rounded border"
+												/>
+												{t("settings.syncTagsLabel")}
+											</label>
+											<label
+												className="flex items-center gap-2 text-xs cursor-pointer"
+												htmlFor="zoro-settings-control-17"
+											>
+												<Switch
+													id="zoro-settings-control-17"
+													checked={syncAnnotations}
+													onChange={(e) => setSyncAnnotations(e.target.checked)}
+													className="h-3.5 w-3.5 rounded border"
+												/>
+												{t("settings.syncAnnotationsLabel")}
+											</label>
+											<label
+												className="flex items-center gap-2 text-xs cursor-pointer"
+												htmlFor="zoro-settings-control-18"
+											>
+												<Switch
+													id="zoro-settings-control-18"
+													checked={syncReaderState}
+													onChange={(e) => setSyncReaderState(e.target.checked)}
+													className="h-3.5 w-3.5 rounded border"
+												/>
+												{t("settings.syncReaderStateLabel")}
+											</label>
+											<label
+												className="flex items-center gap-2 text-xs cursor-pointer"
+												htmlFor="zoro-settings-control-19"
+											>
+												<Switch
+													id="zoro-settings-control-19"
+													checked={syncNotes}
+													onChange={(e) => setSyncNotes(e.target.checked)}
+													className="h-3.5 w-3.5 rounded border"
+												/>
+												{t("settings.syncNotesLabel")}
+											</label>
+											<label
+												className="flex items-center gap-2 text-xs cursor-pointer"
+												htmlFor="zoro-settings-control-20"
+											>
+												<Switch
+													id="zoro-settings-control-20"
+													checked={syncAttachments}
+													onChange={(e) => setSyncAttachments(e.target.checked)}
+													className="h-3.5 w-3.5 rounded border"
+												/>
+												{t("settings.syncAttachmentsLabel")}
+											</label>
 										</div>
-										<div>
+
+										{/* Max file size limit */}
+										<div className="flex items-center gap-2">
 											<label
-												className="text-xs font-medium"
-												htmlFor="sync-pass"
+												className="text-xs font-medium whitespace-nowrap"
+												htmlFor="max-file-size"
 											>
-												{t("settings.password")}
+												{t("settings.maxFileSizeLabel")}
 											</label>
 											<input
-												id="sync-pass"
-												type="password"
-												placeholder={
-													syncPasswordSet
-														? t("settings.passwordKeepPlaceholder")
-														: ""
-												}
-												value={syncPassword}
-												onChange={(e) => setSyncPassword(e.target.value)}
-												className="mt-1 h-8 w-full rounded-md border bg-transparent px-2 text-sm"
-											/>
-										</div>
-									</div>
-									<div className="grid grid-cols-2 gap-2">
-										<div>
-											<label
-												className="text-xs font-medium"
-												htmlFor="sync-path"
-											>
-												{t("settings.remotePath")}
-											</label>
-											<input
-												id="sync-path"
-												type="text"
-												placeholder="/"
-												value={syncRemotePath}
-												onChange={(e) => setSyncRemotePath(e.target.value)}
-												className="mt-1 h-8 w-full rounded-md border bg-transparent px-2 text-sm"
-											/>
-										</div>
-										<div>
-											<label
-												className="text-xs font-medium"
-												htmlFor="sync-interval"
-											>
-												{t("settings.syncInterval")}
-											</label>
-											<input
-												id="sync-interval"
+												id="max-file-size"
 												type="number"
-												min={1}
-												max={60}
-												value={syncInterval}
+												min={0}
+												value={maxFileSizeMb}
 												onChange={(e) =>
-													setSyncInterval(
-														Math.max(1, Number.parseInt(e.target.value) || 5),
+													setMaxFileSizeMb(
+														Math.max(0, Number.parseInt(e.target.value) || 0),
 													)
 												}
-												className="mt-1 h-8 w-full rounded-md border bg-transparent px-2 text-sm"
+												className="h-8 w-24 rounded-md border bg-transparent px-2 text-sm"
 											/>
+											<span className="text-xs text-muted-foreground">
+												{t("settings.maxFileSizeHint")}
+											</span>
 										</div>
-									</div>
-								</div>
 
-								{/* Sync content options */}
-								<div className="space-y-3">
-									<h4 className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">
-										{t("settings.syncContentOptions")}
-									</h4>
-									<div className="grid grid-cols-2 gap-2">
-										<label className="flex items-center gap-2 text-xs cursor-pointer">
-											<input
-												type="checkbox"
-												checked={syncCollections}
-												onChange={(e) => setSyncCollections(e.target.checked)}
-												className="h-3.5 w-3.5 rounded border"
-											/>
-											{t("settings.syncCollectionsLabel")}
-										</label>
-										<label className="flex items-center gap-2 text-xs cursor-pointer">
-											<input
-												type="checkbox"
-												checked={syncTags}
-												onChange={(e) => setSyncTags(e.target.checked)}
-												className="h-3.5 w-3.5 rounded border"
-											/>
-											{t("settings.syncTagsLabel")}
-										</label>
-										<label className="flex items-center gap-2 text-xs cursor-pointer">
-											<input
-												type="checkbox"
-												checked={syncAnnotations}
-												onChange={(e) => setSyncAnnotations(e.target.checked)}
-												className="h-3.5 w-3.5 rounded border"
-											/>
-											{t("settings.syncAnnotationsLabel")}
-										</label>
-										<label className="flex items-center gap-2 text-xs cursor-pointer">
-											<input
-												type="checkbox"
-												checked={syncReaderState}
-												onChange={(e) => setSyncReaderState(e.target.checked)}
-												className="h-3.5 w-3.5 rounded border"
-											/>
-											{t("settings.syncReaderStateLabel")}
-										</label>
-										<label className="flex items-center gap-2 text-xs cursor-pointer">
-											<input
-												type="checkbox"
-												checked={syncNotes}
-												onChange={(e) => setSyncNotes(e.target.checked)}
-												className="h-3.5 w-3.5 rounded border"
-											/>
-											{t("settings.syncNotesLabel")}
-										</label>
-										<label className="flex items-center gap-2 text-xs cursor-pointer">
-											<input
-												type="checkbox"
-												checked={syncAttachments}
-												onChange={(e) => setSyncAttachments(e.target.checked)}
-												className="h-3.5 w-3.5 rounded border"
-											/>
-											{t("settings.syncAttachmentsLabel")}
-										</label>
-									</div>
-
-									{/* Max file size limit */}
-									<div className="flex items-center gap-2">
-										<label
-											className="text-xs font-medium whitespace-nowrap"
-											htmlFor="max-file-size"
-										>
-											{t("settings.maxFileSizeLabel")}
-										</label>
-										<input
-											id="max-file-size"
-											type="number"
-											min={0}
-											value={maxFileSizeMb}
-											onChange={(e) =>
-												setMaxFileSizeMb(
-													Math.max(0, Number.parseInt(e.target.value) || 0),
-												)
-											}
-											className="h-8 w-24 rounded-md border bg-transparent px-2 text-sm"
-										/>
-										<span className="text-xs text-muted-foreground">
-											{t("settings.maxFileSizeHint")}
-										</span>
-									</div>
-
-									<div className="grid grid-cols-2 gap-2">
-										<div>
-											<label
-												className="text-xs font-medium"
-												htmlFor="pdf-download-mode"
-											>
-												{t("settings.pdfDownloadMode")}
-											</label>
-											<select
-												id="pdf-download-mode"
-												value={pdfDownloadMode}
+										<div className="grid grid-cols-2 gap-2">
+											<div>
+												<label
+													className="text-xs font-medium"
+													htmlFor="pdf-download-mode"
+												>
+													{t("settings.pdfDownloadMode")}
+												</label>
+												<DesktopSelect
+													id="pdf-download-mode"
+													value={pdfDownloadMode}
 													onChange={(e) => {
 														setPdfDownloadMode(e.target.value);
 													}}
-												className="mt-1 h-8 w-full rounded-md border bg-transparent px-2 text-sm"
-											>
-												<option value="on_demand">
-													{t("settings.pdfOnDemand")}
-												</option>
-												<option value="full">{t("settings.pdfFull")}</option>
-											</select>
-										</div>
-										<div>
-											<label
-												className="text-xs font-medium"
-												htmlFor="conflict-strategy"
-											>
-												{t("settings.conflictStrategy")}
-											</label>
-											<select
-												id="conflict-strategy"
-												value={conflictStrategy}
-												onChange={(e) => setConflictStrategy(e.target.value)}
-												className="mt-1 h-8 w-full rounded-md border bg-transparent px-2 text-sm"
-											>
-												<option value="auto_merge">
-													{t("settings.conflictAutoMerge")}
-												</option>
-												<option value="prefer_local">
-													{t("settings.conflictPreferLocal")}
-												</option>
-												<option value="prefer_remote">
-													{t("settings.conflictPreferRemote")}
-												</option>
-											</select>
+													className="mt-1 h-8 w-full rounded-md border bg-transparent px-2 text-sm"
+												>
+													<option value="on_demand">
+														{t("settings.pdfOnDemand")}
+													</option>
+													<option value="full">{t("settings.pdfFull")}</option>
+												</DesktopSelect>
+											</div>
+											<div>
+												<label
+													className="text-xs font-medium"
+													htmlFor="conflict-strategy"
+												>
+													{t("settings.conflictStrategy")}
+												</label>
+												<DesktopSelect
+													id="conflict-strategy"
+													value={conflictStrategy}
+													onChange={(e) => setConflictStrategy(e.target.value)}
+													className="mt-1 h-8 w-full rounded-md border bg-transparent px-2 text-sm"
+												>
+													<option value="auto_merge">
+														{t("settings.conflictAutoMerge")}
+													</option>
+													<option value="prefer_local">
+														{t("settings.conflictPreferLocal")}
+													</option>
+													<option value="prefer_remote">
+														{t("settings.conflictPreferRemote")}
+													</option>
+												</DesktopSelect>
+											</div>
 										</div>
 									</div>
-								</div>
 
-								{syncTestResult && (
-									<div
-										className={`flex items-center gap-2 rounded-md border p-2 text-xs ${
-											syncTestResult.ok
-												? "border-green-500/30 bg-green-50 text-green-700 dark:bg-green-950 dark:text-green-300"
-												: "border-red-500/30 bg-red-50 text-red-700 dark:bg-red-950 dark:text-red-300"
-										}`}
-									>
-										{syncTestResult.ok ? (
-											<CheckCircle className="h-3.5 w-3.5 shrink-0" />
-										) : (
-											<AlertCircle className="h-3.5 w-3.5 shrink-0" />
+									{syncTestResult && (
+										<div
+											className={`flex items-center gap-2 rounded-md border p-2 text-xs ${
+												syncTestResult.ok
+													? "border-green-500/30 bg-green-50 text-green-700 dark:bg-green-950 dark:text-green-300"
+													: "border-red-500/30 bg-red-50 text-red-700 dark:bg-red-950 dark:text-red-300"
+											}`}
+										>
+											{syncTestResult.ok ? (
+												<CheckCircle className="h-3.5 w-3.5 shrink-0" />
+											) : (
+												<AlertCircle className="h-3.5 w-3.5 shrink-0" />
+											)}
+											{syncTestResult.msg}
+										</div>
+									)}
+
+									<div className="flex items-center gap-2 flex-wrap">
+										<Button
+											variant="outline"
+											size="sm"
+											onClick={handleSyncTest}
+											disabled={
+												syncTesting ||
+												!syncUrl ||
+												!syncUsername ||
+												(!syncPassword && !syncPasswordSet)
+											}
+										>
+											{syncTesting ? (
+												<>
+													<Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+													{t("settings.testing")}
+												</>
+											) : (
+												t("settings.testConnection")
+											)}
+										</Button>
+										<Button
+											variant="default"
+											size="sm"
+											onClick={handleSyncSave}
+											disabled={
+												syncSaving ||
+												!syncUrl ||
+												!syncUsername ||
+												(!syncPassword && !syncPasswordSet) ||
+												(!syncTestResult?.ok && !syncEnabled)
+											}
+										>
+											{syncSaving ? (
+												<>
+													<Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+													{t("common.saving")}
+												</>
+											) : syncEnabled ? (
+												t("settings.updateConfig")
+											) : (
+												t("settings.enableSync")
+											)}
+										</Button>
+										{syncEnabled && (
+											<>
+												<Button
+													variant="outline"
+													size="sm"
+													onClick={handleTriggerSync}
+													disabled={syncTriggering || syncStatus?.syncing}
+												>
+													{syncTriggering || syncStatus?.syncing ? (
+														<>
+															<Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+															{t("settings.syncing")}
+														</>
+													) : (
+														<>
+															<RefreshCw className="mr-1.5 h-3.5 w-3.5" />
+															{t("settings.syncNow")}
+														</>
+													)}
+												</Button>
+												<Button
+													variant="outline"
+													size="sm"
+													className="text-destructive hover:text-destructive"
+													onClick={handleSyncDisable}
+													disabled={syncSaving}
+												>
+													{t("settings.disable")}
+												</Button>
+											</>
 										)}
-										{syncTestResult.msg}
 									</div>
-								)}
 
-								<div className="flex items-center gap-2 flex-wrap">
-									<Button
-										variant="outline"
-										size="sm"
-										onClick={handleSyncTest}
-										disabled={
-											syncTesting ||
-											!syncUrl ||
-											!syncUsername ||
-											(!syncPassword && !syncPasswordSet)
-										}
-									>
-										{syncTesting ? (
-											<>
-												<Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
-												{t("settings.testing")}
-											</>
-										) : (
-											t("settings.testConnection")
-										)}
-									</Button>
-									<Button
-										variant="default"
-										size="sm"
-										onClick={handleSyncSave}
-										disabled={
-											syncSaving ||
-											!syncUrl ||
-											!syncUsername ||
-											(!syncPassword && !syncPasswordSet) ||
-											(!syncTestResult?.ok && !syncEnabled)
-										}
-									>
-										{syncSaving ? (
-											<>
-												<Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
-												{t("common.saving")}
-											</>
-										) : syncEnabled ? (
-											t("settings.updateConfig")
-										) : (
-											t("settings.enableSync")
-										)}
-									</Button>
-									{syncEnabled && (
-										<>
-											<Button
-												variant="outline"
-												size="sm"
-												onClick={handleTriggerSync}
-												disabled={syncTriggering || syncStatus?.syncing}
-											>
-												{syncTriggering || syncStatus?.syncing ? (
-													<>
-														<Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
-														{t("settings.syncing")}
-													</>
-												) : (
-													<>
-														<RefreshCw className="mr-1.5 h-3.5 w-3.5" />
-														{t("settings.syncNow")}
-													</>
-												)}
-											</Button>
-											<Button
-												variant="outline"
-												size="sm"
-												className="text-destructive hover:text-destructive"
-												onClick={handleSyncDisable}
-												disabled={syncSaving}
-											>
-												{t("settings.disable")}
-											</Button>
-										</>
+									{syncStatus && syncStatus.devices.length > 0 && (
+										<div className="space-y-1">
+											<p className="text-xs font-medium">
+												{t("settings.connectedDevices")}
+											</p>
+											{syncStatus.devices.map((dev) => (
+												<div
+													key={dev.device_id}
+													className="flex items-center justify-between rounded-md border p-2 text-xs"
+												>
+													<span className="font-medium">{dev.device_name}</span>
+													<span className="text-muted-foreground">
+														{dev.last_sync_time
+															? new Date(dev.last_sync_time).toLocaleString()
+															: t("settings.neverSynced")}
+													</span>
+												</div>
+											))}
+										</div>
 									)}
 								</div>
-
-								{syncStatus && syncStatus.devices.length > 0 && (
-									<div className="space-y-1">
-										<p className="text-xs font-medium">
-											{t("settings.connectedDevices")}
-										</p>
-										{syncStatus.devices.map((dev) => (
-											<div
-												key={dev.device_id}
-												className="flex items-center justify-between rounded-md border p-2 text-xs"
-											>
-												<span className="font-medium">{dev.device_name}</span>
-												<span className="text-muted-foreground">
-													{dev.last_sync_time
-														? new Date(dev.last_sync_time).toLocaleString()
-														: t("settings.neverSynced")}
-												</span>
-											</div>
-										))}
-									</div>
-								)}
-							</div>
 							</div>
 						)}
 
@@ -5116,299 +5090,302 @@ export function Settings() {
 						{section === "reader" && (
 							<div className="space-y-6">
 								<div className="grid grid-cols-1 lg:grid-cols-2 2xl:grid-cols-3 gap-4 items-start">
-								{/* Reader */}
-								<div className="rounded-lg border bg-card/50 p-4 space-y-2">
-									<p className="text-xs font-medium">{t("settings.reader")}</p>
-									<div>
-										<label
-											className="text-xs text-muted-foreground"
-											htmlFor="citation-preview-mode"
-										>
-											{t("settings.citationHoverPreview")}
-										</label>
-										<select
-											id="citation-preview-mode"
-											value={citationPreviewMode}
-											onChange={(e) =>
-												setCitationPreviewMode(
-													e.target.value as CitationPreviewMode,
-												)
-											}
-											className="mt-1 h-8 w-full max-w-xs rounded-md border bg-transparent px-2 text-sm"
-										>
-											<option value="auto">{t("settings.autoMode")}</option>
-											<option value="text">{t("settings.textMode")}</option>
-											<option value="image">{t("settings.imageMode")}</option>
-											<option value="off">{t("settings.offMode")}</option>
-										</select>
-										<p className="text-[11px] text-muted-foreground mt-1">
-											{t("settings.citationHoverPreviewDesc")}
-										</p>
-									</div>
-									<div>
-										<label
-											className="text-xs text-muted-foreground"
-											htmlFor="terminal-font-size"
-										>
-											{t("settings.terminalFontSize")}: {terminalFontSize}px
-										</label>
-										<input
-											id="terminal-font-size"
-											type="range"
-											min={10}
-											max={24}
-											step={1}
-											value={terminalFontSize}
-											onChange={(e) =>
-												setTerminalFontSize(Number(e.target.value))
-											}
-											className="mt-1 w-full max-w-xs"
-										/>
-										<p className="text-[11px] text-muted-foreground mt-1">
-											{t("settings.terminalFontSizeDesc")}
-										</p>
-									</div>
-								</div>
-
-								{/* Reader Panels */}
-								<ReaderPanelsSettings />
-
-								{/* HTML Reader Typography */}
-								<div className="rounded-lg border bg-card/50 p-4 space-y-3 lg:col-span-2 2xl:col-span-2">
-									<div>
+									{/* Reader */}
+									<div className="zoro-settings-card p-4 space-y-2">
 										<p className="text-xs font-medium">
-											{t("settings.htmlTypography")}
+											{t("settings.reader")}
 										</p>
-										<p className="text-[11px] text-muted-foreground mt-0.5">
-											{t("settings.htmlTypographyDesc")}
-										</p>
-									</div>
-
-									{/* Font Family + Custom input row */}
-									<div className="flex items-end gap-3 flex-wrap">
-										<div className="flex-1 min-w-[140px]">
+										<div>
 											<label
 												className="text-xs text-muted-foreground"
-												htmlFor="html-font-family"
+												htmlFor="citation-preview-mode"
 											>
-												{t("settings.fontFamily")}
+												{t("settings.citationHoverPreview")}
 											</label>
-											<select
-												id="html-font-family"
-												value={htmlReaderTypography.fontFamily}
+											<DesktopSelect
+												id="citation-preview-mode"
+												value={citationPreviewMode}
 												onChange={(e) =>
-													setHtmlReaderTypography({
-														fontFamily: e.target.value as HtmlReaderFontFamily,
-													})
+													setCitationPreviewMode(
+														e.target.value as CitationPreviewMode,
+													)
 												}
-												className="mt-1 h-8 w-full rounded-md border bg-transparent px-2 text-sm"
+												className="mt-1 h-8 w-full max-w-xs rounded-md border bg-transparent px-2 text-sm"
 											>
-												<option value="system">
-													{t("settings.fontFamilySystem")}
-												</option>
-												<option value="serif">
-													{t("settings.fontFamilySerif")}
-												</option>
-												<option value="sans-serif">
-													{t("settings.fontFamilySansSerif")}
-												</option>
-												<option value="cjk">
-													{t("settings.fontFamilyCjk")}
-												</option>
-												<option value="custom">
-													{t("settings.fontFamilyCustom")}
-												</option>
-											</select>
+												<option value="auto">{t("settings.autoMode")}</option>
+												<option value="text">{t("settings.textMode")}</option>
+												<option value="image">{t("settings.imageMode")}</option>
+												<option value="off">{t("settings.offMode")}</option>
+											</DesktopSelect>
+											<p className="text-[11px] text-muted-foreground mt-1">
+												{t("settings.citationHoverPreviewDesc")}
+											</p>
 										</div>
-										{htmlReaderTypography.fontFamily === "custom" && (
+										<div>
+											<label
+												className="text-xs text-muted-foreground"
+												htmlFor="terminal-font-size"
+											>
+												{t("settings.terminalFontSize")}: {terminalFontSize}px
+											</label>
+											<input
+												id="terminal-font-size"
+												type="range"
+												min={10}
+												max={24}
+												step={1}
+												value={terminalFontSize}
+												onChange={(e) =>
+													setTerminalFontSize(Number(e.target.value))
+												}
+												className="mt-1 w-full max-w-xs"
+											/>
+											<p className="text-[11px] text-muted-foreground mt-1">
+												{t("settings.terminalFontSizeDesc")}
+											</p>
+										</div>
+									</div>
+
+									{/* Reader Panels */}
+									<ReaderPanelsSettings />
+
+									{/* HTML Reader Typography */}
+									<div className="zoro-settings-card p-4 space-y-3 lg:col-span-2 2xl:col-span-2">
+										<div>
+											<p className="text-xs font-medium">
+												{t("settings.htmlTypography")}
+											</p>
+											<p className="text-[11px] text-muted-foreground mt-0.5">
+												{t("settings.htmlTypographyDesc")}
+											</p>
+										</div>
+
+										{/* Font Family + Custom input row */}
+										<div className="flex items-end gap-3 flex-wrap">
 											<div className="flex-1 min-w-[140px]">
 												<label
 													className="text-xs text-muted-foreground"
-													htmlFor="html-custom-font"
+													htmlFor="html-font-family"
 												>
-													{t("settings.customFontFamily")}
+													{t("settings.fontFamily")}
 												</label>
-												<input
-													id="html-custom-font"
-													type="text"
-													value={htmlReaderTypography.customFontFamily}
+												<DesktopSelect
+													id="html-font-family"
+													value={htmlReaderTypography.fontFamily}
 													onChange={(e) =>
 														setHtmlReaderTypography({
-															customFontFamily: e.target.value,
+															fontFamily: e.target
+																.value as HtmlReaderFontFamily,
 														})
 													}
-													placeholder={t(
-														"settings.customFontFamilyPlaceholder",
-													)}
 													className="mt-1 h-8 w-full rounded-md border bg-transparent px-2 text-sm"
+												>
+													<option value="system">
+														{t("settings.fontFamilySystem")}
+													</option>
+													<option value="serif">
+														{t("settings.fontFamilySerif")}
+													</option>
+													<option value="sans-serif">
+														{t("settings.fontFamilySansSerif")}
+													</option>
+													<option value="cjk">
+														{t("settings.fontFamilyCjk")}
+													</option>
+													<option value="custom">
+														{t("settings.fontFamilyCustom")}
+													</option>
+												</DesktopSelect>
+											</div>
+											{htmlReaderTypography.fontFamily === "custom" && (
+												<div className="flex-1 min-w-[140px]">
+													<label
+														className="text-xs text-muted-foreground"
+														htmlFor="html-custom-font"
+													>
+														{t("settings.customFontFamily")}
+													</label>
+													<input
+														id="html-custom-font"
+														type="text"
+														value={htmlReaderTypography.customFontFamily}
+														onChange={(e) =>
+															setHtmlReaderTypography({
+																customFontFamily: e.target.value,
+															})
+														}
+														placeholder={t(
+															"settings.customFontFamilyPlaceholder",
+														)}
+														className="mt-1 h-8 w-full rounded-md border bg-transparent px-2 text-sm"
+													/>
+												</div>
+											)}
+										</div>
+
+										{/* Sliders in 2-column grid */}
+										<div className="grid grid-cols-2 gap-x-6 gap-y-3">
+											{/* Font Size */}
+											<div>
+												<div className="flex items-center justify-between">
+													<label
+														className="text-xs text-muted-foreground"
+														htmlFor="html-font-size"
+													>
+														{t("settings.fontSize")}
+													</label>
+													<span className="text-xs text-muted-foreground tabular-nums">
+														{htmlReaderTypography.fontSize}px
+													</span>
+												</div>
+												<input
+													id="html-font-size"
+													type="range"
+													min="12"
+													max="24"
+													step="1"
+													value={htmlReaderTypography.fontSize}
+													onChange={(e) =>
+														setHtmlReaderTypography({
+															fontSize: Number(e.target.value),
+														})
+													}
+													className="mt-1 w-full accent-primary"
 												/>
 											</div>
-										)}
-									</div>
 
-									{/* Sliders in 2-column grid */}
-									<div className="grid grid-cols-2 gap-x-6 gap-y-3">
-										{/* Font Size */}
-										<div>
-											<div className="flex items-center justify-between">
-												<label
-													className="text-xs text-muted-foreground"
-													htmlFor="html-font-size"
-												>
-													{t("settings.fontSize")}
-												</label>
-												<span className="text-xs text-muted-foreground tabular-nums">
-													{htmlReaderTypography.fontSize}px
-												</span>
+											{/* Line Height */}
+											<div>
+												<div className="flex items-center justify-between">
+													<label
+														className="text-xs text-muted-foreground"
+														htmlFor="html-line-height"
+													>
+														{t("settings.lineHeight")}
+													</label>
+													<span className="text-xs text-muted-foreground tabular-nums">
+														{htmlReaderTypography.lineHeight.toFixed(1)}
+													</span>
+												</div>
+												<input
+													id="html-line-height"
+													type="range"
+													min="1.2"
+													max="2.4"
+													step="0.1"
+													value={htmlReaderTypography.lineHeight}
+													onChange={(e) =>
+														setHtmlReaderTypography({
+															lineHeight: Number(e.target.value),
+														})
+													}
+													className="mt-1 w-full accent-primary"
+												/>
 											</div>
-											<input
-												id="html-font-size"
-												type="range"
-												min="12"
-												max="24"
-												step="1"
-												value={htmlReaderTypography.fontSize}
-												onChange={(e) =>
-													setHtmlReaderTypography({
-														fontSize: Number(e.target.value),
-													})
-												}
-												className="mt-1 w-full accent-primary"
-											/>
+
+											{/* Font Weight */}
+											<div>
+												<div className="flex items-center justify-between">
+													<label
+														className="text-xs text-muted-foreground"
+														htmlFor="html-font-weight"
+													>
+														{t("settings.fontWeight")}
+													</label>
+													<span className="text-xs text-muted-foreground tabular-nums">
+														{htmlReaderTypography.fontWeight <= 300
+															? t("settings.fontWeightLight")
+															: htmlReaderTypography.fontWeight >= 600
+																? t("settings.fontWeightBold")
+																: t("settings.fontWeightNormal")}
+													</span>
+												</div>
+												<input
+													id="html-font-weight"
+													type="range"
+													min="300"
+													max="700"
+													step="100"
+													value={htmlReaderTypography.fontWeight}
+													onChange={(e) =>
+														setHtmlReaderTypography({
+															fontWeight: Number(e.target.value),
+														})
+													}
+													className="mt-1 w-full accent-primary"
+												/>
+											</div>
+
+											{/* Max Content Width */}
+											<div>
+												<div className="flex items-center justify-between">
+													<label
+														className="text-xs text-muted-foreground"
+														htmlFor="html-max-width"
+													>
+														{t("settings.maxContentWidth")}
+													</label>
+													<span className="text-xs text-muted-foreground tabular-nums">
+														{htmlReaderTypography.maxWidth === 0
+															? t("settings.maxContentWidthUnlimited")
+															: `${htmlReaderTypography.maxWidth}px`}
+													</span>
+												</div>
+												<input
+													id="html-max-width"
+													type="range"
+													min="0"
+													max="1200"
+													step="50"
+													value={htmlReaderTypography.maxWidth}
+													onChange={(e) =>
+														setHtmlReaderTypography({
+															maxWidth: Number(e.target.value),
+														})
+													}
+													className="mt-1 w-full accent-primary"
+												/>
+											</div>
 										</div>
 
-										{/* Line Height */}
+										{/* Bilingual Layout */}
 										<div>
-											<div className="flex items-center justify-between">
-												<label
-													className="text-xs text-muted-foreground"
-													htmlFor="html-line-height"
-												>
-													{t("settings.lineHeight")}
-												</label>
-												<span className="text-xs text-muted-foreground tabular-nums">
-													{htmlReaderTypography.lineHeight.toFixed(1)}
-												</span>
-											</div>
-											<input
-												id="html-line-height"
-												type="range"
-												min="1.2"
-												max="2.4"
-												step="0.1"
-												value={htmlReaderTypography.lineHeight}
+											<label
+												className="text-xs text-muted-foreground"
+												htmlFor="bilingual-layout"
+											>
+												{t("settings.bilingualLayout")}
+											</label>
+											<p className="text-[11px] text-muted-foreground mt-0.5 mb-1">
+												{t("settings.bilingualLayoutDesc")}
+											</p>
+											<DesktopSelect
+												id="bilingual-layout"
+												value={bilingualLayout}
 												onChange={(e) =>
-													setHtmlReaderTypography({
-														lineHeight: Number(e.target.value),
-													})
-												}
-												className="mt-1 w-full accent-primary"
-											/>
-										</div>
-
-										{/* Font Weight */}
-										<div>
-											<div className="flex items-center justify-between">
-												<label
-													className="text-xs text-muted-foreground"
-													htmlFor="html-font-weight"
-												>
-													{t("settings.fontWeight")}
-												</label>
-												<span className="text-xs text-muted-foreground tabular-nums">
-													{htmlReaderTypography.fontWeight <= 300
-														? t("settings.fontWeightLight")
-														: htmlReaderTypography.fontWeight >= 600
-															? t("settings.fontWeightBold")
-															: t("settings.fontWeightNormal")}
-												</span>
-											</div>
-											<input
-												id="html-font-weight"
-												type="range"
-												min="300"
-												max="700"
-												step="100"
-												value={htmlReaderTypography.fontWeight}
-												onChange={(e) =>
-													setHtmlReaderTypography({
-														fontWeight: Number(e.target.value),
-													})
-												}
-												className="mt-1 w-full accent-primary"
-											/>
-										</div>
-
-										{/* Max Content Width */}
-										<div>
-											<div className="flex items-center justify-between">
-												<label
-													className="text-xs text-muted-foreground"
-													htmlFor="html-max-width"
-												>
-													{t("settings.maxContentWidth")}
-												</label>
-												<span className="text-xs text-muted-foreground tabular-nums">
-													{htmlReaderTypography.maxWidth === 0
-														? t("settings.maxContentWidthUnlimited")
-														: `${htmlReaderTypography.maxWidth}px`}
-												</span>
-											</div>
-											<input
-												id="html-max-width"
-												type="range"
-												min="0"
-												max="1200"
-												step="50"
-												value={htmlReaderTypography.maxWidth}
-												onChange={(e) =>
-													setHtmlReaderTypography({
-														maxWidth: Number(e.target.value),
-													})
-												}
-												className="mt-1 w-full accent-primary"
-											/>
-										</div>
-									</div>
-
-									{/* Bilingual Layout */}
-									<div>
-										<label
-											className="text-xs text-muted-foreground"
-											htmlFor="bilingual-layout"
-										>
-											{t("settings.bilingualLayout")}
-										</label>
-										<p className="text-[11px] text-muted-foreground mt-0.5 mb-1">
-											{t("settings.bilingualLayoutDesc")}
-										</p>
-										<select
-											id="bilingual-layout"
-											value={bilingualLayout}
-											onChange={(e) =>
 													setBilingualLayout(e.target.value as BilingualLayout)
-											}
-											className="h-8 w-full max-w-[280px] rounded-md border bg-transparent px-2 text-sm"
-										>
-											<option value="interleaved">
-												{t("settings.bilingualLayoutInterleaved")}
-											</option>
-											<option value="side-by-side">
-												{t("settings.bilingualLayoutSideBySide")}
-											</option>
-										</select>
-									</div>
+												}
+												className="h-8 w-full max-w-[280px] rounded-md border bg-transparent px-2 text-sm"
+											>
+												<option value="interleaved">
+													{t("settings.bilingualLayoutInterleaved")}
+												</option>
+												<option value="side-by-side">
+													{t("settings.bilingualLayoutSideBySide")}
+												</option>
+											</DesktopSelect>
+										</div>
 
-									{/* Reset */}
-									<Button
-										variant="outline"
-										size="sm"
-										onClick={resetHtmlReaderTypography}
-									>
-										{t("settings.resetTypography")}
-									</Button>
+										{/* Reset */}
+										<Button
+											variant="outline"
+											size="sm"
+											onClick={resetHtmlReaderTypography}
+										>
+											{t("settings.resetTypography")}
+										</Button>
+									</div>
 								</div>
-							</div>
 								<QuickPromptsSettings />
 							</div>
 						)}
@@ -6056,7 +6033,9 @@ function LabSection() {
 															</span>
 															<button
 																type="button"
-																onClick={() => handleRemoveKey(provider.id, idx)}
+																onClick={() =>
+																	handleRemoveKey(provider.id, idx)
+																}
 																className="text-destructive hover:text-destructive/80 transition-colors ml-2"
 																title={t("common.delete")}
 															>
@@ -6071,7 +6050,6 @@ function LabSection() {
 								})}
 							</div>
 						)}
-
 					</div>
 
 					<Separator />
@@ -6269,82 +6247,85 @@ function LabSection() {
 														title={t("settings.labDisableAll")}
 													>
 														{t("settings.labDisableAll")}
-										</button>
-									</div>
-								{(() => {
-										const COLLAPSED_COUNT = 10;
-										const isExpanded = expandedModelGroups[providerId] ?? false;
-										const shouldCollapse = providerModels.length > COLLAPSED_COUNT;
-										// When collapsed, prioritize enabled models at the top
+													</button>
+												</div>
+												{(() => {
+													const COLLAPSED_COUNT = 10;
+													const isExpanded =
+														expandedModelGroups[providerId] ?? false;
+													const shouldCollapse =
+														providerModels.length > COLLAPSED_COUNT;
+													// When collapsed, prioritize enabled models at the top
 													const sortedModels =
 														shouldCollapse && !isExpanded
 															? [...providerModels].sort(
 																	(a, b) =>
 																		Number(a.disabled) - Number(b.disabled),
 																)
-											: providerModels;
-										const visibleModels = shouldCollapse && !isExpanded
-											? sortedModels.slice(0, COLLAPSED_COUNT)
-											: sortedModels;
-										return (
-											<>
-												{shouldCollapse && (
-													<button
-														type="button"
-														onClick={() =>
-															setExpandedModelGroups((prev) => ({
-																...prev,
-																[providerId]: !isExpanded,
-															}))
-														}
-														className="flex items-center gap-1 text-[10px] text-muted-foreground hover:text-foreground transition-colors cursor-pointer select-none mb-1"
-													>
-										{isExpanded ? (
+															: providerModels;
+													const visibleModels =
+														shouldCollapse && !isExpanded
+															? sortedModels.slice(0, COLLAPSED_COUNT)
+															: sortedModels;
+													return (
 														<>
-															<ChevronRight className="h-3 w-3 transition-transform rotate-90" />
-															{t("settings.labCollapseModels")}
-														</>
-													) : (
-														<>
-															<ChevronRight className="h-3 w-3 transition-transform" />
+															{shouldCollapse && (
+																<button
+																	type="button"
+																	onClick={() =>
+																		setExpandedModelGroups((prev) => ({
+																			...prev,
+																			[providerId]: !isExpanded,
+																		}))
+																	}
+																	className="flex items-center gap-1 text-[10px] text-muted-foreground hover:text-foreground transition-colors cursor-pointer select-none mb-1"
+																>
+																	{isExpanded ? (
+																		<>
+																			<ChevronRight className="h-3 w-3 transition-transform rotate-90" />
+																			{t("settings.labCollapseModels")}
+																		</>
+																	) : (
+																		<>
+																			<ChevronRight className="h-3 w-3 transition-transform" />
 																			{t("settings.labShowAllModels", {
 																				count: providerModels.length,
 																			})}
-															</>
-														)}
-													</button>
-												)}
-												<div className="flex flex-wrap gap-1.5">
-													{visibleModels.map((model) => (
-														<button
-															key={model.id}
-															type="button"
-															onClick={() =>
-																toggleModelDisabled(
-																	providerId,
-																	model.id,
-																	!model.disabled,
-																)
-															}
-															className={cn(
-																"px-2 py-0.5 rounded-md text-[11px] border transition-all cursor-pointer select-none active:scale-95",
-																model.disabled
-																	? "border-border bg-muted/30 text-muted-foreground/60 line-through opacity-50 hover:opacity-70 hover:border-muted-foreground/30"
-																	: "border-primary/40 bg-primary/10 text-primary font-medium hover:bg-primary/15 hover:border-primary/60",
+																		</>
+																	)}
+																</button>
 															)}
-															title={
-																model.disabled
-																	? t("settings.labModelDisabled")
-																	: t("settings.labModelEnabled")
-															}
-														>
-															{model.name || model.id}
-														</button>
-													))}
-												</div>
-											</>
-										);
-									})()}
+															<div className="flex flex-wrap gap-1.5">
+																{visibleModels.map((model) => (
+																	<button
+																		key={model.id}
+																		type="button"
+																		onClick={() =>
+																			toggleModelDisabled(
+																				providerId,
+																				model.id,
+																				!model.disabled,
+																			)
+																		}
+																		className={cn(
+																			"px-2 py-0.5 rounded-md text-[11px] border transition-all cursor-pointer select-none active:scale-95",
+																			model.disabled
+																				? "border-border bg-muted/30 text-muted-foreground/60 line-through opacity-50 hover:opacity-70 hover:border-muted-foreground/30"
+																				: "border-primary/40 bg-primary/10 text-primary font-medium hover:bg-primary/15 hover:border-primary/60",
+																		)}
+																		title={
+																			model.disabled
+																				? t("settings.labModelDisabled")
+																				: t("settings.labModelEnabled")
+																		}
+																	>
+																		{model.name || model.id}
+																	</button>
+																))}
+															</div>
+														</>
+													);
+												})()}
 											</div>
 										);
 									},
@@ -7062,9 +7043,12 @@ function AboutSection() {
 
 	// Load updater config on mount
 	useEffect(() => {
-		commands.getUpdaterConfig().then((cfg) => {
-			setAutoCheck(cfg.autoCheck);
-		}).catch(() => {});
+		commands
+			.getUpdaterConfig()
+			.then((cfg) => {
+				setAutoCheck(cfg.autoCheck);
+			})
+			.catch(() => {});
 	}, []);
 
 	const handleCheckUpdate = async () => {
@@ -7082,12 +7066,18 @@ function AboutSection() {
 	};
 
 	const handleInstallUpdate = async () => {
+		setUpdateError(null);
 		setInstalling(true);
 		try {
 			await commands.installUpdate();
 			// App will restart automatically after install
 		} catch (e) {
-			setUpdateError(String(e));
+			const message = String(e);
+			setUpdateError(
+				message.includes("PDF translation is running;")
+					? t("desktop.updateBusy")
+					: message,
+			);
 			setInstalling(false);
 		}
 	};
@@ -7110,14 +7100,12 @@ function AboutSection() {
 				<h3 className="text-lg font-bold">Zoro</h3>
 				<p className="text-sm text-muted-foreground">
 					{t("settings.version", {
-						version: updateInfo?.currentVersion ?? "0.1.0",
+						version: updateInfo?.currentVersion ?? appVersion,
 					})}
 				</p>
 			</div>
 
-			<p className="text-sm leading-relaxed">
-				{t("settings.aboutDesc")}
-			</p>
+			<p className="text-sm leading-relaxed">{t("settings.aboutDesc")}</p>
 
 			<Separator />
 
@@ -7146,7 +7134,9 @@ function AboutSection() {
 					<div className="rounded-md border border-primary/30 bg-primary/5 p-3 space-y-2">
 						<div className="flex items-center gap-2">
 							<CheckCircle className="h-4 w-4 text-primary" />
-							<p className="text-sm font-medium">{t("settings.updateAvailable")}</p>
+							<p className="text-sm font-medium">
+								{t("settings.updateAvailable")}
+							</p>
 						</div>
 						<p className="text-xs text-muted-foreground">
 							{t("settings.updateAvailableDesc")}
@@ -7211,16 +7201,21 @@ function AboutSection() {
 					<div className="rounded-md border border-destructive/30 bg-destructive/5 p-3 space-y-1">
 						<div className="flex items-center gap-2">
 							<AlertCircle className="h-4 w-4 text-destructive" />
-							<p className="text-sm font-medium">{t("settings.updateFailed")}</p>
+							<p className="text-sm font-medium">
+								{t("settings.updateFailed")}
+							</p>
 						</div>
 						<p className="text-xs text-muted-foreground">{updateError}</p>
 					</div>
 				)}
 
 				{/* Auto-check toggle */}
-				<label className="flex items-center gap-2 text-sm cursor-pointer">
-					<input
-						type="checkbox"
+				<label
+					className="flex items-center gap-2 text-sm cursor-pointer"
+					htmlFor="zoro-settings-control-21"
+				>
+					<Switch
+						id="zoro-settings-control-21"
 						checked={autoCheck}
 						onChange={(e) => handleAutoCheckToggle(e.target.checked)}
 						className="rounded"
@@ -7255,9 +7250,7 @@ function AboutSection() {
 
 			<Separator />
 
-			<p className="text-xs text-muted-foreground">
-				{t("settings.madeBy")}
-			</p>
+			<p className="text-xs text-muted-foreground">{t("settings.madeBy")}</p>
 		</div>
 	);
 }
@@ -7499,8 +7492,14 @@ function SortablePromptItem({
 									onUpdate({
 										indicator: {
 											type: "letter",
-											value: prompt.indicator.type === "letter" ? prompt.indicator.value : prompt.label.charAt(0).toUpperCase(),
-											color: prompt.indicator.type === "letter" ? prompt.indicator.color : PRESET_COLORS[4].value,
+											value:
+												prompt.indicator.type === "letter"
+													? prompt.indicator.value
+													: prompt.label.charAt(0).toUpperCase(),
+											color:
+												prompt.indicator.type === "letter"
+													? prompt.indicator.color
+													: PRESET_COLORS[4].value,
 										},
 									})
 								}
@@ -7642,16 +7641,12 @@ function ReaderPanelsSettings() {
 							key={tabId}
 							className="flex items-center gap-1 rounded-md border bg-background px-2 py-1.5 text-xs"
 						>
-							<span className="flex-1 truncate">
-								{getTabLabel(tabId, t)}
-							</span>
+							<span className="flex-1 truncate">{getTabLabel(tabId, t)}</span>
 							<button
 								type="button"
 								className="p-0.5 text-muted-foreground hover:text-foreground disabled:opacity-30"
 								disabled={index === 0}
-								onClick={() =>
-									reorderTabOnSide(side, index, index - 1)
-								}
+								onClick={() => reorderTabOnSide(side, index, index - 1)}
 								title={t("settings.moveUp")}
 							>
 								<ArrowUp className="h-3 w-3" />
@@ -7660,9 +7655,7 @@ function ReaderPanelsSettings() {
 								type="button"
 								className="p-0.5 text-muted-foreground hover:text-foreground disabled:opacity-30"
 								disabled={index === tabIds.length - 1}
-								onClick={() =>
-									reorderTabOnSide(side, index, index + 1)
-								}
+								onClick={() => reorderTabOnSide(side, index, index + 1)}
 								title={t("settings.moveDown")}
 							>
 								<ArrowDown className="h-3 w-3" />
@@ -7680,13 +7673,12 @@ function ReaderPanelsSettings() {
 					))}
 				</div>
 				{availableToAdd.length > 0 && (
-					<select
+					<DesktopSelect
 						className="mt-2 h-7 w-full rounded-md border bg-transparent px-2 text-xs"
 						value=""
 						onChange={(e) => {
 							if (e.target.value) {
 								addTabToSide(side, e.target.value);
-								e.target.value = "";
 							}
 						}}
 					>
@@ -7696,19 +7688,17 @@ function ReaderPanelsSettings() {
 								{getTabLabel(tab.id, t)}
 							</option>
 						))}
-					</select>
+					</DesktopSelect>
 				)}
 			</div>
 		);
 	};
 
 	return (
-		<div className="rounded-lg border bg-card/50 p-4 space-y-3">
+		<div className="zoro-settings-card p-4 space-y-3">
 			<div className="flex items-center justify-between">
 				<div>
-					<p className="text-xs font-medium">
-						{t("settings.readerPanels")}
-					</p>
+					<p className="text-xs font-medium">{t("settings.readerPanels")}</p>
 					<p className="text-[11px] text-muted-foreground mt-0.5">
 						{t("settings.readerPanelsDesc")}
 					</p>

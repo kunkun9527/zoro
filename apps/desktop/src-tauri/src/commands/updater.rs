@@ -4,6 +4,7 @@
 
 use crate::storage;
 use crate::AppState;
+use tauri::Manager;
 use tauri_plugin_updater::UpdaterExt;
 
 /// Response returned when checking for updates.
@@ -72,8 +73,19 @@ pub async fn install_update(app: tauri::AppHandle) -> Result<(), String> {
 
     let update = update.ok_or_else(|| "No update available".to_string())?;
 
+    // Prevent installation/restart from racing a live PDF translation.
+    let desktop = app.state::<crate::desktop::DesktopState>();
+    if desktop
+        .jobs
+        .lock()
+        .map_err(|e| e.to_string())?
+        .request_exit()
+        != zoro_core::desktop::ExitAction::Exit
+    {
+        return Err("PDF translation is running; install the update after it finishes.".into());
+    }
     // Download and install in one step
-    update
+    let result = update
         .download_and_install(
             |chunk_length, content_length| {
                 tracing::debug!("Downloaded chunk {} / {:?}", chunk_length, content_length);
@@ -82,8 +94,13 @@ pub async fn install_update(app: tauri::AppHandle) -> Result<(), String> {
                 tracing::info!("Update download complete");
             },
         )
-        .await
-        .map_err(|e| format!("Failed to download and install update: {}", e))?;
+        .await;
+    if let Err(e) = result {
+        if let Ok(mut jobs) = desktop.jobs.lock() {
+            jobs.cancel_exit();
+        }
+        return Err(format!("Failed to download and install update: {e}"));
+    }
 
     tracing::info!("Update installed, restarting app");
 

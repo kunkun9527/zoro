@@ -1,6 +1,6 @@
 [package]
 name = "zoro-desktop"
-version = "0.1.0"
+version.workspace = true
 edition = "2021"
 license = "Apache-2.0"
 description = "Zoro desktop application"
@@ -22,7 +22,7 @@ zoro-plugins = { path = "../../../crates/zoro-plugins" }
 zoro-storage = { path = "../../../crates/zoro-storage" }
 zoro-subscriptions = { path = "../../../crates/zoro-subscriptions" }
 zoro-webdav = { path = "../../../crates/zoro-webdav" }
-tauri = { workspace = true, features = ["protocol-asset", "macos-proxy"] }
+tauri = { workspace = true, features = ["protocol-asset", "macos-proxy", "tray-icon"] }
 tauri-plugin-shell = { workspace = true }
 tauri-plugin-dialog = { workspace = true }
 tauri-plugin-fs = { workspace = true }

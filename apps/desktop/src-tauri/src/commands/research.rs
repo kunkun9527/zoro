@@ -75,6 +75,28 @@ pub async fn research_save_prefs(
     let lock = state.db.lock().map_err(|e| e.to_string())?;
     db::save_prefs(&lock.conn, &prefs).map_err(|e| e.to_string())
 }
+/// Reset all six model overrides without rewriting unrelated research preferences.
+#[tauri::command]
+pub async fn clear_model_overrides(state: State<'_, AppState>) -> Result<(), String> {
+    // Respect existing DB→config readers (bulk HTML fetch, storage info).
+    let (mut database, mut config) =
+        zoro_core::desktop::lock_library_config(&state.db, &state.config)?;
+    let tx = database.conn.transaction().map_err(|e| e.to_string())?;
+    let mut prefs = db::prefs(&tx).map_err(|e| e.to_string())?;
+    prefs.review_model.clear();
+    prefs.term_extraction_model.clear();
+    db::save_prefs(&tx, &prefs).map_err(|e| e.to_string())?;
+    let mut next = config.clone();
+    next.ai.task_model_defaults = Default::default();
+    crate::storage::config::save_config(&state.data_dir, &next).map_err(|e| e.to_string())?;
+    if let Err(error) = tx.commit() {
+        crate::storage::config::save_config(&state.data_dir,&config)
+            .map_err(|restore| format!("Could not commit research preferences ({error}); failed to restore previous AI config ({restore})"))?;
+        return Err(error.to_string());
+    }
+    *config = next;
+    Ok(())
+}
 #[tauri::command]
 pub async fn research_save_profile(
     state: State<'_, AppState>,

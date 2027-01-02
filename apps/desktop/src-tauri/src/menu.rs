@@ -578,9 +578,6 @@ pub fn set_menu_language(app: AppHandle, lang: String) -> Result<(), String> {
         let menu = build_menu(&app, &lang).map_err(|e| e.to_string())?;
         app.set_menu(menu).map_err(|e| e.to_string())?;
     }
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = (&app, &lang);
-    }
+    crate::desktop::set_language(&app, &lang);
     Ok(())
 }

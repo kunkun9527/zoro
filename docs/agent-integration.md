@@ -183,7 +183,7 @@ The `notes/` subdirectory stores user and agent notes as Markdown files. Unlike 
 
 ## Zoro CLI
 
-For agents that can execute shell commands, the `zoro` CLI provides the most convenient access to the library. Unlike the filesystem approach (which requires parsing JSON files) or the MCP server (which requires MCP protocol support), the CLI works with **any agent that can run shell commands**.
+For agents that can execute shell commands, the `zoro` CLI provides the most convenient access to the library. Unlike the filesystem approach (which requires parsing JSON files), the CLI works with **any agent that can run shell commands**.
 
 ```bash
 # Search papers
@@ -315,7 +315,6 @@ sqlite3 ~/.zoro/library.db "SELECT title, added_date FROM papers ORDER BY added_
 ## See Also
 
 - [Zoro CLI](cli.md) -- Command-line interface for shell-based agents and human users
-- [MCP Server](mcp-server.md) -- MCP protocol integration for agents that support it
 - [Data Model & API Reference](data-model.md) -- Full database schema and API
 - [Architecture Overview](architecture.md) -- System design
 - [Browser Extension](browser-extension.md) -- Connector API for programmatic paper saving

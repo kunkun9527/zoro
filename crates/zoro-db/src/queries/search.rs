@@ -126,3 +126,73 @@ pub fn search_papers_opts(
 
     Ok(papers)
 }
+
+/// A compact palette projection: no attachments, full abstracts, or file scans.
+/// LIKE patterns are bound and escaped; the loose pattern matches ordered
+/// characters (including abbreviations) without interpreting user FTS syntax.
+#[derive(Debug, serde::Serialize)]
+pub struct PalettePaper {
+    pub id: String,
+    pub title: String,
+    pub pdf_downloaded: bool,
+    pub html_downloaded: bool,
+}
+
+pub fn palette_papers(conn: &Connection, query: &str) -> Result<Vec<PalettePaper>, DbError> {
+    fn escape(s: &str) -> String {
+        s.replace('\\', "\\\\")
+            .replace('%', "\\%")
+            .replace('_', "\\_")
+    }
+    let query = query.trim();
+    let exact = format!("%{}%", escape(query));
+    let loose = if query.chars().count() <= 100 {
+        format!(
+            "%{}%",
+            query
+                .chars()
+                .filter(|c| !c.is_whitespace())
+                .map(|c| escape(&c.to_string()))
+                .collect::<Vec<_>>()
+                .join("%")
+        )
+    } else {
+        exact.clone()
+    };
+    let mut stmt=conn.prepare(
+        "SELECT p.id,p.title,COALESCE(p.pdf_downloaded,0),COALESCE(p.html_downloaded,0)
+         FROM papers p
+         WHERE p.title LIKE ?1 ESCAPE '\\' OR COALESCE(p.short_title,'') LIKE ?1 ESCAPE '\\'
+            OR EXISTS (SELECT 1 FROM paper_authors pa JOIN authors a ON a.id=pa.author_id WHERE pa.paper_id=p.id AND a.name LIKE ?1 ESCAPE '\\')
+            OR p.title LIKE ?2 ESCAPE '\\'
+         ORDER BY CASE WHEN p.title LIKE ?1 ESCAPE '\\' THEN 0 ELSE 1 END,
+            p.added_date DESC, p.id
+         LIMIT 32"
+    )?;
+    let rows = stmt
+        .query_map(params![exact, loose], |row| {
+            Ok(PalettePaper {
+                id: row.get(0)?,
+                title: row.get(1)?,
+                pdf_downloaded: row.get(2)?,
+                html_downloaded: row.get(3)?,
+            })
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(rows)
+}
+
+#[cfg(test)]
+mod palette_tests {
+    #[test]
+    fn test_palette_fuzzy_titles_and_literal_wildcards() {
+        let db = crate::Database::open_in_memory().unwrap();
+        let conn = &db.conn;
+        conn.execute("INSERT INTO papers(id,slug,title,dir_path,added_date,modified_date) VALUES('one','one','Power Management Integrated Circuit','one','2026-01-02','2026-01-02'),('two','two','100% efficiency','two','2026-01-01','2026-01-01')",[]).unwrap();
+        assert_eq!(super::palette_papers(conn, "pmic").unwrap()[0].id, "one");
+        let found = super::palette_papers(conn, "%").unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].id, "two");
+        assert_eq!(super::palette_papers(conn, "").unwrap().len(), 2);
+    }
+}

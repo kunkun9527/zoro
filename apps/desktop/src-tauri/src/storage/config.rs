@@ -53,13 +53,36 @@ pub fn load_config(data_dir: &Path) -> AppConfig {
         config.general.native_lang = detect_system_native_lang();
     }
 
+    config.ai.trim_identifiers();
     config
 }
 
 /// Save config to config.toml.
 pub fn save_config(data_dir: &Path, config: &AppConfig) -> Result<(), std::io::Error> {
     let config_path = data_dir.join("config.toml");
-    let content = toml::to_string_pretty(config)
+    let mut config = config.clone();
+    config.ai.trim_identifiers();
+    let content = toml::to_string_pretty(&config)
         .map_err(|e| std::io::Error::other(format!("TOML serialize error: {}", e)))?;
-    fs::write(&config_path, content)
+    use std::io::Write;
+    let temporary = config_path.with_extension(format!("{}.tmp", uuid::Uuid::new_v4()));
+    let result = (|| {
+        let mut options = fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        // Never create a more permissive credential-bearing config on Unix.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut output = options.open(&temporary)?;
+        output.write_all(content.as_bytes())?;
+        output.sync_all()?;
+        drop(output);
+        fs::rename(&temporary, &config_path)
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&temporary);
+    }
+    result
 }

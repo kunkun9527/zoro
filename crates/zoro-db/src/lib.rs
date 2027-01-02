@@ -21,6 +21,7 @@ pub struct Database {
 impl Database {
     pub fn open(path: &Path) -> Result<Self, DbError> {
         let conn = Connection::open(path)?;
+        conn.busy_timeout(std::time::Duration::from_secs(5))?;
         conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;")?;
         let db = Self {
             conn,
@@ -28,6 +29,14 @@ impl Database {
         };
         db.initialize()?;
         Ok(db)
+    }
+
+    /// Acquire the SQLite writer before reading a unique slug so a second
+    /// process cannot invalidate a deferred read snapshot during import.
+    pub fn begin_immediate(&mut self) -> Result<rusqlite::Transaction<'_>, DbError> {
+        Ok(self
+            .conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?)
     }
 
     pub fn open_in_memory() -> Result<Self, DbError> {

@@ -424,7 +424,7 @@ export function PaperTable() {
 					</ContextMenu>
 
 					{/* Table body */}
-					<VirtualRows count={papers.length} getKey={getPaperKey} scrollRef={viewportRef} estimate={39} onWindowChange={onWindowChange} renderRow={(index) => {
+					<VirtualRows count={papers.length} getKey={getPaperKey} scrollRef={viewportRef} estimate={43} onWindowChange={onWindowChange} renderRow={(index) => {
                         const paper = papers[index];
 						const isExpanded = expandedPapers.has(paper.id);
 						const isChecked = selectedPaperIds.has(paper.id);
@@ -805,7 +805,7 @@ function PaperTableRow({
 					<div
 						key={col.id}
 						className={cn(
-							"px-3 py-1.5 min-w-0 overflow-hidden",
+							"px-3 py-2 min-w-0 overflow-hidden",
 							!isFlex && "shrink-0",
 						)}
 						style={

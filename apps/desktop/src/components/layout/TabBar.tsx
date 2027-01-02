@@ -11,9 +11,11 @@ import {
 	DropdownMenuShortcut,
 	DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { nextTheme } from "@/lib/desktopPreferences";
 import { cn } from "@/lib/utils";
 import { useTabStore } from "@/stores/tabStore";
 import type { Tab } from "@/stores/tabStore";
+import { useUiStore } from "@/stores/uiStore";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
 	Bot,
@@ -21,9 +23,13 @@ import {
 	Library,
 	Menu,
 	Minus,
+	Monitor,
+	Moon,
+	Search,
 	Settings,
 	Square,
 	StickyNote,
+	Sun,
 	X,
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -96,7 +102,7 @@ export function TabBar() {
 	return (
 		<div
 			ref={rootRef}
-			className="tab-bar-root flex items-stretch shrink-0 border-b bg-muted/40 select-none"
+			className="tab-bar-root flex items-stretch shrink-0 border-b bg-sidebar select-none"
 		>
 			{isMacOS ? (
 				!isFullscreen && (
@@ -132,6 +138,7 @@ export function TabBar() {
 				))}
 			</div>
 
+			<DesktopActions />
 			{isMacOS ? (
 				<div
 					className="shrink-0 w-[40px] h-full"
@@ -147,6 +154,35 @@ export function TabBar() {
 					<WindowControls isMaximized={isMaximized} />
 				</>
 			)}
+		</div>
+	);
+}
+
+function DesktopActions() {
+	const { t } = useTranslation();
+	const theme = useUiStore((s) => s.theme);
+	const setTheme = useUiStore((s) => s.setTheme);
+	const Icon = theme === "dark" ? Moon : theme === "light" ? Sun : Monitor;
+	return (
+		<div className="flex shrink-0 items-center gap-1 px-1">
+			<button
+				className="zoro-icon-action"
+				type="button"
+				onClick={() => window.dispatchEvent(new Event("zoro-command-palette"))}
+				aria-label={t("desktop.commandPalette")}
+				title={`${t("desktop.commandPalette")} (${isMacOS ? "⌘" : "Ctrl+"}K)`}
+			>
+				<Search className="h-4 w-4" />
+			</button>
+			<button
+				className="zoro-icon-action"
+				type="button"
+				onClick={() => setTheme(nextTheme(theme))}
+				aria-label={t("desktop.cycleTheme")}
+				title={`${t("desktop.cycleTheme")} · ${t(`settings.theme${theme[0].toUpperCase() + theme.slice(1)}`)}`}
+			>
+				<Icon className="h-4 w-4" />
+			</button>
 		</div>
 	);
 }
@@ -287,9 +323,9 @@ function TabItem({
 				type="button"
 				role="tab"
 				className={cn(
-					"tab-item flex items-center justify-center px-2.5 h-full shrink-0 transition-colors border-r border-border/50 cursor-pointer",
+					"tab-item flex items-center justify-center px-2.5 h-full shrink-0 transition-colors cursor-pointer",
 					active
-						? "bg-background text-primary rounded-t-md border-t-2 border-t-primary"
+						? "bg-background text-primary zoro-active-tab"
 						: "text-muted-foreground hover:bg-accent/40 hover:text-foreground",
 				)}
 				onClick={onActivate}
@@ -304,9 +340,9 @@ function TabItem({
 		<div
 			role="tab"
 			className={cn(
-				"tab-item group relative flex items-center gap-1.5 px-3 h-full text-xs shrink-0 max-w-[200px] transition-colors border-r border-border/50 cursor-pointer",
+				"tab-item group relative flex items-center gap-1.5 px-3 h-full text-xs shrink-0 max-w-[200px] transition-colors cursor-pointer",
 				active
-					? "bg-background text-foreground rounded-t-md border-t-2 border-t-primary"
+					? "bg-background text-foreground zoro-active-tab"
 					: "bg-transparent text-muted-foreground hover:bg-accent/40 hover:text-foreground",
 			)}
 			onClick={onActivate}

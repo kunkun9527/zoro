@@ -205,4 +205,3 @@ If port 29170 is already in use, change the proxy port in Settings → Lab.
 ## See Also
 
 - [Architecture Overview](architecture.md) — Technical architecture of Zoro
-- [MCP Server](mcp-server.md) — Using Zoro as an MCP tool server for AI agents

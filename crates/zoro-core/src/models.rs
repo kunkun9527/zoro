@@ -238,8 +238,6 @@ pub struct AppConfig {
     #[serde(default)]
     pub sync: SyncConfig,
     #[serde(default)]
-    pub mcp: McpConfig,
-    #[serde(default)]
     pub chat: ChatConfig,
     #[serde(default)]
     pub updater: UpdaterConfig,
@@ -256,7 +254,11 @@ pub struct GeneralConfig {
     /// disable translation by setting this to empty in the settings UI.
     #[serde(default)]
     pub native_lang: String,
-    /// Whether to persist logs to disk (in data_dir/logs/).
+    /// Hide the main window instead of exiting when it is closed.
+    #[serde(default)]
+    pub close_to_tray: bool,
+    /// Whether to persist logs to disk (in data_dir/logs/). New config defaults
+    /// to true; older files omitting this field keep their prior behavior.
     #[serde(default)]
     pub log_to_file: bool,
     /// Number of days to retain log files. 0 = keep forever.
@@ -380,6 +382,30 @@ pub struct AiProvider {
 }
 
 impl AiConfig {
+    /// Normalize identifiers and URLs, never prompts, arguments or credentials.
+    pub fn trim_identifiers(&mut self) {
+        fn trim(value: &mut String) {
+            if value.trim().len() != value.len() {
+                *value = value.trim().to_owned();
+            }
+        }
+        trim(&mut self.model);
+        trim(&mut self.base_url);
+        trim(&mut self.pdf_translation.babeldoc_command);
+        trim(&mut self.pdf_translation.custom_base_url);
+        trim(&mut self.pdf_translation.custom_model);
+        trim(&mut self.task_model_defaults.quick_translation);
+        trim(&mut self.task_model_defaults.normal_translation);
+        trim(&mut self.task_model_defaults.heavy_translation);
+        trim(&mut self.task_model_defaults.glossary_extraction);
+        for provider in &mut self.providers {
+            trim(&mut provider.base_url);
+            for model in &mut provider.models {
+                trim(model);
+            }
+        }
+    }
+
     /// Return a clone of this config with base_url / api_key / model resolved
     /// for the given model name. If the model belongs to one of the additional
     /// `providers` (matched via its `models` list), the returned config will
@@ -713,7 +739,8 @@ impl Default for AppConfig {
                 data_dir: "~/.zoro".to_string(),
                 language: "en".to_string(),
                 native_lang: String::new(),
-                log_to_file: false,
+                close_to_tray: false,
+                log_to_file: true,
                 log_retention_days: default_log_retention_days(),
                 auto_fetch_arxiv_html: false,
                 html_fetch_concurrency: default_html_fetch_concurrency(),
@@ -746,38 +773,9 @@ impl Default for AppConfig {
                 resolved_headers: HashMap::new(),
             },
             sync: SyncConfig::default(),
-            mcp: McpConfig::default(),
             chat: ChatConfig::default(),
             updater: UpdaterConfig::default(),
             proxy: ProxyConfig::default(),
-        }
-    }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct McpConfig {
-    #[serde(default)]
-    pub enabled: bool,
-    #[serde(default = "default_mcp_transport")]
-    pub transport: String,
-    #[serde(default = "default_mcp_port")]
-    pub port: u16,
-}
-
-fn default_mcp_transport() -> String {
-    "http".to_string()
-}
-
-fn default_mcp_port() -> u16 {
-    23121
-}
-
-impl Default for McpConfig {
-    fn default() -> Self {
-        Self {
-            enabled: false,
-            transport: default_mcp_transport(),
-            port: default_mcp_port(),
         }
     }
 }

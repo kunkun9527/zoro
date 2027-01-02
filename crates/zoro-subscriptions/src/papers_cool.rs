@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use tracing::info;
 
 const BASE_URL: &str = "https://papers.cool";
-const USER_AGENT: &str = "Zoro/0.1.0";
+const USER_AGENT: &str = concat!("Zoro/", env!("CARGO_PKG_VERSION"));
 
 // ── Public types ────────────────────────────────────────────────────────────
 

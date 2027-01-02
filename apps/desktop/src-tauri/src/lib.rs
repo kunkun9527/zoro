@@ -4,6 +4,7 @@
 
 mod commands;
 mod connector;
+mod desktop;
 pub mod log_buffer;
 mod menu;
 pub mod sidecar;
@@ -41,11 +42,6 @@ pub struct AppState {
     pub zotero_compat_error: Mutex<Option<String>>,
     pub log_buffer: LogBuffer,
     pub filter_handle: FilterReloadHandle,
-    /// Child process handle for the MCP server; None if not running.
-    pub mcp_child: Mutex<Option<std::process::Child>>,
-    pub mcp_generation: std::sync::atomic::AtomicU64,
-    pub mcp_lifecycle: std::sync::Arc<tokio::sync::Mutex<()>>,
-    pub mcp_tail: Mutex<Option<std::sync::Arc<Mutex<Vec<u8>>>>>,
     pub zotero_sync_gate: Arc<tokio::sync::Mutex<()>>,
     /// Active embedded terminal sessions (PTY).
     pub terminals: Mutex<commands::terminal::TerminalMap>,
@@ -78,38 +74,48 @@ pub fn run() {
     let fmt_layer = tracing_subscriber::fmt::layer().with_target(true);
 
     // Optionally add a file appender layer.
-    // We peek at the config early to decide; the full config is loaded later in setup().
+    // One startup snapshot also scopes the single-instance lock, connector and DB.
     let data_dir_early = dirs_data_dir();
     let early_config = storage::config::load_config(&data_dir_early);
-    let _file_guard = if early_config.general.log_to_file {
-        let log_dir = data_dir_early.join("logs");
-        let _ = std::fs::create_dir_all(&log_dir);
-        let file_appender = tracing_appender::rolling::daily(&log_dir, "zoro");
-        let (non_blocking, guard) = tracing_appender::non_blocking(file_appender);
-        let file_layer = tracing_subscriber::fmt::layer()
-            .with_target(true)
-            .with_ansi(false)
-            .with_writer(non_blocking);
+    let log_dir = data_dir_early.join("logs");
+    let appender = early_config.general.log_to_file.then(|| {
+        tracing_appender::rolling::Builder::new()
+            .rotation(tracing_appender::rolling::Rotation::DAILY)
+            .filename_prefix("zoro")
+            .build(&log_dir)
+    });
+    let _file_guard = match appender {
+        Some(Ok(file_appender)) => {
+            let (non_blocking, guard) = tracing_appender::non_blocking(file_appender);
+            let file_layer = tracing_subscriber::fmt::layer()
+                .with_target(true)
+                .with_ansi(false)
+                .with_writer(non_blocking);
+            tracing_subscriber::registry()
+                .with(filter_layer)
+                .with(fmt_layer)
+                .with(buffer_layer.clone())
+                .with(file_layer)
+                .init();
+            cleanup_old_logs(&log_dir, early_config.general.log_retention_days);
+            Some(guard)
+        }
+        failure => {
+            tracing_subscriber::registry()
+                .with(filter_layer)
+                .with(fmt_layer)
+                .with(buffer_layer.clone())
+                .init();
+            if let Some(Err(error)) = failure {
+                tracing::warn!(%error, "File logging unavailable; retaining in-app logs");
+            }
+            None
+        }
+    };
 
-        tracing_subscriber::registry()
-            .with(filter_layer)
-            .with(fmt_layer)
-            .with(buffer_layer.clone())
-            .with(file_layer)
-            .init();
-
-        // Clean up old log files based on retention policy
-        cleanup_old_logs(&log_dir, early_config.general.log_retention_days);
-
-        Some(guard)
-    } else {
-        tracing_subscriber::registry()
-            .with(filter_layer)
-            .with(fmt_layer)
-            .with(buffer_layer.clone())
-            .init();
-
-        None
+    let _instance = match desktop::claim_instance(&data_dir_early, early_config.connector.port) {
+        desktop::Instance::First(lock) => lock,
+        desktop::Instance::Focused | desktop::Instance::Busy => return,
     };
 
     tauri::Builder::default()
@@ -141,7 +147,7 @@ pub fn run() {
                 let _ = main_window.set_decorations(false);
             }
 
-            let data_dir = dirs_data_dir();
+            let data_dir = data_dir_early.clone();
             tracing::info!("Data directory: {:?}", data_dir);
 
             // Initialize storage directories
@@ -157,8 +163,8 @@ pub fn run() {
             // Build initial library-index.json
             storage::sync::rebuild_library_index(&db, &data_dir);
 
-            // Load config
-            let config = storage::config::load_config(&data_dir);
+            // The same config snapshot determines connector ownership and startup settings.
+            let config = early_config.clone();
             let zotero_compat_enabled = config.connector.zotero_compat_enabled;
             let zotero_compat_port = config.connector.zotero_compat_port;
             let native_port = config.connector.port;
@@ -186,10 +192,6 @@ pub fn run() {
                 zotero_compat_error: Mutex::new(None),
                 log_buffer: log_buffer.clone(),
                 filter_handle: filter_handle.clone(),
-                mcp_child: Mutex::new(None),
-                mcp_generation: std::sync::atomic::AtomicU64::new(0),
-                mcp_lifecycle: std::sync::Arc::new(tokio::sync::Mutex::new(())),
-                mcp_tail: Mutex::new(None),
                 zotero_sync_gate: Arc::new(tokio::sync::Mutex::new(())),
                 terminals: Mutex::new(commands::terminal::new_terminal_map()),
                 active_html_translations: Arc::new(Mutex::new(std::collections::HashSet::new())),
@@ -199,6 +201,9 @@ pub fn run() {
                 )),
                 http_client,
             });
+
+            app.manage(desktop::DesktopState::new(&data_dir));
+            desktop::setup(app.handle());
 
             // Initialize sync state
             app.manage(commands::sync::SyncState::new());
@@ -265,12 +270,6 @@ pub fn run() {
             // Start background filesystem scanner (reconcile pdf/html flags)
             let app_handle_fs = app.handle().clone();
             commands::library::start_filesystem_scanner(app_handle_fs);
-
-            // Auto-start MCP server if enabled
-            if config.mcp.enabled {
-                let app_handle4 = app.handle().clone();
-                tauri::async_runtime::spawn(async move { let _ = commands::mcp::start_mcp_process(&app_handle4).await; });
-            }
 
             // Auto-start Lab proxy if enabled and has configured providers
             if lab_enabled {
@@ -378,8 +377,9 @@ pub fn run() {
         // Re-position macOS traffic lights whenever the window regains focus,
         // because macOS hides them when an overlay-titlebar window is unfocused.
         .on_window_event(|window, event| {
-            #[cfg(not(target_os = "macos"))]
-            let _ = (&window, &event);
+            if window.label() == "main" && window.app_handle().try_state::<desktop::DesktopState>().is_some() {
+                desktop::window_event(window.app_handle(), event);
+            }
 
             #[cfg(target_os = "macos")]
             if let tauri::WindowEvent::Focused(true) = event {
@@ -431,6 +431,7 @@ pub fn run() {
             commands::library::import_local_files,
             // Search
             commands::search::search_papers,
+            commands::search::palette_papers,
             // Collections
             commands::library::create_collection,
             commands::library::list_collections,
@@ -532,12 +533,6 @@ commands::debug::push_frontend_log,
             commands::sync::get_sync_status,
             commands::sync::download_paper_file,
             commands::sync::cancel_sync,
-            // MCP Server
-            commands::mcp::get_mcp_status,
-            commands::mcp::update_mcp_config,
-            commands::mcp::start_mcp_server,
-            commands::mcp::stop_mcp_server,
-            commands::mcp::restart_mcp_server,
             // CLI
             commands::cli::check_cli_installed,
             commands::cli::install_cli,
@@ -566,6 +561,7 @@ commands::debug::push_frontend_log,
             commands::evidence::evidence_save_comparison,
             commands::research::research_get,
             commands::research::research_save_prefs,
+            commands::research::clear_model_overrides,
             commands::research::research_save_profile,
             commands::research::research_delete_profile,
             commands::research::research_save_terms,
@@ -666,6 +662,8 @@ commands::debug::push_frontend_log,
             commands::updater::update_updater_config,
             // Menu
             menu::set_menu_language,
+            desktop::get_close_to_tray,
+            desktop::set_close_to_tray,
         ];
             move |invoke: tauri::ipc::Invoke<tauri::Wry>| {
                 if invoke.message.webview().label() != "main" {
@@ -675,8 +673,18 @@ commands::debug::push_frontend_log,
                 handler(invoke)
             }
         })
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|app, event| {
+            if let tauri::RunEvent::ExitRequested { api, .. } = event {
+                if !desktop::allow_exit(app) {
+                    api.prevent_exit();
+                    // Defer explicit quit until this ExitRequested callback returns.
+                    let handle = app.clone();
+                    let _ = app.run_on_main_thread(move || desktop::request_exit(&handle));
+                }
+            }
+        });
 }
 
 fn dirs_data_dir() -> PathBuf {

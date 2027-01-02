@@ -16,7 +16,6 @@ pub mod import_export;
 pub mod lab;
 pub mod lab_acp;
 pub mod library;
-pub mod mcp;
 pub mod notes;
 pub mod paper_links;
 pub mod papers_cool;

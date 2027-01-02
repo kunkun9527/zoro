@@ -27,8 +27,6 @@ Monorepo managed with **pnpm 10** workspaces + **Turborepo**.
 | Rust DB layer | `crates/zoro-db/` | Rust — SQLite + FTS5 via rusqlite |
 | Rust storage | `crates/zoro-storage/` | Rust — shared file/sync logic (paper dirs, metadata sync, attachments) |
 | Rust subscriptions | `crates/zoro-subscriptions/` | Rust — feed sources (HuggingFace Daily Papers) |
-| MCP server | `crates/zoro-mcp/` | Rust — standalone MCP server binary (rmcp, stdio + HTTP) |
-| MCP sidecar script | `scripts/build-mcp-sidecar.sh` | Builds `zoro-mcp` and copies to Tauri `externalBin` path |
 
 ## Build / Lint / Test Commands
 
@@ -55,13 +53,13 @@ cargo fmt --all -- --check && cargo clippy --all-targets --all-features -- -D wa
 
 # --- Dev ---
 pnpm tauri dev                      # Run desktop app in dev mode (port 1420)
-# NOTE: `pnpm tauri dev` automatically builds the zoro-mcp sidecar binary
-# via beforeDevCommand (scripts/build-mcp-sidecar.sh). No manual step needed.
+# NOTE: `pnpm tauri dev` automatically builds the zoro CLI sidecar binary
+# via beforeDevCommand (scripts/build-cli-sidecar.sh). No manual step needed.
 
-# --- MCP sidecar (manual, rarely needed) ---
-bash scripts/build-mcp-sidecar.sh                  # Build MCP sidecar for host (debug)
-bash scripts/build-mcp-sidecar.sh --release         # Build MCP sidecar for host (release)
-bash scripts/build-mcp-sidecar.sh --target aarch64-apple-darwin  # Cross-compile
+# --- CLI sidecar (manual, rarely needed) ---
+bash scripts/build-cli-sidecar.sh                  # Build CLI sidecar for host (debug)
+bash scripts/build-cli-sidecar.sh --release         # Build CLI sidecar for host (release)
+bash scripts/build-cli-sidecar.sh --target aarch64-apple-darwin  # Cross-compile
 ```
 
 No JavaScript/TypeScript test framework is configured. There are no TS test files.
