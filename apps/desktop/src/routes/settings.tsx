@@ -1684,7 +1684,7 @@ export function Settings() {
 		}
 	};
 
-	const handleAiSave = async () => {
+	const handleAiSave = async (propagateError = false) => {
 		const save = async () => {
 			setAiSaving(true);
 			try {
@@ -1797,6 +1797,7 @@ export function Settings() {
 				await fetchAiConfig(); // Refresh the global store
 			} catch (err) {
 				logger.error("settings", "Failed to save AI config", err);
+				if (propagateError) throw err;
 			} finally {
 				setAiSaving(false);
 			}
@@ -1810,7 +1811,8 @@ export function Settings() {
 		setResetModelStatus("");
 		if (aiSaveTimerRef.current) clearTimeout(aiSaveTimerRef.current);
 		try {
-			await aiSaveQueue.current;
+			// Flush debounced non-model edits first; a reset must never discard them.
+			await handleAiSave(true);
 			await commands.clearModelOverrides();
 			const empty = emptyModelOverrides();
 			setTaskQuickModel(empty.quickTranslation);
@@ -3494,6 +3496,7 @@ export function Settings() {
 													<DesktopSelect
 														id="zoro-taskQuickModel"
 														value={taskQuickModel}
+														disabled={resettingModels}
 														onChange={(e) => setTaskQuickModel(e.target.value)}
 														className="h-7 flex-1 rounded-md border bg-transparent px-2 text-xs"
 													>
@@ -3518,6 +3521,7 @@ export function Settings() {
 													<DesktopSelect
 														id="zoro-taskNormalModel"
 														value={taskNormalModel}
+														disabled={resettingModels}
 														onChange={(e) => setTaskNormalModel(e.target.value)}
 														className="h-7 flex-1 rounded-md border bg-transparent px-2 text-xs"
 													>
@@ -3542,6 +3546,7 @@ export function Settings() {
 													<DesktopSelect
 														id="zoro-taskHeavyModel"
 														value={taskHeavyModel}
+														disabled={resettingModels}
 														onChange={(e) => setTaskHeavyModel(e.target.value)}
 														className="h-7 flex-1 rounded-md border bg-transparent px-2 text-xs"
 													>
@@ -3566,6 +3571,7 @@ export function Settings() {
 													<DesktopSelect
 														id="zoro-taskGlossaryModel"
 														value={taskGlossaryModel}
+														disabled={resettingModels}
 														onChange={(e) =>
 															setTaskGlossaryModel(e.target.value)
 														}
