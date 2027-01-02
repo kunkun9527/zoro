@@ -99,3 +99,12 @@ test("ACP and built-in Chat chunks, tool result and terminal events share correc
 	assert.equal(s.messageMap.tool.toolStatus, "completed");
 	assert.equal(s.messageMap.user.text, "Correct user text");
 });
+
+test("a malformed non-tool node with a matching tool call ID is not a tool result target", () => {
+	const s = state();
+	s.messageMap.user.toolCallId = "wrong-role";
+	assert.deepEqual(
+		patchTool(s, "wrong-role", () => ({ text: "corrupted" })),
+		{},
+	);
+});

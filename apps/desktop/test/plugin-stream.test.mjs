@@ -79,3 +79,42 @@ test("real plugin SDK waits for both listeners and releases both on success or c
 		await server.close();
 	}
 });
+
+test("plugin stream completion error, rejected subscribe and cleanup failures stay separate", async () => {
+	const { runPluginStream } = await import("../src/plugins/pluginStream.ts");
+	let settle;
+	const cleared = [];
+	const diagnostics = [];
+	const port = {
+		onChunk: async () => () => {
+			cleared.push("chunk");
+			throw Error("cleanup failed");
+		},
+		onDone: async (receive) => {
+			settle = receive;
+			return () => cleared.push("done");
+		},
+		start: async () => settle({ ok: false, error: "model rejected" }),
+		reportError: (error) => diagnostics.push(error.message),
+	};
+	await assert.rejects(
+		runPluginStream(port, () => {}),
+		/model rejected/,
+	);
+	assert.deepEqual(cleared, ["chunk", "done"]);
+	assert.deepEqual(diagnostics, ["cleanup failed"]);
+	cleared.length = 0;
+	await assert.rejects(
+		runPluginStream(
+			{
+				...port,
+				onDone: async () => {
+					throw Error("subscribe failed");
+				},
+			},
+			() => {},
+		),
+		/subscribe failed/,
+	);
+	assert.deepEqual(cleared, ["chunk"]);
+});
