@@ -8,7 +8,6 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     fs,
-    io::{Read, Write},
     path::{Component, Path, PathBuf},
 };
 use zoro_db::{
@@ -222,7 +221,7 @@ fn citekey(
                 .map(|keys| keys[0].clone())
         })
 }
-fn safe_key(key: &str) -> bool {
+pub(crate) fn safe_key(key: &str) -> bool {
     !key.is_empty()
         && key
             .chars()
@@ -305,25 +304,7 @@ fn resolve_attachment(
     }
 }
 fn copy_checked(source: &Path, dir: &Path, key: &str, hash: &str, ext: &str) -> Result<PathBuf> {
-    fs::create_dir_all(dir)?;
-    let mut file = fs::File::open(source)?;
-    let mut temp = tempfile::Builder::new()
-        .prefix(".zoro-zotero-")
-        .tempfile_in(dir)?;
-    let mut actual = Sha256::new();
-    let mut buf = [0u8; 65536];
-    loop {
-        let n = file.read(&mut buf)?;
-        if n == 0 {
-            break;
-        }
-        actual.update(&buf[..n]);
-        temp.write_all(&buf[..n])?;
-    }
-    if format!("{:x}", actual.finalize()) != hash {
-        return Err("Zotero attachment changed during copy; retry synchronization".into());
-    }
-    temp.as_file_mut().sync_all()?;
+    let temp = crate::file_digest::stage_verified_copy(source, dir, hash)?;
     let primary = dir.join(format!("zotero-{key}-{}.{}", &hash[..20], ext));
     let target = if primary.exists() {
         if !fs::symlink_metadata(&primary)?.file_type().is_symlink() && file_hash(&primary)? == hash
