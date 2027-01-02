@@ -72,17 +72,66 @@ fn select_pdf(
         .find(|p| p.exists())
         .ok_or_else(|| format!("PDF file not found: {fname}"));
     }
-    let default_path = paper_dir.join("paper.pdf");
+    find_primary_document(conn, paper_id, paper_dir, DocumentKind::Pdf)
+        .ok_or_else(|| "No PDF file found for this paper.".to_string())
+}
+
+/// The primary full-text reader and translation pipeline share this policy.
+/// Abstract-page snapshots (`abs.html`) are not full text.
+#[derive(Clone, Copy)]
+pub enum DocumentKind {
+    Pdf,
+    Html,
+}
+
+impl DocumentKind {
+    fn extension(self) -> &'static str {
+        match self {
+            Self::Pdf => "pdf",
+            Self::Html => "html",
+        }
+    }
+    fn default_path(self, paper_dir: &Path) -> PathBuf {
+        paper_dir.join(format!("paper.{}", self.extension()))
+    }
+}
+
+fn find_primary_document(
+    conn: &Connection,
+    paper_id: &str,
+    paper_dir: &Path,
+    kind: DocumentKind,
+) -> Option<PathBuf> {
+    let default_path = kind.default_path(paper_dir);
     if default_path.exists() {
-        return Ok(default_path);
+        return Some(default_path);
     }
     attachments::get_paper_attachments(conn, paper_id)
         .unwrap_or_default()
         .into_iter()
-        .filter(|a| a.file_type == "pdf")
+        .filter(|a| a.file_type == kind.extension())
         .map(|a| paper_dir.join(a.relative_path))
         .find(|p| p.exists())
-        .ok_or_else(|| "No PDF file found for this paper.".to_string())
+}
+
+pub fn primary_document_path(
+    conn: &Connection,
+    data_dir: &Path,
+    paper_id: &str,
+    kind: DocumentKind,
+) -> Result<String, String> {
+    let row = papers::get_paper(conn, paper_id).map_err(|e| e.to_string())?;
+    let paper_dir = data_dir.join("library").join(&row.dir_path);
+    let path = find_primary_document(conn, paper_id, &paper_dir, kind).ok_or_else(|| {
+        format!(
+            "{} file not found: {}",
+            kind.extension().to_uppercase(),
+            kind.default_path(&paper_dir).display()
+        )
+    })?;
+    path.to_str()
+        .map(str::to_owned)
+        .ok_or_else(|| "Invalid path encoding".into())
 }
 
 fn legacy_translation(paper_dir: &Path, pdf_path: &Path) -> bool {
@@ -137,6 +186,39 @@ mod tests {
             TranslationSource::load(&db.conn, dir.path(), &row.id, file)
                 .and_then(TranslationSource::canonicalize)
         };
+        assert_eq!(
+            primary_document_path(&db.conn, dir.path(), &row.id, DocumentKind::Pdf).unwrap(),
+            default.to_str().unwrap()
+        );
+        std::fs::write(paper_dir.join("abs.html"), b"abstract").unwrap();
+        assert!(
+            primary_document_path(&db.conn, dir.path(), &row.id, DocumentKind::Html)
+                .unwrap_err()
+                .contains("HTML file not found:")
+        );
+        let html = paper_dir.join("attachments/full.html");
+        std::fs::write(&html, b"full").unwrap();
+        attachments::insert_attachment(
+            &db.conn,
+            &row.id,
+            "full.html",
+            "html",
+            None,
+            None,
+            "attachments/full.html",
+            "manual",
+        )
+        .unwrap();
+        assert_eq!(
+            primary_document_path(&db.conn, dir.path(), &row.id, DocumentKind::Html).unwrap(),
+            html.to_str().unwrap()
+        );
+        let preferred = paper_dir.join("paper.html");
+        std::fs::write(&preferred, b"preferred").unwrap();
+        assert_eq!(
+            primary_document_path(&db.conn, dir.path(), &row.id, DocumentKind::Html).unwrap(),
+            preferred.to_str().unwrap()
+        );
         let src = get(None).unwrap();
         assert_eq!(src.pdf_path, default.canonicalize().unwrap());
         assert!(!src.has_translation);
@@ -155,6 +237,10 @@ mod tests {
         assert!(get(None).unwrap().has_translation);
         std::fs::remove_file(paper_dir.join("paper.zh-CN.pdf")).unwrap();
         std::fs::remove_file(default).unwrap();
+        assert_eq!(
+            primary_document_path(&db.conn, dir.path(), &row.id, DocumentKind::Pdf).unwrap(),
+            alternate.to_str().unwrap()
+        );
         assert_eq!(
             get(None).unwrap().pdf_path,
             alternate.canonicalize().unwrap()
