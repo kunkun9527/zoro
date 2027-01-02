@@ -12,6 +12,7 @@ import type {
 	UpdatePaperInput,
 } from "@/lib/commands";
 import * as commands from "@/lib/commands";
+import { LatestRequest } from "@/lib/latestRequest";
 import { logger } from "@/lib/logger";
 import { create } from "zustand";
 
@@ -132,6 +133,9 @@ interface LibraryState {
 	lastSelectedId: string | null;
 }
 
+const paperListRequests = new LatestRequest();
+const selectedPaperRequests = new LatestRequest();
+const feedRequests = new LatestRequest();
 export const useLibraryStore = create<LibraryState>((set, get) => ({
 	papers: [],
 	selectedPaper: null,
@@ -156,6 +160,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
 	importing: false,
 
 	fetchPapers: async () => {
+		const request = paperListRequests.begin();
 		set({ loading: true, error: null });
 		try {
 			const {
@@ -183,17 +188,22 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
 					sortOrder,
 				});
 			}
+			if (!paperListRequests.isCurrent(request)) return;
 			set({ papers, loading: false });
 		} catch (e) {
+			if (!paperListRequests.isCurrent(request)) return;
 			set({ error: String(e), loading: false });
 		}
 	},
 
 	fetchPaper: async (id: string) => {
+		const request = selectedPaperRequests.begin();
 		try {
 			const paper = await commands.getPaper(id);
+			if (!selectedPaperRequests.isCurrent(request)) return;
 			set({ selectedPaper: paper });
 		} catch (e) {
+			if (!selectedPaperRequests.isCurrent(request)) return;
 			set({ error: String(e) });
 		}
 	},
@@ -209,6 +219,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
 		await commands.deletePaper(id);
 		const { selectedPaper } = get();
 		if (selectedPaper?.id === id) {
+			selectedPaperRequests.begin();
 			set({ selectedPaper: null });
 		}
 		await get().fetchPapers();
@@ -259,6 +270,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
 	},
 
 	searchPapers: async (query, wholeWord) => {
+		const request = paperListRequests.begin();
 		const ww = wholeWord ?? get().searchWholeWord;
 		set({ searchQuery: query, loading: true });
 		try {
@@ -268,8 +280,10 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
 						sortBy: get().sortBy,
 						sortOrder: get().sortOrder,
 					});
+			if (!paperListRequests.isCurrent(request)) return;
 			set({ papers, loading: false });
 		} catch (e) {
+			if (!paperListRequests.isCurrent(request)) return;
 			set({ error: String(e), loading: false });
 		}
 	},
@@ -376,16 +390,20 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
 	},
 
 	fetchFeedItems: async (subscriptionId) => {
+		const request = feedRequests.begin();
 		set({ feedLoading: true });
 		try {
 			const feedItems = await commands.listFeedItems(subscriptionId);
+			if (!feedRequests.isCurrent(request)) return;
 			set({ feedItems, feedLoading: false });
 		} catch (e) {
+			if (!feedRequests.isCurrent(request)) return;
 			set({ error: String(e), feedLoading: false });
 		}
 	},
 
 	fetchFeedByDate: async (subscriptionId, date, forceRefresh) => {
+		const request = feedRequests.begin();
 		set({ feedLoading: true, feedDate: date });
 		try {
 			const feedItems = await commands.fetchFeedItemsByDate(
@@ -393,8 +411,10 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
 				date,
 				forceRefresh,
 			);
+			if (!feedRequests.isCurrent(request)) return;
 			set({ feedItems, feedLoading: false });
 		} catch (e) {
+			if (!feedRequests.isCurrent(request)) return;
 			set({ error: String(e), feedLoading: false });
 		}
 	},
@@ -524,6 +544,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
 	},
 
 	setSelectedPaper: (paper) => {
+		selectedPaperRequests.begin();
 		set({ selectedPaper: paper });
 	},
 

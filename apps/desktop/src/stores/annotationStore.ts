@@ -2,8 +2,10 @@
 // Licensed under the AGPL-3.0 license.
 // See LICENSE file in the project root for full license information.
 
+import { decodeAnnotations, responseToHighlight } from "@/lib/annotationModel";
 import * as commands from "@/lib/commands";
-import type { AnnotationResponse, ReaderStateResponse } from "@/lib/commands";
+import type { ReaderStateResponse } from "@/lib/commands";
+import { LatestRequest } from "@/lib/latestRequest";
 import { logger } from "@/lib/logger";
 import type { PDFDocumentProxy } from "pdfjs-dist";
 import type {
@@ -227,33 +229,12 @@ interface AnnotationState {
 	resetReaderState: () => void;
 }
 
-function responseToHighlight(resp: AnnotationResponse): ZoroHighlight {
-	const position: ScaledPosition = JSON.parse(resp.position_json);
-	return {
-		id: resp.id,
-		type: resp.type as AnnotationType,
-		color: resp.color,
-		paperId: resp.paper_id,
-		selectedText: resp.selected_text,
-		imageData: resp.image_data,
-		pageNumber: resp.page_number,
-		createdDate: resp.created_date,
-		modifiedDate: resp.modified_date,
-		position,
-		content: {
-			text: resp.selected_text ?? undefined,
-			image: resp.image_data ?? undefined,
-		},
-		comment: {
-			text: resp.comment ?? "",
-			emoji: "",
-		},
-	};
-}
-
 // Module-level timer for debounced link jump detection (not in Zustand state
 // to avoid serialization and unnecessary re-render concerns).
 let _linkJumpSettleTimer: ReturnType<typeof setTimeout> | null = null;
+
+const annotationRequests = new LatestRequest();
+const readerStateRequests = new LatestRequest();
 
 export const useAnnotationStore = create<AnnotationState>()((set, get) => ({
 	annotations: [],
@@ -295,11 +276,21 @@ export const useAnnotationStore = create<AnnotationState>()((set, get) => ({
 		set({ zoomLevel: Math.max(0.25, Math.min(5, level)) }),
 
 	fetchAnnotations: async (paperId: string, sourceFile?: string) => {
+		const request = annotationRequests.begin();
 		set({ loading: true, error: null, annotations: [] });
 		try {
 			const resp = await commands.listAnnotations(paperId, sourceFile);
-			set({ annotations: resp.map(responseToHighlight), loading: false });
+			if (!annotationRequests.isCurrent(request)) return;
+			const { annotations, rejected } = decodeAnnotations(resp);
+			if (rejected)
+				logger.warn(
+					"annotation",
+					"Skipped invalid annotation positions",
+					rejected,
+				);
+			set({ annotations, loading: false });
 		} catch (e) {
+			if (!annotationRequests.isCurrent(request)) return;
 			set({ error: String(e), loading: false });
 		}
 	},
@@ -583,8 +574,10 @@ export const useAnnotationStore = create<AnnotationState>()((set, get) => ({
 	},
 
 	fetchReaderState: async (paperId) => {
+		const request = readerStateRequests.begin();
 		try {
 			const state = await commands.getReaderState(paperId);
+			if (!readerStateRequests.isCurrent(request)) return;
 			set({ readerState: state });
 		} catch (e) {
 			logger.error("annotation", "Failed to fetch reader state", e);
@@ -673,12 +666,16 @@ export const useAnnotationStore = create<AnnotationState>()((set, get) => ({
 	},
 
 	resetReaderState: () => {
+		annotationRequests.begin();
+		readerStateRequests.begin();
 		if (_linkJumpSettleTimer) {
 			clearTimeout(_linkJumpSettleTimer);
 			_linkJumpSettleTimer = null;
 		}
 		set({
 			annotations: [],
+			loading: false,
+			error: null,
 			pdfDocument: null,
 			pdfViewer: null,
 			currentPage: 1,
