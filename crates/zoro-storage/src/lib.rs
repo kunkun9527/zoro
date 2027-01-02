@@ -69,3 +69,5 @@ pub mod translation_workflow;
 
 pub mod file_digest;
 pub mod pdf_translation;
+
+pub mod bibliography;
