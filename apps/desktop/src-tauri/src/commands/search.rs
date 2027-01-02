@@ -45,3 +45,12 @@ pub async fn search_papers(
     }
     Ok(result)
 }
+
+#[tauri::command]
+pub async fn palette_papers(
+    state: State<'_, AppState>,
+    query: String,
+) -> Result<Vec<search::PalettePaper>, String> {
+    let db = state.db.lock().map_err(|e| e.to_string())?;
+    search::palette_papers(&db.conn, &query).map_err(|e| e.to_string())
+}

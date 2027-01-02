@@ -180,7 +180,8 @@ mod tests {
         general.remove("log_to_file");
         let mut config: AppConfig = serde_json::from_value(old.clone()).unwrap();
         assert!(!config.general.close_to_tray);
-        assert!(config.general.log_to_file);
+        assert!(!config.general.log_to_file);
+        assert!(AppConfig::default().general.log_to_file);
         old["general"]["log_to_file"] = false.into();
         assert!(
             !serde_json::from_value::<AppConfig>(old)

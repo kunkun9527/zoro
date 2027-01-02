@@ -257,8 +257,9 @@ pub struct GeneralConfig {
     /// Hide the main window instead of exiting when it is closed.
     #[serde(default)]
     pub close_to_tray: bool,
-    /// Whether to persist logs to disk (in data_dir/logs/).
-    #[serde(default = "default_true")]
+    /// Whether to persist logs to disk (in data_dir/logs/). New config defaults
+    /// to true; older files omitting this field keep their prior behavior.
+    #[serde(default)]
     pub log_to_file: bool,
     /// Number of days to retain log files. 0 = keep forever.
     #[serde(default = "default_log_retention_days")]

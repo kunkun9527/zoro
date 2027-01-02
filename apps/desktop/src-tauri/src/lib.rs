@@ -426,6 +426,7 @@ pub fn run() {
             commands::library::import_local_files,
             // Search
             commands::search::search_papers,
+            commands::search::palette_papers,
             // Collections
             commands::library::create_collection,
             commands::library::list_collections,
@@ -555,6 +556,7 @@ commands::debug::push_frontend_log,
             commands::evidence::evidence_save_comparison,
             commands::research::research_get,
             commands::research::research_save_prefs,
+            commands::research::clear_model_overrides,
             commands::research::research_save_profile,
             commands::research::research_delete_profile,
             commands::research::research_save_terms,

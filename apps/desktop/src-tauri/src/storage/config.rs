@@ -64,5 +64,10 @@ pub fn save_config(data_dir: &Path, config: &AppConfig) -> Result<(), std::io::E
     config.ai.trim_identifiers();
     let content = toml::to_string_pretty(&config)
         .map_err(|e| std::io::Error::other(format!("TOML serialize error: {}", e)))?;
-    fs::write(&config_path, content)
+    let temporary = config_path.with_extension(format!("{}.tmp", uuid::Uuid::new_v4()));
+    let result = fs::write(&temporary, content).and_then(|()| fs::rename(&temporary, &config_path));
+    if result.is_err() {
+        let _ = fs::remove_file(&temporary);
+    }
+    result
 }
