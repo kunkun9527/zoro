@@ -769,354 +769,9 @@ impl SyncEngine {
             devices: Vec::new(), // Populated from remote state during sync
         }
     }
-
-    // -----------------------------------------------------------------------
-    // Initial (first-time) full sync
-    // -----------------------------------------------------------------------
-
-    /// Perform the initial full sync for a new device.
-    ///
-    /// This method:
-    /// 1. Checks whether the remote already has data
-    /// 2. If remote has data: downloads all metadata.json files and imports them
-    ///    into the local database (PDF/HTML marked as not-downloaded)
-    /// 3. If remote is empty: uploads all local papers' metadata.json
-    /// 4. Registers this device in the remote sync state
-    ///
-    /// The `progress_cb` receives (current_paper_index, total_papers, message).
-    pub async fn initial_sync<F>(
-        &self,
-        db: &DbHandle,
-        data_dir: &std::path::Path,
-        progress_cb: Option<F>,
-    ) -> Result<(), WebDavError>
-    where
-        F: Fn(SyncProgress) + Send,
-    {
-        use zoro_core::models::PaperMetadata;
-        use zoro_db::queries::{annotations, collections, papers};
-
-        self.reset_cancel();
-        info!(device_id = %self.device_id, "Starting initial full sync");
-
-        // Ensure remote directory structure exists
-        self.report_progress(
-            &progress_cb,
-            "init",
-            0,
-            1,
-            "Initializing remote directories",
-        );
-        self.client.init_remote_dirs(&self.remote_root).await?;
-        self.check_cancelled()?;
-
-        // Pull or create remote sync state
-        let mut remote_state = self.pull_remote_state().await?;
-
-        // Check if remote already has papers
-        let papers_dir = format!("{}/zoro/library/papers/", self.remote_root);
-        let remote_papers = match self.client.list(&papers_dir).await {
-            Ok(entries) => entries
-                .into_iter()
-                .filter(|e| e.is_collection && !e.href.trim_end_matches('/').ends_with("papers"))
-                .collect::<Vec<_>>(),
-            Err(WebDavError::NotFound(_)) => Vec::new(),
-            Err(e) => return Err(e),
-        };
-        self.check_cancelled()?;
-
-        let remote_has_data = !remote_papers.is_empty();
-        let local_papers = {
-            let db_guard = db.lock().map_err(|e| WebDavError::Other(e.to_string()))?;
-            papers::list_papers(
-                &db_guard.conn,
-                &papers::PaperFilter {
-                    collection_id: None,
-                    tag_name: None,
-                    read_status: None,
-                    search_query: None,
-                    uncategorized: None,
-                    sort_by: None,
-                    sort_order: None,
-                    limit: Some(100_000),
-                    offset: Some(0),
-                },
-            )
-            .map_err(|e| WebDavError::Other(e.to_string()))?
-        };
-
-        let local_has_data = !local_papers.is_empty();
-
-        info!(
-            remote_has_data,
-            local_has_data,
-            remote_count = remote_papers.len(),
-            local_count = local_papers.len(),
-            "Initial sync: assessing state"
-        );
-
-        if remote_has_data {
-            // Download remote papers' metadata into local DB
-            let total = remote_papers.len() as u64;
-            for (idx, resource) in remote_papers.iter().enumerate() {
-                self.check_cancelled()?;
-
-                // Extract slug from href (e.g. "/dav/zoro/library/papers/some-slug/")
-                let slug = resource
-                    .href
-                    .trim_end_matches('/')
-                    .rsplit('/')
-                    .next()
-                    .unwrap_or("unknown");
-
-                self.report_progress(
-                    &progress_cb,
-                    "download_metadata",
-                    idx as u64 + 1,
-                    total,
-                    &format!("Downloading metadata: {}", slug),
-                );
-
-                // Download metadata.json
-                let metadata_path = self.paper_metadata_path(slug);
-                let metadata: PaperMetadata = match self.client.get_json(&metadata_path).await {
-                    Ok(m) => m,
-                    Err(WebDavError::NotFound(_)) => {
-                        warn!(slug, "metadata.json not found on remote, skipping");
-                        continue;
-                    }
-                    Err(e) => {
-                        warn!(slug, error = %e, "Failed to download metadata, skipping");
-                        continue;
-                    }
-                };
-
-                // Check if paper already exists locally
-                {
-                    let db_guard = db.lock().map_err(|e| WebDavError::Other(e.to_string()))?;
-                    if papers::get_paper(&db_guard.conn, &metadata.id).is_ok() {
-                        debug!(slug, "Paper already exists locally, skipping");
-                        continue;
-                    }
-                }
-
-                // Import into local database with pdf_downloaded=0, html_downloaded=0
-                let input = papers::CreatePaperInput {
-                    slug: metadata.slug.clone(),
-                    title: metadata.title,
-                    short_title: metadata.short_title,
-                    abstract_text: metadata.abstract_text,
-                    doi: metadata.doi,
-                    arxiv_id: metadata.arxiv_id,
-                    url: metadata.url,
-                    pdf_url: metadata.pdf_url,
-                    html_url: metadata.html_url,
-                    thumbnail_url: metadata.thumbnail_url,
-                    published_date: metadata.published_date,
-                    source: metadata.source,
-                    dir_path: format!("papers/{}", metadata.slug),
-                    extra_json: Some(serde_json::to_string(&metadata.extra).unwrap_or_default()),
-                    entry_type: metadata.entry_type,
-                    journal: metadata.journal,
-                    volume: metadata.volume,
-                    issue: metadata.issue,
-                    pages: metadata.pages,
-                    publisher: metadata.publisher,
-                    issn: metadata.issn,
-                    isbn: metadata.isbn,
-                    added_date: Some(metadata.added_date.clone()),
-                };
-
-                let insert_result = {
-                    let db_guard = db.lock().map_err(|e| WebDavError::Other(e.to_string()))?;
-                    papers::insert_paper_with_id(&db_guard.conn, &input, &metadata.id)
-                };
-                match insert_result {
-                    Ok(row) => {
-                        // Mark PDF and HTML as not downloaded (remote-only paper)
-                        {
-                            let db_guard =
-                                db.lock().map_err(|e| WebDavError::Other(e.to_string()))?;
-                            let _ = db_guard.conn.execute(
-                                "UPDATE papers SET pdf_downloaded = 0, html_downloaded = 0 WHERE id = ?1",
-                                [&row.id],
-                            );
-                        }
-
-                        // Create local paper directory and write metadata.json
-                        let paper_dir = data_dir.join("library/papers").join(&row.slug);
-                        let _ = std::fs::create_dir_all(&paper_dir);
-                        let meta_file = paper_dir.join("metadata.json");
-                        if let Ok(meta_json) = self.client.get(&metadata_path).await {
-                            let _ = std::fs::write(&meta_file, &meta_json);
-                        }
-
-                        // Set authors if available
-                        let authors: Vec<(String, Option<String>, Option<String>)> = metadata
-                            .authors
-                            .iter()
-                            .map(|a| (a.name.clone(), a.affiliation.clone(), a.orcid.clone()))
-                            .collect();
-                        {
-                            let db_guard =
-                                db.lock().map_err(|e| WebDavError::Other(e.to_string()))?;
-                            if !authors.is_empty() {
-                                let _ =
-                                    papers::set_paper_authors(&db_guard.conn, &row.id, &authors);
-                            }
-                            // Set tags
-                            for tag_name in &metadata.tags {
-                                let _ = zoro_db::queries::tags::add_tag_to_paper(
-                                    &db_guard.conn,
-                                    &row.id,
-                                    tag_name,
-                                    "sync",
-                                );
-                            }
-                            // Set collection associations
-                            for col_name in &metadata.collections {
-                                // Find or create collection by name
-                                let col_id: Option<String> = db_guard
-                                    .conn
-                                    .query_row(
-                                        "SELECT id FROM collections WHERE name = ?1",
-                                        [col_name as &str],
-                                        |r| r.get(0),
-                                    )
-                                    .ok();
-                                let cid = match col_id {
-                                    Some(id) => id,
-                                    None => {
-                                        match collections::create_collection(
-                                            &db_guard.conn,
-                                            col_name,
-                                            None,
-                                            None,
-                                        ) {
-                                            Ok(c) => c.id,
-                                            Err(_) => continue,
-                                        }
-                                    }
-                                };
-                                let _ = collections::add_paper_to_collection(
-                                    &db_guard.conn,
-                                    &row.id,
-                                    &cid,
-                                );
-                            }
-                            // Import annotations
-                            for ann in &metadata.annotations {
-                                let _ = annotations::insert_annotation_with_id(
-                                    &db_guard.conn,
-                                    &ann.id,
-                                    &row.id,
-                                    &ann.annotation_type,
-                                    &ann.color,
-                                    ann.comment.as_deref(),
-                                    ann.selected_text.as_deref(),
-                                    None, // image_data
-                                    &ann.position_json,
-                                    ann.page_number,
-                                    Some(&ann.source_file),
-                                    &ann.created_date,
-                                    &ann.modified_date,
-                                );
-                            }
-                        }
-
-                        debug!(slug = metadata.slug, "Imported remote paper");
-                    }
-                    Err(e) => {
-                        warn!(slug = metadata.slug, error = %e, "Failed to import paper");
-                    }
-                }
-            }
-        }
-
-        if local_has_data {
-            // Upload local papers' metadata to remote
-            let total = local_papers.len() as u64;
-            for (idx, paper) in local_papers.iter().enumerate() {
-                self.check_cancelled()?;
-
-                self.report_progress(
-                    &progress_cb,
-                    "upload_metadata",
-                    idx as u64 + 1,
-                    total,
-                    &format!("Uploading metadata: {}", paper.slug),
-                );
-
-                // Read local metadata.json
-                let local_meta_path = data_dir
-                    .join("library/papers")
-                    .join(&paper.slug)
-                    .join("metadata.json");
-
-                if !local_meta_path.exists() {
-                    debug!(slug = paper.slug, "No local metadata.json, skipping upload");
-                    continue;
-                }
-
-                // Create remote paper directory
-                let remote_paper_dir = self.paper_remote_dir(&paper.slug);
-                let _ = self.client.mkcol(&remote_paper_dir).await;
-
-                // Upload metadata.json
-                let meta_data = match std::fs::read(&local_meta_path) {
-                    Ok(d) => d,
-                    Err(e) => {
-                        warn!(slug = paper.slug, error = %e, "Failed to read local metadata");
-                        continue;
-                    }
-                };
-                let remote_meta_path = self.paper_metadata_path(&paper.slug);
-                if let Err(e) = self.client.put(&remote_meta_path, meta_data).await {
-                    warn!(slug = paper.slug, error = %e, "Failed to upload metadata");
-                }
-            }
-        }
-
-        // Register this device in remote sync state
-        remote_state.devices.insert(
-            self.device_id.clone(),
-            DeviceSyncInfo {
-                device_id: self.device_id.clone(),
-                device_name: self.device_name.clone(),
-                last_sync_time: Some(chrono::Utc::now().to_rfc3339()),
-                last_sequence: 0,
-            },
-        );
-        self.push_remote_state(&remote_state).await?;
-
-        // Update local sync state — record all remote device sequence numbers
-        // so that the first incremental sync won't replay old changelog entries.
-        let now = chrono::Utc::now().to_rfc3339();
-        let mut initial_remote_seqs: HashMap<String, i64> = HashMap::new();
-        for (dev_id, dev_info) in &remote_state.devices {
-            if dev_id != &self.device_id {
-                initial_remote_seqs.insert(dev_id.clone(), dev_info.last_sequence as i64);
-            }
-        }
-        let remote_seqs_json =
-            serde_json::to_string(&initial_remote_seqs).unwrap_or_else(|_| "{}".to_string());
-        {
-            let db_guard = db.lock().map_err(|e| WebDavError::Other(e.to_string()))?;
-            sync_queries::update_sync_state(
-                &db_guard.conn,
-                &self.device_id,
-                &now,
-                0,
-                &remote_seqs_json,
-            )
-            .map_err(|e| WebDavError::Other(e.to_string()))?;
-        }
-
-        self.report_progress(&progress_cb, "done", 1, 1, "Initial sync complete");
-        info!("Initial full sync completed");
-        Ok(())
-    }
 }
+
+mod initial;
 
 struct Fields<'a>(&'a HashMap<String, FieldChange>);
 impl<'a> Fields<'a> {
@@ -1464,5 +1119,242 @@ mod replay_tests {
             .unwrap();
         assert_eq!(state.scroll_position, Some(3.0));
         assert_eq!(state.modified_date, "2026-01-03T00:00:00Z");
+    }
+}
+
+#[cfg(test)]
+mod initial_sync_tests {
+    use super::*;
+    use serde_json::json;
+    use std::{
+        io::{Read, Write},
+        net::TcpListener,
+        sync::atomic::{AtomicBool, Ordering},
+        time::Duration,
+    };
+    use zoro_db::queries::papers;
+
+    fn meta(id: &str, slug: &str) -> Vec<u8> {
+        serde_json::to_vec(&json!({"id":id,"slug":slug,"title":slug,"authors":[],"added_date":"2027-01-01T00:00:00Z","tags":[],"collections":[],"attachments":[],"notes":[],"read_status":"unread","extra":{}})).unwrap()
+    }
+    struct MockDav {
+        url: String,
+        files: Arc<Mutex<HashMap<String, Vec<u8>>>>,
+        stop: Arc<AtomicBool>,
+        thread: Option<std::thread::JoinHandle<()>>,
+    }
+    impl Drop for MockDav {
+        fn drop(&mut self) {
+            self.stop.store(true, Ordering::Relaxed);
+            self.thread.take().unwrap().join().unwrap();
+        }
+    }
+    impl MockDav {
+        fn new() -> Self {
+            let files = Arc::new(Mutex::new(HashMap::from([
+                (
+                    "/zoro/library/papers/collision/metadata.json".into(),
+                    meta("remote-id", "collision"),
+                ),
+                (
+                    "/zoro/library/papers/incoming/metadata.json".into(),
+                    meta("incoming-id", "incoming"),
+                ),
+                (
+                    "/zoro/sync/sync-state.json".into(),
+                    serde_json::to_vec(&RemoteSyncState::default()).unwrap(),
+                ),
+            ])));
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            listener.set_nonblocking(true).unwrap();
+            let url = format!("http://{}/", listener.local_addr().unwrap());
+            let stop = Arc::new(AtomicBool::new(false));
+            let done = stop.clone();
+            let state = files.clone();
+            let thread = std::thread::spawn(move || {
+                while !done.load(Ordering::Relaxed) {
+                    let (mut stream, _) = match listener.accept() {
+                        Ok(s) => s,
+                        Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                            std::thread::sleep(Duration::from_millis(2));
+                            continue;
+                        }
+                        Err(e) => panic!("{e}"),
+                    };
+                    stream.set_nonblocking(false).unwrap();
+                    stream
+                        .set_read_timeout(Some(Duration::from_secs(5)))
+                        .unwrap();
+                    let mut request = Vec::new();
+                    let mut buf = [0; 4096];
+                    let end = loop {
+                        let n = stream.read(&mut buf).unwrap();
+                        assert!(n > 0);
+                        request.extend_from_slice(&buf[..n]);
+                        if let Some(i) = request.windows(4).position(|w| w == b"\r\n\r\n") {
+                            break i + 4;
+                        }
+                    };
+                    let headers = std::str::from_utf8(&request[..end]).unwrap().to_owned();
+                    let mut line = headers.lines().next().unwrap().split_whitespace();
+                    let method = line.next().unwrap();
+                    let path = line.next().unwrap();
+                    let size = headers
+                        .lines()
+                        .find_map(|l| {
+                            let (k, v) = l.split_once(':')?;
+                            k.eq_ignore_ascii_case("content-length")
+                                .then(|| v.trim().parse::<usize>().unwrap())
+                        })
+                        .unwrap_or(0);
+                    while request.len() < end + size {
+                        let n = stream.read(&mut buf).unwrap();
+                        assert!(n > 0);
+                        request.extend_from_slice(&buf[..n]);
+                    }
+                    let mut files = state.lock().unwrap();
+                    let (status,body)=match method {
+                    "MKCOL"=>("201 Created",Vec::new()),
+                    "PROPFIND"=>("207 Multi-Status",br#"<D:multistatus xmlns:D="DAV:"><D:response><D:href>/zoro/library/papers/</D:href><D:propstat><D:prop><D:resourcetype><D:collection/></D:resourcetype></D:prop></D:propstat></D:response><D:response><D:href>/zoro/library/papers/collision/</D:href><D:propstat><D:prop><D:resourcetype><D:collection/></D:resourcetype></D:prop></D:propstat></D:response><D:response><D:href>/zoro/library/papers/incoming/</D:href><D:propstat><D:prop><D:resourcetype><D:collection/></D:resourcetype></D:prop></D:propstat></D:response></D:multistatus>"#.to_vec()),
+                    "GET"=>files.get(path).cloned().map(|b|("200 OK",b)).unwrap_or(("404 Not Found",Vec::new())),
+                    "PUT"=>{if headers.lines().any(|l|l.eq_ignore_ascii_case("if-none-match: *"))&&files.contains_key(path){("412 Precondition Failed",Vec::new())}else{files.insert(path.into(),request[end..end+size].to_vec());("200 OK",Vec::new())}},
+                    _=>panic!("unexpected request {method} {path}"),
+                };
+                    drop(files);
+                    write!(stream,"HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\nETag: \"fixture\"\r\n\r\n",body.len()).unwrap();
+                    stream.write_all(&body).unwrap();
+                }
+            });
+            Self {
+                url,
+                files,
+                stop,
+                thread: Some(thread),
+            }
+        }
+    }
+    struct Temp(std::path::PathBuf);
+    impl Drop for Temp {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    fn local_paper(db: &Database, root: &std::path::Path, slug: &str, id: &str) {
+        let input = serde_json::from_value(
+            json!({"slug":slug,"title":slug,"dir_path":format!("papers/{slug}")}),
+        )
+        .unwrap();
+        papers::insert_paper_with_id(&db.conn, &input, id).unwrap();
+        let dir = root.join("library/papers").join(slug);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("metadata.json"), meta(id, slug)).unwrap();
+    }
+    #[tokio::test]
+    async fn initial_sync_never_overwrites_distinct_paper_at_remote_slug() {
+        let remote = MockDav::new();
+        let root =
+            Temp(std::env::temp_dir().join(format!("zoro-initial-sync-{}", uuid::Uuid::new_v4())));
+        std::fs::create_dir_all(&root.0).unwrap();
+        let db = Database::open_in_memory().unwrap();
+        local_paper(&db, &root.0, "collision", "local-id");
+        local_paper(&db, &root.0, "outgoing", "outgoing-id");
+        let db = Arc::new(Mutex::new(db));
+        let engine = SyncEngine::new(
+            WebDavClient::new(&remote.url, "test", "fixture", None).unwrap(),
+            "",
+            "local-device",
+            "Local",
+        );
+        let result = engine
+            .initial_sync(&db, &root.0, None::<fn(SyncProgress)>)
+            .await;
+        let files = remote.files.lock().unwrap();
+        // Unrelated healthy uploads/downloads still finish, but collision cannot
+        // be claimed as synchronized or advance the remote sync cursor.
+        assert_eq!(
+            files["/zoro/library/papers/collision/metadata.json"],
+            meta("remote-id", "collision")
+        );
+        assert_eq!(
+            files["/zoro/library/papers/outgoing/metadata.json"],
+            meta("outgoing-id", "outgoing")
+        );
+        let state: RemoteSyncState =
+            serde_json::from_slice(&files["/zoro/sync/sync-state.json"]).unwrap();
+        assert!(!state.devices.contains_key("local-device"));
+        let guard = db.lock().unwrap();
+        assert_eq!(
+            papers::get_paper_by_slug(&guard.conn, "collision")
+                .unwrap()
+                .id,
+            "local-id"
+        );
+        assert!(papers::get_paper(&guard.conn, "remote-id").is_err());
+        assert_eq!(
+            papers::get_paper(&guard.conn, "incoming-id").unwrap().slug,
+            "incoming"
+        );
+        assert!(
+            matches!(result,Err(WebDavError::SyncConflict(message)) if message.contains("collision"))
+        );
+    }
+    #[tokio::test]
+    async fn initial_sync_same_identity_and_retry_commit_sequences_without_duplicates() {
+        let remote = MockDav::new();
+        let root = Temp(
+            std::env::temp_dir().join(format!("zoro-initial-sync-retry-{}", uuid::Uuid::new_v4())),
+        );
+        std::fs::create_dir_all(&root.0).unwrap();
+        // A same-ID entry is normal; unrelated publications and a second run
+        // after a stale listing must be idempotent, including local cursors.
+        let mut state = RemoteSyncState::default();
+        state.devices.insert(
+            "other".into(),
+            DeviceSyncInfo {
+                device_id: "other".into(),
+                device_name: "Remote".into(),
+                last_sync_time: None,
+                last_sequence: 7,
+            },
+        );
+        remote.files.lock().unwrap().insert(
+            "/zoro/sync/sync-state.json".into(),
+            serde_json::to_vec(&state).unwrap(),
+        );
+        let db = Database::open_in_memory().unwrap();
+        local_paper(&db, &root.0, "collision", "remote-id");
+        local_paper(&db, &root.0, "outgoing", "outgoing-id");
+        let db = Arc::new(Mutex::new(db));
+        let engine = SyncEngine::new(
+            WebDavClient::new(&remote.url, "test", "fixture", None).unwrap(),
+            "",
+            "local-device",
+            "Local",
+        );
+        for _ in 0..2 {
+            engine
+                .initial_sync(&db, &root.0, None::<fn(SyncProgress)>)
+                .await
+                .unwrap();
+        }
+        let guard = db.lock().unwrap();
+        assert_eq!(papers::count_papers(&guard.conn).unwrap(), 3);
+        let local_state =
+            sync_queries::get_or_create_sync_state(&guard.conn, "local-device").unwrap();
+        assert!(local_state.last_sync_time.is_some());
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&local_state.last_remote_sequences_json)
+                .unwrap()["other"],
+            7
+        );
+        let files = remote.files.lock().unwrap();
+        assert_eq!(
+            files["/zoro/library/papers/collision/metadata.json"],
+            meta("remote-id", "collision")
+        );
+        assert_eq!(
+            files["/zoro/library/papers/outgoing/metadata.json"],
+            meta("outgoing-id", "outgoing")
+        );
     }
 }

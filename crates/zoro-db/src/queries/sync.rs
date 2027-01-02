@@ -284,3 +284,68 @@ pub fn record_change(
 
     Ok(())
 }
+
+/// Restore associations from a validated initial remote metadata snapshot.
+/// The caller owns the writer transaction and propagates the count of isolated
+/// optional-field failures without losing an otherwise valid paper.
+pub fn import_initial_associations(
+    conn: &Connection,
+    id: &str,
+    m: &zoro_core::models::PaperMetadata,
+) -> usize {
+    use super::{annotations, collections, papers, tags};
+    let mut incomplete = 0;
+    let authors: Vec<_> = m
+        .authors
+        .iter()
+        .map(|a| (a.name.clone(), a.affiliation.clone(), a.orcid.clone()))
+        .collect();
+    if !authors.is_empty() && papers::set_paper_authors(conn, id, &authors).is_err() {
+        incomplete += 1;
+    }
+    for name in &m.tags {
+        if tags::add_tag_to_paper(conn, id, name, "sync").is_err() {
+            incomplete += 1;
+        }
+    }
+    for name in &m.collections {
+        let result = initial_collection_id(conn, name)
+            .and_then(|cid| collections::add_paper_to_collection(conn, id, &cid));
+        if result.is_err() {
+            incomplete += 1;
+        }
+    }
+    for a in &m.annotations {
+        if annotations::insert_annotation_with_id(
+            conn,
+            &a.id,
+            id,
+            &a.annotation_type,
+            &a.color,
+            a.comment.as_deref(),
+            a.selected_text.as_deref(),
+            None,
+            &a.position_json,
+            a.page_number,
+            Some(&a.source_file),
+            &a.created_date,
+            &a.modified_date,
+        )
+        .is_err()
+        {
+            incomplete += 1;
+        }
+    }
+    incomplete
+}
+fn initial_collection_id(conn: &Connection, name: &str) -> Result<String, DbError> {
+    match conn.query_row("SELECT id FROM collections WHERE name=?1", [name], |r| {
+        r.get(0)
+    }) {
+        Ok(id) => Ok(id),
+        Err(rusqlite::Error::QueryReturnedNoRows) => {
+            Ok(super::collections::create_collection(conn, name, None, None)?.id)
+        }
+        Err(error) => Err(error.into()),
+    }
+}
