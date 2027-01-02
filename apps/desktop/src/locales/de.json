@@ -1338,6 +1338,7 @@
 		"noCommands": "Keine passenden Befehle oder Artikel",
 		"translationComplete": "PDF-Übersetzung abgeschlossen",
 		"openTranslation": "Übersetzung öffnen",
-		"dismiss": "Schließen"
+		"dismiss": "Schließen",
+		"updateBusy": "Eine PDF-Übersetzung läuft. Installieren Sie das Update danach."
 	}
 }

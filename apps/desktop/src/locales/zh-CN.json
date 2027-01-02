@@ -1346,6 +1346,7 @@
 		"noCommands": "未找到匹配的命令或论文",
 		"translationComplete": "PDF 翻译已完成",
 		"openTranslation": "打开译文",
-		"dismiss": "关闭提示"
+		"dismiss": "关闭提示",
+		"updateBusy": "PDF 正在翻译，完成后再安装更新。"
 	}
 }

@@ -1338,6 +1338,7 @@
 		"noCommands": "No hay comandos ni artículos coincidentes",
 		"translationComplete": "Traducción PDF completada",
 		"openTranslation": "Abrir traducción",
-		"dismiss": "Cerrar"
+		"dismiss": "Cerrar",
+		"updateBusy": "Hay una traducción PDF en curso. Instale la actualización cuando termine."
 	}
 }

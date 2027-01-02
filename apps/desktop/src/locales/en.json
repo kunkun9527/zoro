@@ -1346,6 +1346,7 @@
 		"noCommands": "No matching commands or papers",
 		"translationComplete": "PDF translation completed",
 		"openTranslation": "Open translation",
-		"dismiss": "Dismiss"
+		"dismiss": "Dismiss",
+		"updateBusy": "PDF translation is running. Install the update when it finishes."
 	}
 }

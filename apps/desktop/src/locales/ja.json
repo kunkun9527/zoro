@@ -1338,6 +1338,7 @@
 		"noCommands": "一致するコマンドや論文がありません",
 		"translationComplete": "PDF 翻訳が完了しました",
 		"openTranslation": "翻訳を開く",
-		"dismiss": "閉じる"
+		"dismiss": "閉じる",
+		"updateBusy": "PDF 翻訳中です。完了してから更新をインストールしてください。"
 	}
 }

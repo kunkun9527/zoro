@@ -1338,6 +1338,7 @@
 		"noCommands": "일치하는 명령 또는 논문이 없습니다",
 		"translationComplete": "PDF 번역 완료",
 		"openTranslation": "번역 열기",
-		"dismiss": "닫기"
+		"dismiss": "닫기",
+		"updateBusy": "PDF 번역이 진행 중입니다. 완료 후 업데이트를 설치하세요."
 	}
 }

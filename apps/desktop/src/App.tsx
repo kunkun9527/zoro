@@ -155,6 +155,7 @@ export default function App() {
 		body: string;
 	} | null>(null);
 	const [updateInstalling, setUpdateInstalling] = useState(false);
+	const [updateError, setUpdateError] = useState("");
 	const [pdfNotice, setPdfNotice] = useState<{
 		paperId: string;
 		paperTitle: string;
@@ -201,12 +202,19 @@ export default function App() {
 
 	const handleInstallUpdate = useCallback(async () => {
 		setUpdateInstalling(true);
+		setUpdateError("");
 		try {
 			await commands.installUpdate();
-		} catch {
+		} catch (error) {
+			const message = String(error);
+			setUpdateError(
+				message.includes("PDF translation is running;")
+					? t("desktop.updateBusy")
+					: message,
+			);
 			setUpdateInstalling(false);
 		}
-	}, []);
+	}, [t]);
 
 	useEffect(() => {
 		fetchPapers();
@@ -485,6 +493,11 @@ export default function App() {
 							</svg>
 						</button>
 					</div>
+					{updateError && (
+						<p role="alert" className="text-xs text-destructive">
+							{updateError}
+						</p>
+					)}
 					<div className="flex items-center gap-2">
 						<button
 							type="button"

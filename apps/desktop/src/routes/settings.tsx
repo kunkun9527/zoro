@@ -7066,12 +7066,18 @@ function AboutSection() {
 	};
 
 	const handleInstallUpdate = async () => {
+		setUpdateError(null);
 		setInstalling(true);
 		try {
 			await commands.installUpdate();
 			// App will restart automatically after install
 		} catch (e) {
-			setUpdateError(String(e));
+			const message = String(e);
+			setUpdateError(
+				message.includes("PDF translation is running;")
+					? t("desktop.updateBusy")
+					: message,
+			);
 			setInstalling(false);
 		}
 	};

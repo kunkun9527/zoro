@@ -1338,6 +1338,7 @@
 		"noCommands": "Aucune commande ni aucun article correspondant",
 		"translationComplete": "Traduction PDF terminée",
 		"openTranslation": "Ouvrir la traduction",
-		"dismiss": "Fermer"
+		"dismiss": "Fermer",
+		"updateBusy": "Une traduction PDF est en cours. Installez la mise à jour après sa fin."
 	}
 }
