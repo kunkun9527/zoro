@@ -114,6 +114,7 @@ def main():
                     page.screenshot(path=str(args.output/(name.replace(" ","-")+".jpg")),type="jpeg",quality=82)
                 page.keyboard.press("Control+k")
                 page.locator("#zoro-command-input").fill("pmic")
+                page.wait_for_selector("button[id='zoro-choice-paper-p1']")
                 page.keyboard.press("Enter")
                 page.wait_for_selector(".page canvas",state="visible")
                 page.wait_for_selector(".textLayer",state="visible")
