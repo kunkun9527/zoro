@@ -106,7 +106,7 @@ def main():
                             stats["sourceDrawings"]=len(p.get_drawings())
                     result["samples"][name]=stats
                     assert stats["bitmap"]["ink"]>1000 and stats["crop"]["ink"]>0, name
-                    assert stats["cropMeanAbs"]<12, (name,stats["cropMeanAbs"])
+                    assert stats["cropMeanAbs"]<3, (name,stats["cropMeanAbs"])
                 assert result["samples"]["fixture"]["cjk"],"CJK fixture extraction"
                 # The font resource path is actually consumed (not merely emitted).
                 page.evaluate("async ()=>{await zoroProof.capture('/sample/fixture',2,true)}")
@@ -127,12 +127,17 @@ def main():
                         ink_a=(actual.min(axis=2)<245);ink_b=(reference.min(axis=2)<245)
                         metrics={"pixelMeanAbs":float(np.abs(actual-reference).mean()),"inkOld":int(ink_b.sum()),"inkNew":int(ink_a.sum()),"inkIoU":float(np.logical_and(ink_a,ink_b).sum()/np.logical_or(ink_a,ink_b).sum())}
                         result["samples"][name]["comparison4"]=metrics
-                        assert 0.85<=metrics["inkNew"]/metrics["inkOld"]<=1.15
-                        assert metrics["pixelMeanAbs"]<12, (name,metrics)
+                        # Same physical page and Chromium, different engines;
+                        # allow antialiasing differences, not missing content.
+                        assert 0.95<=metrics["inkNew"]/metrics["inkOld"]<=1.05
+                        assert metrics["inkIoU"] >= (0.94 if name=="fixture" else 0.98), (name,metrics)
+                        assert metrics["pixelMeanAbs"]<1.5, (name,metrics)
                     old.close()
                 if args.samples:
                     assert result["samples"]["blank-original"]["sourceImages"]==95
                     assert result["samples"]["blank-original"]["sourceDrawings"]==453
+                    assert result["samples"]["blank-original"]["counts"].get("paintImageMaskXObject")==95
+                    assert result["samples"]["blank-original"]["counts"].get("constructPath",0)>=453
                     assert result["samples"]["control-translation"]["cjk"]
                 # Actual patched reader: viewer + text layer + persisted highlight +
                 # native find controller, sharp scale commit, rotation and text selection.
@@ -180,7 +185,7 @@ def main():
                 page.evaluate("Object.assign(zoroProof.pairViewers().left,{currentScale:1.4});Object.assign(zoroProof.pairViewers().right,{currentScale:0.9})")
                 page.wait_for_timeout(250)
                 page.evaluate("""()=>{const {left}=zoroProof.pairViewers();left.container.dispatchEvent(new Event('mouseenter'));const p=left.getPageView(1).div;left.container.scrollTop=p.offsetTop+0.35*p.clientHeight;}""")
-                page.wait_for_function("""()=>{const {right}=zoroProof.pairViewers();const p=right.getPageView(1).div;return Math.abs(right.container.scrollTop-(p.offsetTop+0.35*p.clientHeight))<3;}""")
+                page.wait_for_function("""()=>{const {right}=zoroProof.pairViewers();const p=right.getPageView(1).div;return Math.abs(right.container.scrollTop-(p.offsetTop+0.35*p.clientHeight))<2;}""")
                 result["viewer"]["dualSyncError"]=page.evaluate("""()=>{const {right}=zoroProof.pairViewers();const p=right.getPageView(1).div;return Math.abs(right.container.scrollTop-(p.offsetTop+0.35*p.clientHeight));}""")
                 # 3000 real React items under dynamic-height virtualizer.
                 page.evaluate("getSelection()?.removeAllRanges();zoroProof.window(false)")
