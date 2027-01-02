@@ -103,10 +103,7 @@ pub struct DesktopState {
 impl DesktopState {
     pub fn new(data_dir: &Path) -> Self {
         let geometry_path = data_dir.join("window-state.json");
-        let geometry = fs::read(&geometry_path)
-            .ok()
-            .and_then(|bytes| serde_json::from_slice::<Geometry>(&bytes).ok())
-            .filter(|g| g.width > 0 && g.height > 0);
+        let geometry = Geometry::load(&geometry_path);
         Self {
             jobs: Mutex::new(PdfJobs::default()),
             tray_ready: AtomicBool::new(false),
@@ -468,17 +465,8 @@ fn persist_geometry(app: &AppHandle) {
     let Some(geometry) = geometry else {
         return;
     };
-    let Ok(bytes) = serde_json::to_vec(&geometry) else {
-        return;
-    };
-    // Same-directory temp + rename preserves the prior valid state if writing fails.
-    let tmp = state
-        .geometry_path
-        .with_extension(format!("{}.tmp", uuid::Uuid::new_v4()));
-    if let Err(error) = fs::write(&tmp, bytes).and_then(|()| fs::rename(&tmp, &state.geometry_path))
-    {
-        let _ = fs::remove_file(&tmp);
-        tracing::warn!(%error, "Could not save window geometry");
+    if let Err(error) = geometry.save(&state.geometry_path) {
+        tracing::warn!(%error,"Could not save window geometry");
     }
 }
 

@@ -1,6 +1,7 @@
 """Production renderer smoke for desktop polish; Tauri native IPC is mocked.
 Run after pnpm --filter @zoro/desktop build. No provider or user library access."""
 import argparse
+import colorsys
 import functools
 import http.server
 import json
@@ -97,6 +98,17 @@ def main():
                   const overflow=e.scrollWidth-e.clientWidth;
                   return {rect:{x:r.x,y:r.y,width:r.width,height:r.height},overflow,rootOverflow:document.documentElement.scrollWidth-innerWidth,theme:document.documentElement.dataset.theme,dark:document.documentElement.classList.contains('dark'),colors};
                 }""")
+                def lum(token):
+                    h, sat, light = map(float, token.replace("%","").split())
+                    rgb=colorsys.hls_to_rgb(h/360,light/100,sat/100)
+                    return sum(w*(c/12.92 if c<=.04045 else ((c+.055)/1.055)**2.4) for w,c in zip([.2126,.7152,.0722],rgb))
+                colors=info["colors"]
+                info["contrast"]={}
+                for text in ("--foreground","--muted-foreground"):
+                    for base in ("--background","--card","--sidebar"):
+                        a,b=sorted([lum(colors[text]),lum(colors[base])])
+                        info["contrast"][f"{text}/{base}"]=round((b+.05)/(a+.05),2)
+                assert min(info["contrast"].values())>=4.5,info
                 result["views"][name]=info
                 page.screenshot(path=args.output/(name+".jpg"),type="jpeg",quality=82)
                 assert info["rootOverflow"]<=1 and info["rect"]["x"]>=0 and info["rect"]["x"]+info["rect"]["width"]<=1281,info

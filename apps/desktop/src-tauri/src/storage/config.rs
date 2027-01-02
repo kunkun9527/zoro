@@ -64,8 +64,23 @@ pub fn save_config(data_dir: &Path, config: &AppConfig) -> Result<(), std::io::E
     config.ai.trim_identifiers();
     let content = toml::to_string_pretty(&config)
         .map_err(|e| std::io::Error::other(format!("TOML serialize error: {}", e)))?;
+    use std::io::Write;
     let temporary = config_path.with_extension(format!("{}.tmp", uuid::Uuid::new_v4()));
-    let result = fs::write(&temporary, content).and_then(|()| fs::rename(&temporary, &config_path));
+    let result = (|| {
+        let mut options = fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        // Never create a more permissive credential-bearing config on Unix.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut output = options.open(&temporary)?;
+        output.write_all(content.as_bytes())?;
+        output.sync_all()?;
+        drop(output);
+        fs::rename(&temporary, &config_path)
+    })();
     if result.is_err() {
         let _ = fs::remove_file(&temporary);
     }

@@ -77,35 +77,40 @@ pub fn run() {
     // We peek at the config early to decide; the full config is loaded later in setup().
     let data_dir_early = dirs_data_dir();
     let early_config = storage::config::load_config(&data_dir_early);
-    let _file_guard = if early_config.general.log_to_file {
-        let log_dir = data_dir_early.join("logs");
-        let _ = std::fs::create_dir_all(&log_dir);
-        let file_appender = tracing_appender::rolling::daily(&log_dir, "zoro");
-        let (non_blocking, guard) = tracing_appender::non_blocking(file_appender);
-        let file_layer = tracing_subscriber::fmt::layer()
-            .with_target(true)
-            .with_ansi(false)
-            .with_writer(non_blocking);
-
-        tracing_subscriber::registry()
-            .with(filter_layer)
-            .with(fmt_layer)
-            .with(buffer_layer.clone())
-            .with(file_layer)
-            .init();
-
-        // Clean up old log files based on retention policy
-        cleanup_old_logs(&log_dir, early_config.general.log_retention_days);
-
-        Some(guard)
-    } else {
-        tracing_subscriber::registry()
-            .with(filter_layer)
-            .with(fmt_layer)
-            .with(buffer_layer.clone())
-            .init();
-
-        None
+    let log_dir = data_dir_early.join("logs");
+    let appender = early_config.general.log_to_file.then(|| {
+        tracing_appender::rolling::Builder::new()
+            .rotation(tracing_appender::rolling::Rotation::DAILY)
+            .filename_prefix("zoro")
+            .build(&log_dir)
+    });
+    let _file_guard = match appender {
+        Some(Ok(file_appender)) => {
+            let (non_blocking, guard) = tracing_appender::non_blocking(file_appender);
+            let file_layer = tracing_subscriber::fmt::layer()
+                .with_target(true)
+                .with_ansi(false)
+                .with_writer(non_blocking);
+            tracing_subscriber::registry()
+                .with(filter_layer)
+                .with(fmt_layer)
+                .with(buffer_layer.clone())
+                .with(file_layer)
+                .init();
+            cleanup_old_logs(&log_dir, early_config.general.log_retention_days);
+            Some(guard)
+        }
+        failure => {
+            tracing_subscriber::registry()
+                .with(filter_layer)
+                .with(fmt_layer)
+                .with(buffer_layer.clone())
+                .init();
+            if let Some(Err(error)) = failure {
+                tracing::warn!(%error, "File logging unavailable; retaining in-app logs");
+            }
+            None
+        }
     };
 
     let _instance = match desktop::claim_instance(&data_dir_early, early_config.connector.port) {

@@ -22,6 +22,23 @@ pub struct WorkArea {
 }
 
 impl Geometry {
+    pub fn load(path: &std::path::Path) -> Option<Self> {
+        let bytes = std::fs::read(path).ok()?;
+        let value: Self = serde_json::from_slice(&bytes).ok()?;
+        (value.width > 0 && value.height > 0).then_some(value)
+    }
+
+    /// Persist a complete snapshot without truncating the previous good one.
+    pub fn save(self, path: &std::path::Path) -> std::io::Result<()> {
+        let bytes = serde_json::to_vec(&self).map_err(std::io::Error::other)?;
+        let temp = path.with_extension(format!("{}.tmp", uuid::Uuid::new_v4()));
+        let result = std::fs::write(&temp, bytes).and_then(|()| std::fs::rename(&temp, path));
+        if result.is_err() {
+            let _ = std::fs::remove_file(&temp);
+        }
+        result
+    }
+
     /// Physical pixels, including negative coordinates on secondary screens.
     /// Keep the complete normal rectangle within one work area. If its center
     /// is no longer on a monitor, center on the current primary screen.
@@ -151,6 +168,33 @@ mod tests {
         }
         .restore(&[main], main);
         assert_eq!((partly_visible.x, partly_visible.y), (1320, 640));
+    }
+
+    #[test]
+    fn test_geometry_roundtrip_and_corrupt_fallback() {
+        let dir = std::env::temp_dir().join(format!("zoro-geometry-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("window-state.json");
+        let a = Geometry {
+            x: -800,
+            y: 30,
+            width: 900,
+            height: 700,
+            maximized: false,
+        };
+        assert!(Geometry::load(&path).is_none());
+        a.save(&path).unwrap();
+        assert_eq!(Geometry::load(&path), Some(a));
+        let b = Geometry {
+            maximized: true,
+            ..a
+        };
+        b.save(&path).unwrap();
+        assert_eq!(Geometry::load(&path), Some(b));
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        std::fs::write(&path, b"invalid").unwrap();
+        assert!(Geometry::load(&path).is_none());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
