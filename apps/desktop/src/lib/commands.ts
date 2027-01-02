@@ -61,6 +61,8 @@ export interface AttachmentResponse {
 	source: string;
 	is_local: boolean;
 	created_date: string;
+	quality_warnings?: string[];
+	translation_source?: string | null;
 }
 
 export interface CollectionResponse {

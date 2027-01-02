@@ -233,7 +233,7 @@ export function Reader({
 		return paper.attachments
 			.filter(
 				(a) =>
-					pattern.test(a.filename) &&
+					(a.translation_source ? a.translation_source.replaceAll("\\", "/") === (pdfFilename || "paper.pdf").replaceAll("\\", "/") : pattern.test(a.filename)) &&
 					a.filename !== `${stem}.pdf` &&
 					a.is_local,
 			)
@@ -243,22 +243,22 @@ export function Reader({
 					Number(a.filename.includes("_unchecked_")) -
 					Number(b.filename.includes("_unchecked_")),
 			);
-	}, [paper?.attachments, sourcePdfStem]);
+	}, [paper?.attachments, sourcePdfStem, pdfFilename]);
 
 	// Check if the currently opened PDF is itself a translation file,
 	// so we can offer switching to bilingual mode with the original.
 	const isOpeningTranslation = useMemo(() => {
 		if (!pdfFilename) return false;
 		// A translation file matches {something}.{lang}.pdf (has at least 2 dots)
-		return /^.+\.\w+\.pdf$/i.test(pdfFilename);
-	}, [pdfFilename]);
+		return !!paper?.attachments.find((a) => a.filename === pdfFilename && a.source === "pdf-translation") || /^.+\.\w+\.pdf$/i.test(pdfFilename);
+	}, [pdfFilename, paper?.attachments]);
 
 	// The original PDF filename when viewing a translation
 	const originalPdfFilename = useMemo(() => {
 		if (!isOpeningTranslation || !pdfFilename) return undefined;
 		// "paper.zh.pdf" -> "paper.pdf", "s41586-025-09422-z.zh.pdf" -> "s41586-025-09422-z.pdf"
-		return pdfFilename.replace(/\.\w+\.pdf$/i, ".pdf");
-	}, [isOpeningTranslation, pdfFilename]);
+		return paper?.attachments.find((a) => a.filename === pdfFilename)?.translation_source || pdfFilename.replace(/\.\w+\.pdf$/i, ".pdf");
+	}, [isOpeningTranslation, pdfFilename, paper?.attachments]);
 
 	const translationAnns = useLocalAnnotations(
 		bilingualMode && bilingualTranslationFile ? paperId : null,
@@ -1138,12 +1138,17 @@ function ReaderToolbar({
 					</>
 				)}
 
-			{/* Translate (PDF & HTML) */}
+			{paper?.attachments.find((a) => a.filename === (bilingualMode ? bilingualTranslationFile : pdfFilename))?.quality_warnings?.length ? (
+                <span className="max-w-72 truncate text-xs text-amber-700 dark:text-amber-400" title={paper.attachments.find((a) => a.filename === (bilingualMode ? bilingualTranslationFile : pdfFilename))?.quality_warnings?.join("\n")}>
+                    {t("reader.translationNeedsReview")}
+                </span>
+            ) : null}
+            {/* Translate (PDF & HTML) */}
 			{!isFeedReaderMode && paper && (
 				<TranslateToolbar
 					paperId={paper.id}
 					readerMode={readerMode}
-					pdfFilename={pdfFilename}
+					pdfFilename={isOpeningTranslation ? paper.attachments.find((a) => a.filename === pdfFilename)?.translation_source || pdfFilename?.replace(/\.\w+\.pdf$/i, ".pdf") : pdfFilename}
 					onHtmlChanged={onHtmlChanged}
 				/>
 			)}

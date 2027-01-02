@@ -112,6 +112,8 @@ pub struct AttachmentResponse {
     pub source: String,
     pub is_local: bool,
     pub created_date: String,
+    pub quality_warnings: Vec<String>,
+    pub translation_source: Option<String>,
 }
 
 #[derive(Debug, serde::Serialize)]
@@ -215,6 +217,13 @@ fn scan_paper_dir_attachments(
         let local_path = paper_dir.join(&a.relative_path);
         let is_local = local_path.exists();
         seen_filenames.insert(a.filename.clone());
+        let provenance = if a.source == "pdf-translation" {
+            a.metadata_json
+                .as_deref()
+                .and_then(|s| serde_json::from_str::<serde_json::Value>(s).ok())
+        } else {
+            None
+        };
         result.push(AttachmentResponse {
             id: a.id.clone(),
             filename: a.filename.clone(),
@@ -223,6 +232,15 @@ fn scan_paper_dir_attachments(
             source: a.source.clone(),
             is_local,
             created_date: a.created_date.clone(),
+            quality_warnings: provenance
+                .as_ref()
+                .and_then(|v| v.pointer("/quality/reasons"))
+                .and_then(|v| serde_json::from_value(v.clone()).ok())
+                .unwrap_or_default(),
+            translation_source: provenance
+                .as_ref()
+                .and_then(|v| v["source_path"].as_str())
+                .map(str::to_owned),
         });
     }
 
@@ -239,7 +257,7 @@ fn scan_paper_dir_attachments(
             // Skip subdirectories we handle separately or that are temp dirs
             if path.is_dir() {
                 let dir_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-                if skip_dirs.contains(dir_name) {
+                if skip_dirs.contains(dir_name) || dir_name.starts_with("_babeldoc_job_") {
                     continue;
                 }
                 // Scan subdirectories (e.g. attachments/) for user-added files
@@ -277,6 +295,8 @@ fn scan_paper_dir_attachments(
                                 source: "filesystem".to_string(),
                                 is_local: true,
                                 created_date: String::new(),
+                                quality_warnings: Vec::new(),
+                                translation_source: None,
                             });
                         }
                     }
@@ -312,6 +332,8 @@ fn scan_paper_dir_attachments(
                 source: "filesystem".to_string(),
                 is_local: true,
                 created_date: String::new(),
+                quality_warnings: Vec::new(),
+                translation_source: None,
             });
         }
     }
