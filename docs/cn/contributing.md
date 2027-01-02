@@ -316,7 +316,6 @@ Tauri v2 支持 iOS 和 Android 目标。移动端适配工作包括：
 - CSL (Citation Style Language) 支持
 - WebDAV/Dropbox 同步
 - AI 摘要/标签自动化流水线
-- MCP (Model Context Protocol) 服务器集成
 
 ## 行为准则
 

@@ -141,12 +141,15 @@ fn test_real_cli_with_live_connector_and_sqlite() {
         run(&root.0, &["notes", "list", id])[0]["content"],
         "Important result"
     );
-    assert!(
-        run(&root.0, &["export", id, "--format", "bibtex"])["content"]
-            .as_str()
-            .unwrap()
-            .contains("converter")
-    );
+    assert_eq!(run(&root.0, &["export", id, "--format", "json"])["id"], id);
+    let bib = Command::new(env!("CARGO_BIN_EXE_zoro"))
+        .arg("--data-dir")
+        .arg(&root.0)
+        .args(["export", id, "--format", "bibtex"])
+        .output()
+        .unwrap();
+    assert!(bib.status.success());
+    assert!(String::from_utf8_lossy(&bib.stdout).contains("converter"));
     let evidence = run(&root.0, &["evidence", id, "voltage", "--page", "1"]);
     let anchor = &evidence["hits"][0]["anchor"];
     assert_eq!(anchor["page"], 1);
@@ -173,4 +176,25 @@ fn test_real_cli_with_live_connector_and_sqlite() {
     assert!(notifications.load(Ordering::Relaxed) >= 10);
     // The connector is optional: offline library writes still succeed.
     run(&root.0, &["collections", "create", "Offline"]);
+}
+
+#[test]
+fn test_old_config_mcp_section_is_ignored() {
+    let mut config = zoro_core::models::AppConfig::default();
+    config.general.language = "zh-CN".into();
+    let old = format!(
+        "{}\n[mcp]\nenabled=true\ntransport='http'\nport=23121\n",
+        toml::to_string(&config).unwrap()
+    );
+    let recovered: zoro_core::models::AppConfig = toml::from_str(&old).unwrap();
+    assert_eq!(recovered.general.language, "zh-CN");
+    let saved = toml::to_string(&recovered).unwrap();
+    assert!(!saved.contains("[mcp]"));
+    assert_eq!(
+        toml::from_str::<zoro_core::models::AppConfig>(&saved)
+            .unwrap()
+            .general
+            .language,
+        "zh-CN"
+    );
 }

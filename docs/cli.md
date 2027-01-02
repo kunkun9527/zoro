@@ -1,6 +1,6 @@
 # Zoro CLI
 
-The `zoro` CLI lets you manage your Zoro library directly from the terminal. It is designed for both **human users** (table-formatted output with colors) and **AI agents** (JSON output via `--json`). Unlike the MCP server which requires MCP protocol support, any agent that can run shell commands can use the CLI.
+The `zoro` CLI lets you manage your Zoro library directly from the terminal. It is designed for both **human users** (table-formatted output with colors) and **AI agents** (JSON output via `--json`). Any agent that can run shell commands can use the CLI.
 
 ## Quick Start
 
@@ -50,32 +50,18 @@ On macOS/Linux this creates a symlink to `/usr/local/bin/zoro` (may require `sud
 
 The CLI binary is bundled as a sidecar with the Zoro desktop app. Use **Settings → Install CLI** in the desktop app, or run the `install-cli` subcommand from the sidecar binary directly.
 
-## Hybrid Backend
+## Local SQLite and optional desktop notifications
 
-The CLI automatically detects which backend to use:
-
-1. **HTTP connector** (default): If the Zoro desktop app is running, the CLI connects to its HTTP connector at `localhost:23120`
-2. **Local SQLite** (fallback): If the app is not running, the CLI opens `~/.zoro/library.db` directly
-
-You can force local mode with the `--local` flag:
+All library operations use the same local SQLite database (WAL, five-second busy timeout), whether the desktop is running or not. After writes the CLI sends an optional loopback notification to the desktop for the same data directory. `--local` suppresses notifications; `open` explicitly needs a running desktop.
 
 ```bash
-# Always use direct SQLite access
-zoro --local search "transformer"
+zoro --json status
+zoro --json evidence my-paper "supply voltage" --page 2
+zoro --json compare save comparison.json
+zoro --json compare list
 ```
 
-Check which mode is active:
-
-```bash
-$ zoro status
-Zoro Library Status
-────────────────────────────────────────
-  Mode: Local (direct DB)
-  Data dir: /Users/you/.zoro
-  Papers: 42
-  Collections: 5
-  Tags: 12
-```
+Evidence returns source-page anchors and excerpts, not inferred data. A comparison JSON uses `id`, `title`, `rows`; each row has `metric`, nullable `value`, `unit`, `conditions`, and an `evidence` anchor from original-page search. Local PDF add imports the file; DOI/URL/arXiv input adds a metadata record (not a claimed downloaded attachment). Export keeps the selected raw BibTeX/RIS/JSON format.
 
 ## Global Flags
 
@@ -83,7 +69,7 @@ Zoro Library Status
 |------|-------------|
 | `--json` | Output JSON instead of human-friendly tables (for agent/script use) |
 | `--data-dir <path>` | Custom data directory (default: `~/.zoro`, or `ZORO_DATA_DIR` env) |
-| `--local` | Force local SQLite backend (skip HTTP connector detection) |
+| `--local` | Skip optional desktop refresh notification |
 
 ## Commands
 
@@ -242,9 +228,8 @@ crates/zoro-cli/
     ├── config.rs            # Data directory resolution
     ├── output.rs            # Output formatting (table/JSON)
     ├── backend/
-    │   ├── mod.rs           # Backend trait + auto-detection
+    │   ├── mod.rs           # Local factory + optional UI notification
     │   ├── local.rs         # LocalBackend (direct SQLite)
-    │   └── http.rs          # HttpBackend (connector API)
     └── commands/
         ├── mod.rs
         ├── papers.rs        # search, list, get, add, delete
@@ -256,7 +241,7 @@ crates/zoro-cli/
         └── install_cli.rs   # install to system PATH
 ```
 
-It reuses the same Rust crates as the desktop app and MCP server:
+It reuses the same Rust crates as the desktop app:
 - `zoro-core` — domain models, BibTeX/RIS generation
 - `zoro-db` — SQLite queries, FTS5 search
 - `zoro-storage` — paper directory management
@@ -265,5 +250,4 @@ It reuses the same Rust crates as the desktop app and MCP server:
 ## See Also
 
 - [Agent Integration Guide](agent-integration.md) — Filesystem-based access patterns
-- [MCP Server](mcp-server.md) — MCP protocol integration for agents that support it
 - [Architecture Overview](architecture.md) — System design

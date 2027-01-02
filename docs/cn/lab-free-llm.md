@@ -205,4 +205,3 @@ Authorization: Bearer 你的访问令牌
 ## 另请参阅
 
 - [架构概览](../architecture.md) — Zoro 的技术架构
-- [MCP 服务器](mcp-server.md) — 将 Zoro 用作 AI Agent 的 MCP 工具服务器

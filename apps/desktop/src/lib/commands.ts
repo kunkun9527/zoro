@@ -920,37 +920,6 @@ export const downloadPaperFile = (paperId: string, fileType: string) =>
 
 export const cancelSync = () => invoke<void>("cancel_sync");
 
-// MCP Server
-export interface McpStatusResponse {
-	listening?: boolean;
-	diagnostic_tail?: string | null;
-	enabled: boolean;
-	running: boolean;
-	transport: string;
-	port: number;
-	pid: number | null;
-	binary_found: boolean;
-}
-
-export interface UpdateMcpConfigInput {
-	enabled?: boolean;
-	transport?: string;
-	port?: number;
-}
-
-export const getMcpStatus = () => invoke<McpStatusResponse>("get_mcp_status");
-
-export const updateMcpConfig = (input: UpdateMcpConfigInput) =>
-	invoke<McpStatusResponse>("update_mcp_config", { input });
-
-export const startMcpServer = () =>
-	invoke<McpStatusResponse>("start_mcp_server");
-
-export const stopMcpServer = () => invoke<McpStatusResponse>("stop_mcp_server");
-
-export const restartMcpServer = () =>
-	invoke<McpStatusResponse>("restart_mcp_server");
-
 // CLI
 export interface CliStatusResponse {
 	installed: boolean;

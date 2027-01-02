@@ -73,7 +73,6 @@ Zoro 从存储层到协议层，都为 AI Agent 而设计。
 
 **内置 AI 助手** — 应用内嵌 Agent 面板，支持多轮对话。直接对当前论文提问、总结、翻译、分析。支持图片输入、工具调用、思维链展示。
 
-**MCP Server** — 内置 [Model Context Protocol](https://modelcontextprotocol.io/) 服务器，提供约 35 个工具。Claude Desktop、Cursor、OpenCode 等 AI 工具可直接检索、浏览、管理你的论文。设置中一键开启。详见 [MCP Server 文档](./docs/cn/mcp-server.md)。
 
 **文件系统即 API** — 每篇论文存储为独立目录，包含结构化 `metadata.json`。AI Agent 无需任何特殊 SDK，直接读取文件系统即可理解你的论文库。`attachments/` 目录开放写入，Agent 可自动生成摘要、翻译、分析报告。
 

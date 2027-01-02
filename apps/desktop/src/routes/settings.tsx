@@ -17,7 +17,6 @@ import type {
 	AiConfigResponse,
 	AiProviderResponse,
 	GlossaryTermResponse,
-	McpStatusResponse,
 	StorageInfoResponse,
 	SyncConfig,
 	SyncStatus,
@@ -70,7 +69,6 @@ import {
 	Monitor,
 	Moon,
 	Pencil,
-	Play,
 	Plus,
 	Puzzle,
 	RefreshCw,
@@ -78,7 +76,6 @@ import {
 	Rss,
 	Search,
 	SlidersHorizontal,
-	Square,
 	Star,
 	Sun,
 	Terminal,
@@ -116,7 +113,6 @@ type SettingsSection =
 	| "ai-chat"
 	| "ai-translation"
 	| "ai-pdf-translation"
-	| "ai-mcp"
 	| "ai-cli"
 	| "ai-lab"
 	| "general"
@@ -148,7 +144,6 @@ const NAV_GROUPS: NavGroup[] = [
 				labelKey: "settings.navPdfTranslation",
 				icon: FileText,
 			},
-			{ id: "ai-mcp", labelKey: "settings.navMcpServer", icon: Terminal },
 			{ id: "ai-cli", labelKey: "settings.navCli", icon: Terminal },
 			{ id: "ai-lab", labelKey: "settings.navLab", icon: FlaskConical },
 		],
@@ -692,13 +687,11 @@ export function Settings() {
 	const aiSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 	const pdfSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 	const chatSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-	const mcpSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 	const retentionSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
 		null,
 	);
 	const aiConfigLoadedRef = useRef(false);
 	const chatConfigLoadedRef = useRef(false);
-	const mcpConfigLoadedRef = useRef(false);
 	const storageInfoLoadedRef = useRef(false);
 	const pdfConfigLoadedRef = useRef(false);
 	const [pdfHydrated, setPdfHydrated] = useState(false);
@@ -890,13 +883,6 @@ export function Settings() {
 	const [chatActivePreset, setChatActivePreset] = useState("");
 	const [chatConfirmToolCalls, setChatConfirmToolCalls] = useState(true);
 
-	// MCP Server state
-	const [mcpStatus, setMcpStatus] = useState<McpStatusResponse | null>(null);
-	const [mcpPort, setMcpPort] = useState(23121);
-	const [mcpTransport, setMcpTransport] = useState("http");
-	const [, setMcpSaving] = useState(false);
-	const [mcpStarting, setMcpStarting] = useState(false);
-
 	// CLI state
 	const [cliStatus, setCliStatus] = useState<commands.CliStatusResponse | null>(
 		null,
@@ -1085,18 +1071,6 @@ export function Settings() {
 		}
 	}, []);
 
-	const loadMcpStatus = useCallback(async () => {
-		try {
-			const status = await commands.getMcpStatus();
-			setMcpStatus(status);
-			setMcpPort(status.port);
-			setMcpTransport(status.transport);
-			mcpConfigLoadedRef.current = true;
-		} catch (err) {
-			logger.error("settings", "Failed to load MCP status", err);
-		}
-	}, []);
-
 	const loadCliStatus = useCallback(async () => {
 		try {
 			const status = await commands.checkCliInstalled();
@@ -1150,7 +1124,6 @@ export function Settings() {
 		fetchSyncStatus();
 		loadAiConfig();
 		loadChatConfig();
-		loadMcpStatus();
 		loadCliStatus();
 		fetchCollections();
 		fetchTags();
@@ -1176,7 +1149,6 @@ export function Settings() {
 		fetchSyncStatus,
 		loadAiConfig,
 		loadChatConfig,
-		loadMcpStatus,
 		fetchCollections,
 		fetchTags,
 	]);
@@ -1808,21 +1780,6 @@ export function Settings() {
 		await pdfSaveQueue.current;
 	}, [pdfEnabled, pdfBabeldocCmd, pdfUseAiConfig, pdfCustomApiKey, pdfCustomBaseUrl, pdfCustomModel, pdfQps, pdfExtraArgs, fetchAiConfig]);
 
-	const handleMcpSave = async () => {
-		setMcpSaving(true);
-		try {
-			const status = await commands.updateMcpConfig({
-				transport: mcpTransport,
-				port: mcpPort,
-			});
-			setMcpStatus(status);
-		} catch (err) {
-			logger.error("settings", "Failed to save MCP config", err);
-		} finally {
-			setMcpSaving(false);
-		}
-	};
-
 	// Auto-save: AI General + Translation (debounce 1500ms)
 	useEffect(() => {
 		if (!aiConfigLoadedRef.current) return;
@@ -1884,18 +1841,6 @@ export function Settings() {
 		};
 	}, [chatActivePreset, chatConfirmToolCalls, chatPresets]);
 
-	// Auto-save: MCP (debounce 1500ms)
-	useEffect(() => {
-		if (!mcpConfigLoadedRef.current) return;
-		if (mcpSaveTimerRef.current) clearTimeout(mcpSaveTimerRef.current);
-		mcpSaveTimerRef.current = setTimeout(() => {
-			handleMcpSave();
-		}, 1500);
-		return () => {
-			if (mcpSaveTimerRef.current) clearTimeout(mcpSaveTimerRef.current);
-		};
-	}, [mcpTransport, mcpPort]);
-
 	// Auto-save: Storage retention (debounce 1500ms)
 	useEffect(() => {
 		if (!storageInfoLoadedRef.current) return;
@@ -1907,64 +1852,6 @@ export function Settings() {
 			if (retentionSaveTimerRef.current) clearTimeout(retentionSaveTimerRef.current);
 		};
 	}, [retentionDays]);
-
-	const handleMcpToggle = async (enabled: boolean) => {
-		setMcpStarting(true);
-		try {
-			await commands.updateMcpConfig({
-				enabled,
-				transport: mcpTransport,
-				port: mcpPort,
-			});
-			if (enabled) {
-				const status = await commands.startMcpServer();
-				setMcpStatus(status);
-			} else {
-				const status = await commands.stopMcpServer();
-				setMcpStatus(status);
-			}
-		} catch (err) {
-			logger.error("settings", "Failed to toggle MCP server", err);
-		} finally {
-			setMcpStarting(false);
-		}
-	};
-
-	const handleMcpStart = async () => {
-		setMcpStarting(true);
-		try {
-			const status = await commands.startMcpServer();
-			setMcpStatus(status);
-		} catch (err) {
-			logger.error("settings", "Failed to start MCP server", err);
-		} finally {
-			setMcpStarting(false);
-		}
-	};
-
-	const handleMcpStop = async () => {
-		setMcpStarting(true);
-		try {
-			const status = await commands.stopMcpServer();
-			setMcpStatus(status);
-		} catch (err) {
-			logger.error("settings", "Failed to stop MCP server", err);
-		} finally {
-			setMcpStarting(false);
-		}
-	};
-
-	const handleMcpRestart = async () => {
-		setMcpStarting(true);
-		try {
-			const status = await commands.restartMcpServer();
-			setMcpStatus(status);
-		} catch (err) {
-			logger.error("settings", "Failed to restart MCP server", err);
-		} finally {
-			setMcpStarting(false);
-		}
-	};
 
 	const handleInstallCli = async () => {
 		setCliLoading(true);
@@ -4145,197 +4032,6 @@ export function Settings() {
 											<span>{connectorStatus.zotero_compat_error}</span>
 										</div>
 									)}
-								</div>
-							</div>
-						)}
-
-						{section === "ai-mcp" && (
-							<div className="space-y-5">
-								{/* Status overview */}
-								<div className="space-y-3">
-									<div className="flex items-center gap-3">
-										<span className="text-sm">{t("settings.mcpServer")}:</span>
-										<Badge
-											variant={mcpStatus?.running ? "default" : "secondary"}
-										>
-											{mcpStatus?.running
-												? (mcpStatus.transport === "http" && mcpStatus.listening === false ? t("settings.mcpAwaitingListener") : t("settings.running"))
-												: t("settings.stopped")}
-										</Badge>
-										{mcpStatus?.running && mcpStatus.pid && (
-											<span className="text-xs text-muted-foreground">
-												PID {mcpStatus.pid}
-											</span>
-										)}
-									</div>
-									{mcpStatus?.diagnostic_tail && <pre className="whitespace-pre-wrap break-all text-xs text-muted-foreground">{mcpStatus.diagnostic_tail}</pre>}
-									{mcpStatus && !mcpStatus.binary_found && (
-										<div className="flex items-center gap-2 rounded-md border border-amber-500/30 bg-amber-50 p-2 text-xs text-amber-700 dark:bg-amber-950 dark:text-amber-300">
-											<AlertCircle className="h-3.5 w-3.5 shrink-0" />
-											{t("settings.mcpBinaryNotFound")}
-										</div>
-									)}
-								</div>
-
-								<Separator />
-
-								{/* Auto-start toggle */}
-								<div className="space-y-2">
-									<label className="flex items-center gap-2 text-sm cursor-pointer">
-										<input
-											type="checkbox"
-											checked={mcpStatus?.enabled ?? false}
-											disabled={mcpStarting || !mcpStatus?.binary_found}
-											onChange={(e) => handleMcpToggle(e.target.checked)}
-											className="rounded"
-										/>
-										<span>{t("settings.autoStartMcp")}</span>
-									</label>
-									<p className="text-[11px] text-muted-foreground ml-5">
-										{t("settings.autoStartMcpDesc")}
-									</p>
-								</div>
-
-								<Separator />
-
-								{/* Config */}
-								<div className="space-y-3">
-									<p className="text-xs font-medium">
-										{t("settings.configuration")}
-									</p>
-									<div className="grid grid-cols-2 gap-3">
-										<div>
-											<label
-												className="text-xs text-muted-foreground"
-												htmlFor="mcp-transport"
-											>
-												{t("settings.transport")}
-											</label>
-											<select
-												id="mcp-transport"
-												value={mcpTransport}
-												onChange={(e) => setMcpTransport(e.target.value)}
-												className="mt-1 h-8 w-full rounded-md border bg-transparent px-2 text-sm"
-											>
-												<option value="http">HTTP (Streamable)</option>
-												<option value="stdio">{t("settings.stdio")}</option>
-											</select>
-										</div>
-										<div>
-											<label
-												className="text-xs text-muted-foreground"
-												htmlFor="mcp-port"
-											>
-												{t("settings.httpPort")}
-											</label>
-											<input
-												id="mcp-port"
-												type="number"
-												min={1024}
-												max={65535}
-												value={mcpPort}
-												onChange={(e) =>
-													setMcpPort(
-														Math.max(
-															1024,
-															Number.parseInt(e.target.value) || 23121,
-														),
-													)
-												}
-												disabled={mcpTransport !== "http"}
-												className="mt-1 h-8 w-full rounded-md border bg-transparent px-2 text-sm disabled:opacity-50"
-											/>
-										</div>
-									</div>
-								</div>
-
-								<Separator />
-
-								{/* Controls */}
-								<div className="space-y-3">
-									<p className="text-xs font-medium">
-										{t("settings.controls")}
-									</p>
-									<div className="flex items-center gap-2 flex-wrap">
-										{mcpStatus?.running ? (
-											<>
-												<Button
-													variant="outline"
-													size="sm"
-													onClick={handleMcpStop}
-													disabled={mcpStarting}
-												>
-													{mcpStarting ? (
-														<Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
-													) : (
-														<Square className="mr-1.5 h-3.5 w-3.5" />
-													)}
-													{t("settings.stop")}
-												</Button>
-												<Button
-													variant="outline"
-													size="sm"
-													onClick={handleMcpRestart}
-													disabled={mcpStarting}
-												>
-													{mcpStarting ? (
-														<Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
-													) : (
-														<RefreshCw className="mr-1.5 h-3.5 w-3.5" />
-													)}
-													{t("settings.restart")}
-												</Button>
-											</>
-										) : (
-											<Button
-												variant="default"
-												size="sm"
-												onClick={handleMcpStart}
-												disabled={mcpStarting || !mcpStatus?.binary_found}
-											>
-												{mcpStarting ? (
-													<Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
-												) : (
-													<Play className="mr-1.5 h-3.5 w-3.5" />
-												)}
-												{t("settings.start")}
-											</Button>
-										)}
-									</div>
-								</div>
-
-								<Separator />
-
-								{/* Connection info */}
-								{mcpStatus?.running && mcpTransport === "http" && (
-									<div className="space-y-2">
-										<p className="text-xs font-medium">
-											{t("settings.connectionInfo")}
-										</p>
-										<div className="space-y-1.5">
-											<div className="flex items-center gap-2 text-xs">
-												<span className="text-muted-foreground">
-													{t("settings.endpoint")}:
-												</span>
-												<code className="bg-muted px-1.5 py-0.5 rounded">
-													http://127.0.0.1:{mcpStatus.port}/mcp
-												</code>
-											</div>
-										</div>
-										<p className="text-[11px] text-muted-foreground">
-											{t("settings.connectionInfoDesc")}
-										</p>
-									</div>
-								)}
-
-								{/* Usage hint */}
-								<div className="space-y-2">
-									<p className="text-xs font-medium">
-										{t("settings.aboutMcp")}
-									</p>
-									<p className="text-[11px] text-muted-foreground leading-relaxed">
-										{t("settings.aboutMcpDesc")}
-									</p>
 								</div>
 							</div>
 						)}

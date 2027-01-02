@@ -41,11 +41,6 @@ pub struct AppState {
     pub zotero_compat_error: Mutex<Option<String>>,
     pub log_buffer: LogBuffer,
     pub filter_handle: FilterReloadHandle,
-    /// Child process handle for the MCP server; None if not running.
-    pub mcp_child: Mutex<Option<std::process::Child>>,
-    pub mcp_generation: std::sync::atomic::AtomicU64,
-    pub mcp_lifecycle: std::sync::Arc<tokio::sync::Mutex<()>>,
-    pub mcp_tail: Mutex<Option<std::sync::Arc<Mutex<Vec<u8>>>>>,
     pub zotero_sync_gate: Arc<tokio::sync::Mutex<()>>,
     /// Active embedded terminal sessions (PTY).
     pub terminals: Mutex<commands::terminal::TerminalMap>,
@@ -186,10 +181,10 @@ pub fn run() {
                 zotero_compat_error: Mutex::new(None),
                 log_buffer: log_buffer.clone(),
                 filter_handle: filter_handle.clone(),
-                mcp_child: Mutex::new(None),
-                mcp_generation: std::sync::atomic::AtomicU64::new(0),
-                mcp_lifecycle: std::sync::Arc::new(tokio::sync::Mutex::new(())),
-                mcp_tail: Mutex::new(None),
+
+
+
+
                 zotero_sync_gate: Arc::new(tokio::sync::Mutex::new(())),
                 terminals: Mutex::new(commands::terminal::new_terminal_map()),
                 active_html_translations: Arc::new(Mutex::new(std::collections::HashSet::new())),
@@ -265,12 +260,6 @@ pub fn run() {
             // Start background filesystem scanner (reconcile pdf/html flags)
             let app_handle_fs = app.handle().clone();
             commands::library::start_filesystem_scanner(app_handle_fs);
-
-            // Auto-start MCP server if enabled
-            if config.mcp.enabled {
-                let app_handle4 = app.handle().clone();
-                tauri::async_runtime::spawn(async move { let _ = commands::mcp::start_mcp_process(&app_handle4).await; });
-            }
 
             // Auto-start Lab proxy if enabled and has configured providers
             if lab_enabled {
@@ -532,12 +521,6 @@ commands::debug::push_frontend_log,
             commands::sync::get_sync_status,
             commands::sync::download_paper_file,
             commands::sync::cancel_sync,
-            // MCP Server
-            commands::mcp::get_mcp_status,
-            commands::mcp::update_mcp_config,
-            commands::mcp::start_mcp_server,
-            commands::mcp::stop_mcp_server,
-            commands::mcp::restart_mcp_server,
             // CLI
             commands::cli::check_cli_installed,
             commands::cli::install_cli,

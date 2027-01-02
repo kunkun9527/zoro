@@ -238,8 +238,6 @@ pub struct AppConfig {
     #[serde(default)]
     pub sync: SyncConfig,
     #[serde(default)]
-    pub mcp: McpConfig,
-    #[serde(default)]
     pub chat: ChatConfig,
     #[serde(default)]
     pub updater: UpdaterConfig,
@@ -746,38 +744,9 @@ impl Default for AppConfig {
                 resolved_headers: HashMap::new(),
             },
             sync: SyncConfig::default(),
-            mcp: McpConfig::default(),
             chat: ChatConfig::default(),
             updater: UpdaterConfig::default(),
             proxy: ProxyConfig::default(),
-        }
-    }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct McpConfig {
-    #[serde(default)]
-    pub enabled: bool,
-    #[serde(default = "default_mcp_transport")]
-    pub transport: String,
-    #[serde(default = "default_mcp_port")]
-    pub port: u16,
-}
-
-fn default_mcp_transport() -> String {
-    "http".to_string()
-}
-
-fn default_mcp_port() -> u16 {
-    23121
-}
-
-impl Default for McpConfig {
-    fn default() -> Self {
-        Self {
-            enabled: false,
-            transport: default_mcp_transport(),
-            port: default_mcp_port(),
         }
     }
 }

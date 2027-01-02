@@ -7,7 +7,6 @@ members = [
   "crates/zoro-core",
   "crates/zoro-db",
   "crates/zoro-metadata",
-  "crates/zoro-mcp",
   "crates/zoro-plugins",
   "crates/zoro-llm-proxy",
   "crates/zoro-lab-freellm",

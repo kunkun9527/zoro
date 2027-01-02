@@ -197,7 +197,7 @@ Agent 可以自由在此目录下创建任何文件，不会影响应用的正�
 
 ## Zoro CLI 命令行工具
 
-对于能执行 shell 命令的 Agent，`zoro` CLI 提供了最便捷的文献库访问方式。与文件系统方式（需要解析 JSON 文件）或 MCP 服务器（需要 MCP 协议支持）不同，CLI 适用于**任何能执行 shell 命令的 Agent**。
+对于能执行 shell 命令的 Agent，`zoro` CLI 提供了最便捷的文献库访问方式。与文件系统方式（需要解析 JSON 文件）不同，CLI 适用于**任何能执行 shell 命令的 Agent**。
 
 ```bash
 # 搜索论文
