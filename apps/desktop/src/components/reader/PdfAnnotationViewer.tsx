@@ -672,7 +672,7 @@ export function PdfAnnotationViewer({
 			pdfHighlighterRef,
 			baseScaleRef,
 			isZoomingRef,
-			isolated,
+			isolated ?? false,
 			useAnnotationStore,
 		);
 	}, [pdfBlobUrl, isolated, error]);
