@@ -2,22 +2,13 @@
 // Licensed under the AGPL-3.0 license.
 // See LICENSE file in the project root for full license information.
 
-import {
-	AreaHighlight,
-	Highlight,
-	PdfHighlighter,
-	Popup,
-} from "react-pdf-highlighter";
+import { AreaHighlight, Highlight, PdfHighlighter, Popup } from "react-pdf-highlighter";
 import "./pdf-annotation.css";
 import "pdfjs-dist/web/pdf_viewer.css";
 import { ResearchSelection } from "@/components/research/ResearchSelection";
 import * as commands from "@/lib/commands";
 import { pdfAssetRoot } from "@/lib/pdfEngine";
-import {
-	normalizedSelection,
-	pdfCoordinateSelection,
-	rotateBbox,
-} from "@/lib/research";
+import { normalizedSelection, pdfCoordinateSelection, rotateBbox } from "@/lib/research";
 import type { RegionKind } from "@/lib/research";
 import { useAnnotationStore } from "@/stores/annotationStore";
 import type { AnnotationType, ZoroHighlight } from "@/stores/annotationStore";
@@ -38,16 +29,8 @@ import { HighlightPopup } from "./HighlightPopup";
 import { InkCanvas } from "./InkCanvas";
 import { LocalPdfLoader } from "./LocalPdfLoader";
 import { StickyNoteIcon } from "./StickyNoteIcon";
-
-// Create a blob URL from Uint8Array for PdfLoader (which requires a URL string)
-function createBlobUrl(data: Uint8Array): string {
-	// Cast needed due to TS 5.6 ArrayBuffer/SharedArrayBuffer strictness
-	const blob = new Blob([data as unknown as BlobPart], {
-		type: "application/pdf",
-	});
-	const url = URL.createObjectURL(blob);
-	return url;
-}
+import { createBlobUrl, flashHighlightParts } from "./pdf-viewer/pdfViewerDom";
+import { AnnotationColorStyles } from "./pdf-viewer/AnnotationColorStyles";
 
 interface AnnotationOverrides {
 	annotations: ZoroHighlight[];
@@ -89,143 +72,6 @@ interface PdfAnnotationViewerProps {
 	scrollToHighlightRef?: React.MutableRefObject<
 		((h: ZoroHighlight) => void) | null
 	>;
-}
-
-/**
- * Find the Highlight__part elements for a given annotation and flash them.
- * We locate them by matching the annotation's position rects against the
- * rendered Highlight__part elements on the target page.
- */
-function flashHighlightParts(
-	highlight: ZoroHighlight,
-	scope: Element | Document = document,
-) {
-	const pageNumber = highlight.position.pageNumber;
-	const pageDiv = scope.querySelector(
-		`.page[data-page-number="${pageNumber}"]`,
-	);
-	if (!pageDiv) {
-		console.warn("[flash] pageDiv not found for page", pageNumber);
-		return;
-	}
-
-	// Find Highlight__part elements on this page
-	const highlightLayer = pageDiv.querySelector(
-		".PdfHighlighter__highlight-layer",
-	);
-	if (!highlightLayer) {
-		console.warn("[flash] highlight layer not found on page", pageNumber);
-		return;
-	}
-
-	// Match parts by checking proximity to the annotation's bounding rect.
-	// Scaled coords: x1/y1 are viewport px at creation time, width/height are
-	// the viewport dimensions at that time. Convert to current viewport px:
-	//   currentPx = pageSize * scaled.coord / scaled.refSize
-	const pageHeight = (pageDiv as HTMLElement).clientHeight;
-	const pageWidth = (pageDiv as HTMLElement).clientWidth;
-	const br = highlight.position.boundingRect;
-	const expectedTop = (pageHeight * br.y1) / br.height;
-	const expectedLeft = (pageWidth * br.x1) / br.width;
-	const tolerance = 10; // px
-
-	const allParts =
-		highlightLayer.querySelectorAll<HTMLElement>(".Highlight__part");
-
-	// Collect parts that belong to this annotation.
-	// Strategy: find the first part near the expected position, then take all
-	// consecutive parts that are part of the same Highlight container.
-	let targetHighlightDiv: Element | null = null;
-	for (const part of allParts) {
-		const partTop = Number.parseFloat(part.style.top) || 0;
-		const partLeft = Number.parseFloat(part.style.left) || 0;
-		if (
-			Math.abs(partTop - expectedTop) < tolerance &&
-			Math.abs(partLeft - expectedLeft) < tolerance
-		) {
-			// Found a matching part — get its parent Highlight container
-			targetHighlightDiv = part.closest(".Highlight");
-			break;
-		}
-	}
-
-	if (!targetHighlightDiv) {
-		// Fallback: flash all parts near the expected top position
-		const nearbyParts: HTMLElement[] = [];
-		for (const part of allParts) {
-			const partTop = Number.parseFloat(part.style.top) || 0;
-			if (Math.abs(partTop - expectedTop) < tolerance * 5) {
-				nearbyParts.push(part);
-			}
-		}
-		if (nearbyParts.length > 0) {
-			runFlashSequence(nearbyParts, highlight.type === "underline");
-		}
-		return;
-	}
-
-	const parts = Array.from(
-		targetHighlightDiv.querySelectorAll<HTMLElement>(".Highlight__part"),
-	);
-	const isUnderline = targetHighlightDiv.closest(".pdf-underline") !== null;
-	runFlashSequence(parts, isUnderline);
-}
-
-function runFlashSequence(parts: HTMLElement[], isUnderline: boolean) {
-	const flashColor = "rgba(59, 130, 246, 0.5)";
-	const flashColorDim = "rgba(59, 130, 246, 0.15)";
-
-	// Save originals
-	const originals = parts.map((p) => ({
-		background: p.style.background,
-		borderBottom: p.style.borderBottom,
-		transition: p.style.transition,
-	}));
-
-	const applyFlash = (on: boolean) => {
-		for (const p of parts) {
-			p.dataset.zcFlashing = "true";
-			p.style.setProperty("transition", "none", "important");
-			if (isUnderline) {
-				p.style.setProperty("background", "transparent", "important");
-				p.style.setProperty(
-					"border-bottom",
-					on
-						? "3px solid rgb(59, 130, 246)"
-						: "2px solid rgba(59, 130, 246, 0.15)",
-					"important",
-				);
-			} else {
-				p.style.setProperty(
-					"background",
-					on ? flashColor : flashColorDim,
-					"important",
-				);
-			}
-		}
-	};
-
-	const restore = () => {
-		parts.forEach((p, i) => {
-			delete p.dataset.zcFlashing;
-			p.style.setProperty("transition", "background 0.3s", "important");
-			p.style.setProperty("background", originals[i].background, "important");
-			p.style.setProperty(
-				"border-bottom",
-				originals[i].borderBottom,
-				"important",
-			);
-			setTimeout(() => {
-				p.style.setProperty("transition", originals[i].transition);
-			}, 350);
-		});
-	};
-
-	// Flash: on -> off -> on -> restore
-	applyFlash(true);
-	setTimeout(() => applyFlash(false), 200);
-	setTimeout(() => applyFlash(true), 400);
-	setTimeout(restore, 800);
 }
 
 export function PdfAnnotationViewer({
@@ -1873,88 +1719,4 @@ export function PdfAnnotationViewer({
 			)}
 		</div>
 	);
-}
-
-/** Inject per-annotation color CSS variables */
-function AnnotationColorStyles({
-	annotations,
-	containerEl,
-}: {
-	annotations: ZoroHighlight[];
-	containerEl?: HTMLElement | null;
-}) {
-	useEffect(() => {
-		if (annotations.length === 0) return;
-
-		const applyColors = () => {
-			const root: ParentNode = containerEl ?? document;
-			const allParts = root.querySelectorAll(".Highlight__part");
-			if (allParts.length === 0) return;
-
-			let currentIdx = 0;
-			for (const ann of annotations) {
-				const isUnderline = ann.type === "underline";
-				const rects = ann.position.rects || [];
-				const numRects = Math.max(rects.length, 1);
-
-				for (let i = 0; i < numRects && currentIdx < allParts.length; i++) {
-					const part = allParts[currentIdx] as HTMLElement;
-					if (part) {
-						// Skip parts currently being flashed by the scroll-to animation
-						if (!part.dataset.zcFlashing) {
-							if (isUnderline) {
-								part.style.setProperty(
-									"background",
-									"transparent",
-									"important",
-								);
-								part.style.setProperty(
-									"border-bottom",
-									`2px solid ${ann.color}`,
-									"important",
-								);
-							} else {
-								part.style.setProperty(
-									"background",
-									hexToRgba(ann.color, 0.5),
-									"important",
-								);
-							}
-						}
-					}
-					currentIdx++;
-				}
-			}
-		};
-
-		// Retry applyColors at increasing intervals to handle the case where
-		// Highlight__part elements don't exist yet (PDF still rendering).
-		const timers = [100, 300, 600, 1200, 2500].map((delay) =>
-			setTimeout(applyColors, delay),
-		);
-
-		const observeTarget = containerEl ?? document.body;
-		let debounceTimer: ReturnType<typeof setTimeout> | null = null;
-		const observer = new MutationObserver(() => {
-			// Debounce: coalesce rapid DOM mutations (e.g. fast scrolling) into
-			// a single applyColors call instead of firing on every mutation.
-			if (debounceTimer) clearTimeout(debounceTimer);
-			debounceTimer = setTimeout(applyColors, 150);
-		});
-		observer.observe(observeTarget, { childList: true, subtree: true });
-
-		return () => {
-			if (debounceTimer) clearTimeout(debounceTimer);
-			for (const t of timers) clearTimeout(t);
-			observer.disconnect();
-		};
-	}, [annotations, containerEl]);
-	return null;
-}
-
-function hexToRgba(hex: string, alpha: number): string {
-	const r = Number.parseInt(hex.slice(1, 3), 16);
-	const g = Number.parseInt(hex.slice(3, 5), 16);
-	const b = Number.parseInt(hex.slice(5, 7), 16);
-	return `rgba(${r}, ${g}, ${b}, ${alpha})`;
 }

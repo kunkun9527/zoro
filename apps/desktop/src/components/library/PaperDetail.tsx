@@ -6,55 +6,21 @@ import { BilingualText } from "@/components/BilingualText";
 import { EditableField } from "@/components/library/EditableField";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import {
-	DropdownMenu,
-	DropdownMenuContent,
-	DropdownMenuItem,
-	DropdownMenuSeparator,
-	DropdownMenuSub,
-	DropdownMenuSubContent,
-	DropdownMenuSubTrigger,
-	DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Separator } from "@/components/ui/separator";
-import type {
-	CitationResponse,
-	HttpDebugInfo,
-	PaperResponse,
-	UpdatePaperInput,
-} from "@/lib/commands";
+import type { CitationResponse, PaperResponse, UpdatePaperInput } from "@/lib/commands";
 import * as commands from "@/lib/commands";
 import { confirmAction } from "@/lib/utils";
 import { useLibraryStore } from "@/stores/libraryStore";
 import { useTabStore } from "@/stores/tabStore";
-import {
-	useTranslatedText,
-	useTranslationLoading,
-	useTranslationStore,
-} from "@/stores/translationStore";
+import { useTranslatedText, useTranslationLoading, useTranslationStore } from "@/stores/translationStore";
 import { useUiStore } from "@/stores/uiStore";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
-import {
-	BookCheck,
-	BookMarked,
-	BookOpen,
-	Check,
-	ChevronRight,
-	Copy,
-	Download,
-	ExternalLink,
-	FileText,
-	Globe,
-	Languages,
-	Loader2,
-	MoreHorizontal,
-	RefreshCw,
-	Trash2,
-	X,
-} from "lucide-react";
+import { BookCheck, BookMarked, BookOpen, Check, Copy, Download, ExternalLink, FileText, Globe, Languages, Loader2, MoreHorizontal, RefreshCw, Trash2, X } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { HttpDebugPanel } from "./paper-detail/HttpDebugPanel";
 
 const CITATION_STYLES = [
 	{ id: "bibtex", label: "BibTeX" },
@@ -947,51 +913,5 @@ export function PaperDetail({ paper }: { paper: PaperResponse }) {
 				</div>
 			</div>
 		</ScrollArea>
-	);
-}
-
-function HttpDebugPanel({
-	debug,
-	open,
-	onToggle,
-}: { debug: HttpDebugInfo; open: boolean; onToggle: () => void }) {
-	const { t } = useTranslation();
-	const requestLine = `${debug.method} ${debug.request_url}`;
-	const requestHeaders = Object.entries(debug.request_headers)
-		.map(([k, v]) => `${k}: ${v}`)
-		.join("\n");
-	const responseLine = `HTTP ${debug.status_code} (final: ${debug.final_url})`;
-	const responseHeaders = Object.entries(debug.response_headers)
-		.map(([k, v]) => `${k}: ${v}`)
-		.join("\n");
-
-	const raw = [
-		`> ${requestLine}`,
-		...requestHeaders.split("\n").map((h) => `> ${h}`),
-		"",
-		`< ${responseLine}`,
-		...responseHeaders.split("\n").map((h) => `< ${h}`),
-		"",
-		debug.body,
-	].join("\n");
-
-	return (
-		<div className="border border-muted rounded-md overflow-hidden">
-			<button
-				type="button"
-				className="flex items-center gap-1 w-full px-2 py-1 text-[10px] font-medium text-muted-foreground hover:bg-muted/50 transition-colors"
-				onClick={onToggle}
-			>
-				<ChevronRight
-					className={`h-3 w-3 transition-transform ${open ? "rotate-90" : ""}`}
-				/>
-				{t("reader.rawHttp")}
-			</button>
-			{open && (
-				<pre className="text-[10px] font-mono leading-relaxed bg-muted/30 p-2 overflow-x-auto max-h-64 overflow-y-auto whitespace-pre-wrap break-all border-t border-muted">
-					{raw}
-				</pre>
-			)}
-		</div>
 	);
 }
