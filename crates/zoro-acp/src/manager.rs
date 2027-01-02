@@ -410,7 +410,7 @@ async fn spawn_agent_connection(
     let init_response = connection
         .initialize(
             InitializeRequest::new(ProtocolVersion::V1)
-                .client_info(Implementation::new("zoro", "0.1.0")),
+                .client_info(Implementation::new("zoro", env!("CARGO_PKG_VERSION"))),
         )
         .await
         .map_err(|e| AcpError::Protocol(format!("Initialize failed: {}", e)))?;

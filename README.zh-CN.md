@@ -3,7 +3,7 @@
   <h1 align="center">Zoro</h1>
   <p align="center"><strong>用母语读论文，让 AI 帮你管论文。</strong></p>
   <p align="center">
-    <a href="./README.md">English</a> · <a href="https://github.com/ruihanglix/zoro/releases">下载</a> · <a href="./docs/cn/development.md">开发指南</a>
+    <a href="./README.md">English</a> · <a href="https://github.com/kunkun9527/zoro/releases">下载</a> · <a href="./docs/cn/development.md">开发指南</a>
   </p>
 </p>
 
@@ -19,7 +19,7 @@ Zoro 是一款 AI 原生的文献管理工具，为非英语母语研究者和 A
 
 ## 下载安装
 
-从 [Releases](https://github.com/ruihanglix/zoro/releases) 页面下载对应平台的安装包：
+从 [Releases](https://github.com/kunkun9527/zoro/releases) 页面下载对应平台的安装包：
 
 | 平台 | 文件 |
 |---|---|

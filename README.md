@@ -3,7 +3,7 @@
   <h1 align="center">Zoro</h1>
   <p align="center"><strong>Read papers in your language. Let AI manage your library.</strong></p>
   <p align="center">
-    <a href="./README.zh-CN.md">中文</a> · <a href="https://github.com/ruihanglix/zoro/releases">Download</a> · <a href="./docs/development.md">Development</a>
+    <a href="./README.zh-CN.md">中文</a> · <a href="https://github.com/kunkun9527/zoro/releases">Download</a> · <a href="./docs/development.md">Development</a>
   </p>
 </p>
 
@@ -19,7 +19,7 @@ Zoro is an AI-native literature management tool built for non-English-speaking r
 
 ## Download
 
-Download the installer for your platform from the [Releases](https://github.com/ruihanglix/zoro/releases) page:
+Download the installer for your platform from the [Releases](https://github.com/kunkun9527/zoro/releases) page:
 
 | Platform | File |
 |---|---|

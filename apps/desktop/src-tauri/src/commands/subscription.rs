@@ -129,7 +129,7 @@ async fn download_and_cache_thumbnail(
     let response = client
         .get(&url)
         .timeout(std::time::Duration::from_secs(15))
-        .header("User-Agent", "Zoro/0.1.0")
+        .header("User-Agent", concat!("Zoro/", env!("CARGO_PKG_VERSION")))
         .send()
         .await
         .map_err(|e| format!("Failed to fetch thumbnail: {}", e))?;

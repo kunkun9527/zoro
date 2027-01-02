@@ -1,6 +1,6 @@
 [package]
 name = "zoro-llm-proxy"
-version = "0.1.0"
+version.workspace = true
 edition = "2021"
 license = "Apache-2.0"
 description = "Local OpenAI-compatible LLM proxy with multi-provider routing, retry and health tracking"

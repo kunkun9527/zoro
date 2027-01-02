@@ -10,10 +10,10 @@ import { MainLayout } from "@/components/layout/MainLayout";
 import { TabBar } from "@/components/layout/TabBar";
 import { FileDropZone } from "@/components/library/FileDropZone";
 import { MetadataSearchDialog } from "@/components/library/MetadataSearchDialog";
-import * as commands from "@/lib/commands";
 import { useKeybindings } from "@/hooks/useKeybindings";
 import { useMenuEvents } from "@/hooks/useMenuEvents";
 import { useMountedTabs } from "@/hooks/useMountedTabs";
+import * as commands from "@/lib/commands";
 import i18n from "@/lib/i18n";
 import { injectPluginSharedDeps } from "@/plugins/PluginSharedDeps";
 import { usePluginStore } from "@/plugins/pluginStore";
@@ -29,8 +29,8 @@ import { useLibraryStore } from "@/stores/libraryStore";
 import { useTabStore } from "@/stores/tabStore";
 import { useTranslationStore } from "@/stores/translationStore";
 import { useUiStore } from "@/stores/uiStore";
-import { listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -112,27 +112,20 @@ export default function App() {
 			},
 			"global.closeTab": () => {
 				const state = useTabStore.getState();
-				if (
-					state.activeTabId !== "home" &&
-					state.activeTabId !== "agent"
-				) {
+				if (state.activeTabId !== "home" && state.activeTabId !== "agent") {
 					state.closeTab(state.activeTabId);
 				}
 			},
 			"global.nextTab": () => {
 				const state = useTabStore.getState();
-				const idx = state.tabs.findIndex(
-					(t) => t.id === state.activeTabId,
-				);
+				const idx = state.tabs.findIndex((t) => t.id === state.activeTabId);
 				if (idx < state.tabs.length - 1) {
 					state.setActiveTab(state.tabs[idx + 1].id);
 				}
 			},
 			"global.prevTab": () => {
 				const state = useTabStore.getState();
-				const idx = state.tabs.findIndex(
-					(t) => t.id === state.activeTabId,
-				);
+				const idx = state.tabs.findIndex((t) => t.id === state.activeTabId);
 				if (idx > 0) {
 					state.setActiveTab(state.tabs[idx - 1].id);
 				}
@@ -179,7 +172,8 @@ export default function App() {
 					body: result.body,
 				});
 			} catch {
-				// Silently ignore update check failures on startup
+				// Fork releases may not yet publish signed updater metadata.
+				// Startup is silent; manual checks still report their result.
 			}
 		};
 		// Delay the check slightly so the app loads first
@@ -257,10 +251,20 @@ export default function App() {
 			fetchCollections();
 			fetchTags();
 		});
-        const unlistenCli = listen<{id:string;title:string;hasPdf:boolean}>("cli-open-paper",(event)=>{
-            const {id,title,hasPdf}=event.payload;
-            useTabStore.getState().openTab({type:"reader",paperId:id,title,readerMode:hasPdf?"pdf":"html"});
-        });
+		const unlistenCli = listen<{ id: string; title: string; hasPdf: boolean }>(
+			"cli-open-paper",
+			(event) => {
+				const { id, title, hasPdf } = event.payload;
+				useTabStore
+					.getState()
+					.openTab({
+						type: "reader",
+						paperId: id,
+						title,
+						readerMode: hasPdf ? "pdf" : "html",
+					});
+			},
+		);
 		const unlistenUpdated = listen("paper-updated", () => {
 			fetchPapers();
 		});
@@ -276,7 +280,7 @@ export default function App() {
 		});
 		return () => {
 			unlistenSaved.then((fn) => fn());
-            unlistenCli.then((fn)=>fn());
+			unlistenCli.then((fn) => fn());
 			unlistenUpdated.then((fn) => fn());
 			unlistenPdfComplete.then((fn) => fn());
 			unlistenLibChanged.then((fn) => fn());
@@ -365,7 +369,10 @@ export default function App() {
 							className="absolute inset-0"
 							style={{ display: activeTabId === tab.id ? "flex" : "none" }}
 						>
-							<StandaloneNoteEditor paperId={tab.paperId ?? ""} tabId={tab.id} />
+							<StandaloneNoteEditor
+								paperId={tab.paperId ?? ""}
+								tabId={tab.id}
+							/>
 						</div>
 					);
 				})}
