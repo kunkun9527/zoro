@@ -113,23 +113,39 @@ pub fn collect_secret_values(args: &[String]) -> Vec<String> {
     }
     secrets
 }
+/// Replace the union of secret occurrences in the original text. Repeated
+/// String::replace runs can expose the suffix of a longer overlapping secret
+/// or interpret the replacement marker itself as a credential.
+fn redact_secrets(text: &str, secrets: &[String]) -> String {
+    let mut result = String::with_capacity(text.len());
+    let mut covered_until = 0;
+    for (index, ch) in text.char_indices() {
+        let end = secrets
+            .iter()
+            .filter(|secret| !secret.is_empty() && text[index..].starts_with(secret.as_str()))
+            .map(|secret| index + secret.len())
+            .max();
+        if let Some(end) = end {
+            if index >= covered_until {
+                result.push_str("[redacted]");
+            }
+            covered_until = covered_until.max(end);
+        }
+        if index >= covered_until {
+            result.push(ch);
+        }
+    }
+    result
+}
+
 pub fn redacted_args(args: &[String]) -> Vec<String> {
     let secrets = collect_secret_values(args);
     args.iter()
-        .map(|a| {
-            secrets
-                .iter()
-                .filter(|s| !s.is_empty())
-                .fold(a.clone(), |v, s| v.replace(s, "[redacted]"))
-        })
+        .map(|arg| redact_secrets(arg, &secrets))
         .collect()
 }
 pub fn redact_tail(bytes: &[u8], secrets: &[String]) -> String {
-    let text = String::from_utf8_lossy(bytes);
-    let text = secrets
-        .iter()
-        .filter(|s| !s.is_empty())
-        .fold(text.into_owned(), |v, s| v.replace(s, "[redacted]"));
+    let text = redact_secrets(&String::from_utf8_lossy(bytes), secrets);
     text.chars()
         .rev()
         .take(300)
@@ -307,5 +323,100 @@ mod cache_policy_tests {
             with_pdf_cache_policy(vec!["--ignore-cache".into()], false),
             ["--ignore-cache"]
         );
+    }
+}
+
+#[cfg(test)]
+mod translation_boundary_tests {
+    use super::*;
+
+    #[test]
+    fn test_overlapping_secrets_are_fully_redacted() {
+        let args = [
+            "--api-key".into(),
+            "abc123".into(),
+            "--credential=abc123LONG".into(),
+            "--other".into(),
+            "abc123LONG".into(),
+        ];
+        let redacted = redacted_args(&args);
+        assert_eq!(
+            redacted,
+            [
+                "--api-key",
+                "[redacted]",
+                "--credential=[redacted]",
+                "--other",
+                "[redacted]"
+            ]
+        );
+        let output = redact_tail(
+            b"provider abc123LONG and abc123",
+            &collect_secret_values(&args),
+        );
+        assert_eq!(output, "provider [redacted] and [redacted]");
+        // A later match may begin inside an already redacted span.
+        assert_eq!(
+            redact_tail(b"abcde", &["abc".into(), "cde".into()]),
+            "[redacted]"
+        );
+        assert_eq!(
+            redact_tail("密钥匙".as_bytes(), &["密钥".into(), "钥匙".into()]),
+            "[redacted]"
+        );
+    }
+
+    #[test]
+    fn test_argv_empty_escaped_and_windows_tokens() {
+        assert_eq!(
+            parse_extra_argv(r#"--args "" 'a"b' "a\"b" c\ d C:\tmp\paper.pdf"#).unwrap(),
+            ["--args", "", "a\"b", "a\"b", "c d", r"C:\tmp\paper.pdf"]
+        );
+        assert!(parse_extra_argv("x \"unfinished").is_err());
+        assert!(managed_extra_args(vec!["--output".into()]).is_err());
+        assert!(managed_extra_args(vec!["--config=x".into()]).is_err());
+    }
+
+    #[test]
+    fn test_unique_candidate_only_and_secret_option_variants() {
+        struct Temp(std::path::PathBuf);
+        impl Drop for Temp {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+        let dir = Temp(std::env::temp_dir().join(format!("zoro-candidate-{}", std::process::id())));
+        std::fs::create_dir(&dir.0).unwrap();
+        assert!(find_translated_pdf(&dir.0).is_none());
+        let a = dir.0.join("paper.mono.pdf");
+        std::fs::write(&a, b"candidate").unwrap();
+        std::fs::write(dir.0.join("paper.dual.pdf"), b"ignored").unwrap();
+        std::fs::create_dir(dir.0.join("folder.mono.pdf")).unwrap();
+        assert_eq!(find_translated_pdf(&dir.0), Some(a));
+        std::fs::write(dir.0.join("second.MONO.PDF"), b"ambiguous").unwrap();
+        assert!(find_translated_pdf(&dir.0).is_none());
+        let args = vec![
+            "--credential=cred".into(),
+            "--TOKEN".into(),
+            "token".into(),
+            "-k=key".into(),
+            "--not-secretish".into(),
+            "extra".into(),
+        ];
+        assert_eq!(
+            collect_secret_values(&args),
+            ["cred", "token", "key", "extra"]
+        );
+    }
+
+    #[tokio::test]
+    async fn test_bounded_tail_keeps_only_complete_truncated_lines() {
+        let short = b"one\ntwo";
+        assert_eq!(bounded_tail(&short[..]).await, short);
+        let mut long = vec![b'x'; 20000];
+        long.extend(b"\nlast line\n");
+        assert_eq!(bounded_tail(long.as_slice()).await, b"last line\n");
+        let one_line = vec![b'X'; 20000];
+        assert!(bounded_tail(one_line.as_slice()).await.is_empty());
     }
 }
