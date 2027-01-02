@@ -151,3 +151,12 @@ test("ACP tool updates merge specified fields without losing earlier arguments o
 		["running", "", "input", "existing"],
 	);
 });
+
+test("an anonymous tool node cannot be updated by an anonymous result", () => {
+	const s = state();
+	s.messageMap.tool.toolCallId = undefined;
+	assert.deepEqual(
+		patchTool(s, undefined, () => ({ toolResult: "wrong anonymous result" })),
+		{},
+	);
+});

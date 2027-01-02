@@ -85,3 +85,11 @@ test("provider payload keeps the primary model list and omits unchanged keys, ex
 	);
 	assert.deepEqual(parseProxyModelIds("{}"), []);
 });
+
+test("two clean configuration reads are still ordered even for a never-edited field", () => {
+	const draft = new FieldRevisions();
+	const old = draft.beginRead();
+	const current = draft.beginRead();
+	assert.equal(draft.canHydrate(current, "untouched"), true);
+	assert.equal(draft.canHydrate(old, "untouched"), false);
+});
