@@ -2,11 +2,7 @@
 // Licensed under the AGPL-3.0 license.
 // See LICENSE file in the project root for full license information.
 
-import {
-	type ZoomAnchor,
-	findZoomAnchor,
-	restoreZoomAnchor,
-} from "./pdfZoomGeometry.ts";
+import { findZoomAnchor, restoreZoomAnchor } from "./pdfZoomGeometry.ts";
 
 interface RefValue<T> {
 	current: T;
@@ -20,6 +16,31 @@ interface ZoomStore {
 	subscribe(
 		listener: (state: ZoomState, previous: ZoomState) => void,
 	): () => void;
+}
+/** Capture DOM measurements before PDF.js changes page geometry, then restore
+ * the same pointer anchor using the new layout. */
+function captureScrollRestore(
+	container: HTMLElement | null,
+	viewer: HTMLElement | null,
+	pointerX: number,
+	pointerY: number,
+) {
+	if (!container) return (_oldScale: number, _newScale: number) => {};
+	const rect = container.getBoundingClientRect();
+	const viewportX = pointerX - rect.left;
+	const viewportY = pointerY - rect.top;
+	const contentX = viewportX + container.scrollLeft;
+	const contentY = viewportY + container.scrollTop;
+	const pages =
+		viewer?.querySelectorAll<HTMLElement>(".page[data-page-number]") ?? [];
+	const anchor = findZoomAnchor(pages, contentX, contentY);
+	return (oldScale: number, newScale: number) => {
+		if (anchor) {
+			const target = restoreZoomAnchor(anchor, viewportX, viewportY);
+			container.scrollTop = target.scrollTop;
+			container.scrollLeft = target.scrollLeft;
+		} else container.scrollLeft = (contentX / oldScale) * newScale - viewportX;
+	};
 }
 /** Owns one pointer-centred, two-phase PDF zoom session. */
 export function attachPdfZoom(
@@ -151,33 +172,13 @@ export function attachPdfZoom(
 		const base = baseScaleRef.current || 1;
 		const pdfViewer = getPdfJsViewer();
 
-		// ── 1. Compute scroll anchor (page-relative) ──
-		// Inter-page gaps (margins + borders) are fixed-pixel and don't scale,
-		// so a naïve "contentPos / oldScale * newScale" drifts by
-		// (N-1) * gapPerPage * (1 - ratio). Instead we anchor to a specific
-		// page element: the page's offsetTop accounts for fixed gaps, and
-		// the within-page offset scales proportionally.
-		let vpX = 0;
-		let vpY = 0;
-		// Page-relative anchor (scale-independent fraction within the page)
-		let anchor: ZoomAnchor<HTMLElement> | null = null;
-		// Fallback for X which has no page structure concern
-		let anchorContentX = 0;
 		const oldAbsScale = base * committedZoom;
-
-		if (scrollContainer) {
-			const rect = scrollContainer.getBoundingClientRect();
-			vpX = pointerClientX - rect.left;
-			vpY = pointerClientY - rect.top;
-			anchorContentX = vpX + scrollContainer.scrollLeft;
-			const anchorContentY = vpY + scrollContainer.scrollTop;
-
-			// Find the page element the anchor falls on
-			const pages = viewerEl
-				? viewerEl.querySelectorAll<HTMLElement>(".page[data-page-number]")
-				: [];
-			anchor = findZoomAnchor(pages, anchorContentX, anchorContentY);
-		}
+		const restoreScroll = captureScrollRestore(
+			scrollContainer,
+			viewerEl,
+			pointerClientX,
+			pointerClientY,
+		);
 
 		// ── 1b. Disable content-visibility: auto ──
 		// Prevents scrollHeight instability during async canvas re-renders.
@@ -209,20 +210,7 @@ export function attachPdfZoom(
 			viewerEl.style.transformOrigin = "";
 		}
 
-		// ── 4. Adjust scroll so pointer stays over the same content ──
-		// After scale change, page elements have new sizes but their
-		// offsetTop already incorporates the fixed inter-page gaps correctly.
-		if (scrollContainer) {
-			if (anchor) {
-				const target = restoreZoomAnchor(anchor, vpX, vpY);
-				scrollContainer.scrollTop = target.scrollTop;
-				scrollContainer.scrollLeft = target.scrollLeft;
-			} else {
-				// Fallback: simple linear scaling (no page found)
-				const anchorDocX = anchorContentX / oldAbsScale;
-				scrollContainer.scrollLeft = anchorDocX * newAbsScale - vpX;
-			}
-		}
+		restoreScroll(oldAbsScale, newAbsScale);
 
 		// ── 5. Update store (for UI, e.g. ZoomControls percentage) ──
 		// Isolated viewers skip the global store to avoid cross-pane zoom coupling.

@@ -31,9 +31,21 @@ test("rapid PDF wheel zoom and teardown own every delayed page-tracking reset", 
 	const jsViewer = { currentScale: 1 };
 	const zooming = { current: false };
 	const base = { current: 0 };
+	let level = 1;
+	let subscriber = () => {};
+	const update = (newLevel) => {
+		const old = level;
+		level = newLevel;
+		subscriber({ zoomLevel: level }, { zoomLevel: old });
+	};
 	const store = {
-		getState: () => ({ zoomLevel: 1, setZoomLevel() {} }),
-		subscribe: () => () => {},
+		getState: () => ({ zoomLevel: level, setZoomLevel: update }),
+		subscribe: (fn) => {
+			subscriber = fn;
+			return () => {
+				subscriber = () => {};
+			};
+		},
 	};
 	const dispose = attachPdfZoom(
 		container,
@@ -56,6 +68,25 @@ test("rapid PDF wheel zoom and teardown own every delayed page-tracking reset", 
 		assert.equal(e.defaultPrevented, true);
 	};
 	try {
+		update(1.25);
+		assert.equal(jsViewer.currentScale, 1.25);
+		update(1.25);
+		for (const [name, data] of [
+			["gesturestart", {}],
+			["gesturechange", { scale: 1.1, clientX: 10, clientY: 20 }],
+			["gesturechange", { scale: 1.05 }],
+			["gestureend", {}],
+		]) {
+			const event = new Event(name, { cancelable: true });
+			Object.assign(event, data);
+			container.dispatchEvent(event);
+			assert.equal(event.defaultPrevented, true);
+		}
+		assert.ok(jsViewer.currentScale > 1.25);
+		frame();
+		frame();
+		frame();
+		t.mock.timers.tick(300);
 		wheel();
 		assert.equal(zooming.current, true);
 		t.mock.timers.tick(100);

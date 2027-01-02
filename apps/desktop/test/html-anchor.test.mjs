@@ -80,3 +80,36 @@ test("HTML assets resolve from Windows, UNC, POSIX and mixed path directories", 
 		/pre, code/,
 	);
 });
+
+test("all document typography families preserve code-font overrides and defaults", () => {
+	const defaults = {
+		fontSize: 16,
+		lineHeight: 1.6,
+		fontWeight: 400,
+		maxWidth: 800,
+	};
+	for (const [family, expected] of [
+		["serif", "Georgia"],
+		["sans-serif", "Inter"],
+		["cjk", "Noto Sans SC"],
+		["custom", "Fixture Font"],
+	]) {
+		assert.match(
+			buildTypographyCss({
+				...defaults,
+				fontFamily: family,
+				customFontFamily: "Fixture Font",
+			}),
+			new RegExp(expected),
+		);
+	}
+	assert.match(
+		buildTypographyCss({
+			...defaults,
+			fontFamily: "custom",
+			customFontFamily: "",
+		}),
+		/inherit/,
+	);
+	assert.equal(buildTypographyCss({ ...defaults, fontFamily: "default" }), "");
+});

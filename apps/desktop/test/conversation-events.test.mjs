@@ -108,3 +108,46 @@ test("a malformed non-tool node with a matching tool call ID is not a tool resul
 		{},
 	);
 });
+
+test("ACP tool updates merge specified fields without losing earlier arguments or output", async () => {
+	const { reduceAgentEvent } = await import("../src/lib/conversationEvents.ts");
+	const s = state();
+	s.messageMap.tool.toolArguments = "input";
+	s.messageMap.tool.toolResult = "existing";
+	let patch = reduceAgentEvent(
+		s,
+		{
+			kind: "tool_call_update",
+			session_id: "s",
+			tool_call_id: "id",
+			status: "completed",
+			content_text: "new text",
+			raw_input: "new input",
+			raw_output: "new output",
+		},
+		() => ({ id: "x", timestamp: 3 }),
+	);
+	assert.deepEqual(
+		[
+			patch.messageMap.tool.toolStatus,
+			patch.messageMap.tool.text,
+			patch.messageMap.tool.toolArguments,
+			patch.messageMap.tool.toolResult,
+		],
+		["completed", "new text", "new input", "new output"],
+	);
+	patch = reduceAgentEvent(
+		s,
+		{ kind: "tool_call_update", session_id: "s", tool_call_id: "id" },
+		() => ({ id: "x", timestamp: 3 }),
+	);
+	assert.deepEqual(
+		[
+			patch.messageMap.tool.toolStatus,
+			patch.messageMap.tool.text,
+			patch.messageMap.tool.toolArguments,
+			patch.messageMap.tool.toolResult,
+		],
+		["running", "", "input", "existing"],
+	);
+});
