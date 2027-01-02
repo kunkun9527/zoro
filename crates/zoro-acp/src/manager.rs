@@ -9,11 +9,12 @@ use std::sync::Arc;
 
 use agent_client_protocol::{
     Agent, AuthenticateRequest, CancelNotification, ClientSideConnection, ContentBlock,
-    ImageContent, Implementation, InitializeRequest, NewSessionRequest, PromptRequest,
-    ProtocolVersion, RequestPermissionOutcome, RequestPermissionRequest, RequestPermissionResponse,
-    SelectedPermissionOutcome, SessionConfigKind, SessionConfigOption, SessionConfigOptionCategory,
-    SessionConfigSelectOptions, SessionNotification, SessionUpdate, SetSessionConfigOptionRequest,
-    SetSessionModeRequest, SetSessionModelRequest, StopReason, TextContent, ToolCallContent,
+    ImageContent, Implementation, InitializeRequest, NewSessionRequest, NewSessionResponse,
+    PromptRequest, ProtocolVersion, RequestPermissionOutcome, RequestPermissionRequest,
+    RequestPermissionResponse, SelectedPermissionOutcome, SessionConfigKind, SessionConfigOption,
+    SessionConfigOptionCategory, SessionConfigSelectOption, SessionConfigSelectOptions,
+    SessionNotification, SessionUpdate, SetSessionConfigOptionRequest, SetSessionModeRequest,
+    SetSessionModelRequest, StopReason, TextContent, ToolCallContent,
 };
 use tokio::sync::{mpsc, oneshot, Mutex};
 use tokio_util::compat::{TokioAsyncReadCompatExt, TokioAsyncWriteCompatExt};
@@ -89,6 +90,14 @@ pub struct ConfigOptionInfo {
     pub options: Vec<ConfigOptionValue>,
 }
 
+fn config_value(option: &SessionConfigSelectOption) -> ConfigOptionValue {
+    ConfigOptionValue {
+        value: option.value.to_string(),
+        name: option.name.clone(),
+        description: option.description.clone(),
+    }
+}
+
 fn convert_config_options(opts: &[SessionConfigOption]) -> Vec<ConfigOptionInfo> {
     opts.iter()
         .filter_map(|opt| {
@@ -96,22 +105,13 @@ fn convert_config_options(opts: &[SessionConfigOption]) -> Vec<ConfigOptionInfo>
                 return None;
             };
             let values: Vec<ConfigOptionValue> = match &sel.options {
-                SessionConfigSelectOptions::Ungrouped(list) => list
-                    .iter()
-                    .map(|o| ConfigOptionValue {
-                        value: o.value.to_string(),
-                        name: o.name.clone(),
-                        description: o.description.clone(),
-                    })
-                    .collect(),
+                SessionConfigSelectOptions::Ungrouped(list) => {
+                    list.iter().map(config_value).collect()
+                }
                 SessionConfigSelectOptions::Grouped(groups) => groups
                     .iter()
                     .flat_map(|g| &g.options)
-                    .map(|o| ConfigOptionValue {
-                        value: o.value.to_string(),
-                        name: o.name.clone(),
-                        description: o.description.clone(),
-                    })
+                    .map(config_value)
                     .collect(),
                 _ => return None,
             };
@@ -132,6 +132,79 @@ fn convert_config_options(opts: &[SessionConfigOption]) -> Vec<ConfigOptionInfo>
             })
         })
         .collect()
+}
+
+fn session_config_options(response: &NewSessionResponse) -> Vec<ConfigOptionInfo> {
+    let mut options = response
+        .config_options
+        .as_deref()
+        .map(convert_config_options)
+        .unwrap_or_default();
+    append_legacy(&mut options, "mode", || {
+        let modes = response.modes.as_ref()?;
+        Some(legacy_option(
+            "mode",
+            "Mode",
+            modes.current_mode_id.to_string(),
+            modes.available_modes.iter().map(|m| ConfigOptionValue {
+                value: m.id.to_string(),
+                name: m.name.clone(),
+                description: m.description.clone(),
+            }),
+        ))
+    });
+    append_legacy(&mut options, "model", || {
+        let models = response.models.as_ref()?;
+        Some(legacy_option(
+            "model",
+            "Model",
+            models.current_model_id.to_string(),
+            models.available_models.iter().map(|m| ConfigOptionValue {
+                value: m.model_id.to_string(),
+                name: m.name.clone(),
+                description: m.description.clone(),
+            }),
+        ))
+    });
+    options
+}
+
+/// The generic ACP selector always owns a category it advertises. Older
+/// modes/models fields are a fallback only, not duplicate selectors.
+fn append_legacy(
+    options: &mut Vec<ConfigOptionInfo>,
+    category: &str,
+    fallback: impl FnOnce() -> Option<ConfigOptionInfo>,
+) {
+    if options
+        .iter()
+        .any(|o| o.category.as_deref() == Some(category))
+    {
+        return;
+    }
+    if let Some(option) = fallback() {
+        options.push(option);
+    }
+}
+fn legacy_option(
+    category: &str,
+    label: &str,
+    current: String,
+    values: impl Iterator<Item = ConfigOptionValue>,
+) -> ConfigOptionInfo {
+    let options: Vec<_> = values.collect();
+    tracing::info!(category,current=%current,available_count=options.len(),"ACP legacy session options received");
+    for option in &options {
+        tracing::info!(category,id=%option.value,name=%option.name,"ACP available option");
+    }
+    ConfigOptionInfo {
+        id: category.into(),
+        name: label.into(),
+        description: None,
+        category: Some(category.into()),
+        current_value: current,
+        options,
+    }
 }
 
 // ── Internal command channel ─────────────────────────────────────────────────
@@ -155,8 +228,6 @@ enum AgentCommand {
 
 struct AgentHandle {
     cmd_tx: mpsc::UnboundedSender<AgentCommand>,
-    #[allow(dead_code)]
-    session_id: String,
     _thread: std::thread::JoinHandle<()>,
 }
 
@@ -236,7 +307,6 @@ impl AcpManager {
 
         let handle = AgentHandle {
             cmd_tx,
-            session_id: session_id.clone(),
             _thread: thread,
         };
 
@@ -443,93 +513,7 @@ async fn spawn_agent_connection(
 
     let session_id = session_response.session_id.to_string();
 
-    // Collect all config options from different sources:
-    // 1. config_options (generic ACP config)
-    // 2. modes (session mode state) -> converted to ConfigOptionInfo
-    // 3. models (session model state, unstable) -> converted to ConfigOptionInfo
-    let mut all_config_options: Vec<ConfigOptionInfo> = Vec::new();
-
-    if let Some(ref opts) = session_response.config_options {
-        all_config_options.extend(convert_config_options(opts));
-    }
-
-    // Convert modes -> ConfigOptionInfo with category "mode"
-    // Skip if config_options already contains a "mode" category entry (avoid duplicates)
-    let has_mode = all_config_options
-        .iter()
-        .any(|o| o.category.as_deref() == Some("mode"));
-    if !has_mode {
-        if let Some(ref mode_state) = session_response.modes {
-            tracing::info!(
-                current_mode_id = %mode_state.current_mode_id,
-                available_count = mode_state.available_modes.len(),
-                "ACP session modes received"
-            );
-            for m in &mode_state.available_modes {
-                tracing::info!(
-                    mode_id = %m.id,
-                    name = %m.name,
-                    "ACP available mode"
-                );
-            }
-            let mode_option = ConfigOptionInfo {
-                id: "mode".to_string(),
-                name: "Mode".to_string(),
-                description: None,
-                category: Some("mode".to_string()),
-                current_value: mode_state.current_mode_id.to_string(),
-                options: mode_state
-                    .available_modes
-                    .iter()
-                    .map(|m| ConfigOptionValue {
-                        value: m.id.to_string(),
-                        name: m.name.clone(),
-                        description: m.description.clone(),
-                    })
-                    .collect(),
-            };
-            all_config_options.push(mode_option);
-        }
-    } // !has_mode
-
-    // Convert models -> ConfigOptionInfo with category "model"
-    // Skip if config_options already contains a "model" category entry (avoid duplicates)
-    let has_model = all_config_options
-        .iter()
-        .any(|o| o.category.as_deref() == Some("model"));
-    if !has_model {
-        if let Some(ref model_state) = session_response.models {
-            tracing::info!(
-                current_model_id = %model_state.current_model_id,
-                available_count = model_state.available_models.len(),
-                "ACP session models received"
-            );
-            for m in &model_state.available_models {
-                tracing::info!(
-                    model_id = %m.model_id,
-                    name = %m.name,
-                    "ACP available model"
-                );
-            }
-            let model_option = ConfigOptionInfo {
-                id: "model".to_string(),
-                name: "Model".to_string(),
-                description: None,
-                category: Some("model".to_string()),
-                current_value: model_state.current_model_id.to_string(),
-                options: model_state
-                    .available_models
-                    .iter()
-                    .map(|m| ConfigOptionValue {
-                        value: m.model_id.to_string(),
-                        name: m.name.clone(),
-                        description: m.description.clone(),
-                    })
-                    .collect(),
-            };
-            all_config_options.push(model_option);
-        }
-    } // !has_model
+    let all_config_options = session_config_options(&session_response);
 
     if !all_config_options.is_empty() {
         (on_update)(AgentUpdate::ConfigOptions {
@@ -963,5 +947,46 @@ mod cancellation_tests {
         assert_eq!(result.unwrap().unwrap(), "cancelled");
         assert!(ack.await.unwrap().is_ok());
         assert!(deferred.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod config_projection_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn wire(value: serde_json::Value) -> NewSessionResponse {
+        serde_json::from_value(value).expect("valid ACP session/new fixture")
+    }
+
+    #[test]
+    fn session_options_prefer_generic_and_preserve_legacy_categories() {
+        let modes =
+            json!({"currentModeId":"legacy","availableModes":[{"id":"legacy","name":"Legacy"}]});
+        let models = json!({"currentModelId":"m2","availableModels":[{"modelId":"m1","name":"One","description":"small"},{"modelId":"m2","name":"Two"}]});
+        let response = wire(
+            json!({"sessionId":"s1","modes":modes,"models":models,"configOptions":[
+                {"id":"plan-mode","name":"Planning","category":"mode","type":"select","currentValue":"fast","options":[{"value":"fast","name":"Fast"},{"value":"slow","name":"Slow","description":"careful"}]},
+                {"id":"effort","name":"Effort","category":"thought_level","type":"select","currentValue":"high","options":[{"group":"choices","name":"Choices","options":[{"value":"low","name":"Low"},{"value":"high","name":"High"}]}]}
+            ]}),
+        );
+        let options = serde_json::to_value(session_config_options(&response)).unwrap();
+        assert_eq!(
+            options,
+            json!([
+                {"id":"plan-mode","name":"Planning","description":null,"category":"mode","current_value":"fast","options":[{"value":"fast","name":"Fast","description":null},{"value":"slow","name":"Slow","description":"careful"}]},
+                {"id":"effort","name":"Effort","description":null,"category":"thought_level","current_value":"high","options":[{"value":"low","name":"Low","description":null},{"value":"high","name":"High","description":null}]},
+                {"id":"model","name":"Model","description":null,"category":"model","current_value":"m2","options":[{"value":"m1","name":"One","description":"small"},{"value":"m2","name":"Two","description":null}]}
+            ])
+        );
+        let legacy = wire(json!({"sessionId":"s2","modes":modes,"models":models}));
+        let options = session_config_options(&legacy);
+        assert_eq!(
+            options.iter().map(|o| o.id.as_str()).collect::<Vec<_>>(),
+            ["mode", "model"]
+        );
+        assert_eq!(options[0].current_value, "legacy");
+        assert_eq!(options[1].options[0].description.as_deref(), Some("small"));
+        assert!(session_config_options(&wire(json!({"sessionId":"s3"}))).is_empty());
     }
 }
