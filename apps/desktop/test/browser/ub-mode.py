@@ -51,8 +51,10 @@ def main():
             context=browser.new_context(viewport={"width":1280,"height":900})
             stream=io.BytesIO()
             pdf=canvas.Canvas(stream)
-            pdf.drawString(50,750,"Synthetic offline Zoro library and PDF fixture")
-            pdf.showPage(); pdf.save()
+            for number in range(1,4):
+                pdf.drawString(50,750,f"Synthetic offline Zoro library and PDF fixture {number}")
+                pdf.showPage()
+            pdf.save()
             context.add_init_script(MOCK+"\nproof.pdf="+json.dumps(list(stream.getvalue()))+";")
             def route(req):
                 if req.request.url.startswith(origin+"/"): req.continue_()
@@ -121,6 +123,17 @@ def main():
                 result["scenes"]["PDF reader"]={"rootOverflow":page.evaluate("document.documentElement.scrollWidth-innerWidth"),"canvases":page.locator(".page canvas").count()}
                 assert result["scenes"]["PDF reader"]["rootOverflow"]<=0
                 page.screenshot(path=str(args.output/"pdf-reader.jpg"),type="jpeg",quality=82)
+                initial=page.locator(".page[data-page-number='1']").evaluate("e=>e.clientWidth")
+                canvas_box=page.locator(".page canvas").first.bounding_box()
+                assert canvas_box
+                page.mouse.move(canvas_box["x"]+canvas_box["width"]/2,canvas_box["y"]+min(150,canvas_box["height"]/2))
+                page.keyboard.down("Control")
+                page.mouse.wheel(0,-20)
+                page.keyboard.up("Control")
+                page.wait_for_function("""(w)=>document.querySelector(".page[data-page-number='1']")?.clientWidth>w+1""",arg=initial)
+                page.wait_for_function("document.querySelector('.pdfViewer')?.style.transform===''")
+                result["pdfZoom"]={"before":initial,"after":page.locator(".page[data-page-number='1']").evaluate("e=>e.clientWidth")}
+                assert result["pdfZoom"]["after"]>initial
                 assert not result["consoleErrors"] and not result["pageErrors"] and not result["externalRequests"],result
             browser.close()
     (args.output/"ub-mode.json").write_text(json.dumps(result,ensure_ascii=False,indent=2))
