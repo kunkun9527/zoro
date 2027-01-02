@@ -66,15 +66,7 @@ struct ToolCallAccumulator {
     arguments: String,
 }
 
-// SSE chunks may split a UTF-8 code point. Decode only once a complete line arrives.
-fn take_sse_line(buffer: &mut Vec<u8>) -> Option<String> {
-    let end = buffer.iter().position(|&b| b == b'\n')?;
-    let line = String::from_utf8_lossy(&buffer[..end])
-        .trim_end()
-        .to_owned();
-    buffer.drain(..=end);
-    Some(line)
-}
+use zoro_core::stream_protocol::{anthropic_tool_definitions, take_sse_line};
 
 pub struct StreamingClient {
     http: reqwest::Client,
@@ -374,17 +366,7 @@ impl StreamingClient {
         // Convert OpenAI tool definitions to Anthropic format
         if let Some(tools) = tools {
             if !tools.is_empty() {
-                let anthropic_tools: Vec<serde_json::Value> = tools
-                    .iter()
-                    .filter_map(|tool| {
-                        let func = tool.get("function")?;
-                        Some(serde_json::json!({
-                            "name": func.get("name")?,
-                            "description": func.get("description").unwrap_or(&serde_json::Value::Null),
-                            "input_schema": func.get("parameters").unwrap_or(&serde_json::json!({"type": "object", "properties": {}})),
-                        }))
-                    })
-                    .collect();
+                let anthropic_tools = anthropic_tool_definitions(tools);
                 if !anthropic_tools.is_empty() {
                     body["tools"] = serde_json::json!(anthropic_tools);
                 }

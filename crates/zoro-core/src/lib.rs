@@ -16,3 +16,5 @@ pub mod evidence;
 pub mod desktop;
 
 pub mod ai_config_patch;
+
+pub mod stream_protocol;
