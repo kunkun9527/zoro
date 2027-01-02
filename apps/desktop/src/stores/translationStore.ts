@@ -89,6 +89,7 @@ interface TranslationState {
 		entityType: string,
 		entityIds: string[],
 		fields: string[],
+		shouldContinue?: () => boolean,
 	) => Promise<void>;
 	fetchTranslationsBatch: (
 		entityType: string,
@@ -230,7 +231,12 @@ export const useTranslationStore = create<TranslationState>((set, get) => ({
 		}
 	},
 
-	ensureTranslatedBatch: async (entityType, entityIds, fields) => {
+	ensureTranslatedBatch: async (
+		entityType,
+		entityIds,
+		fields,
+		shouldContinue = () => true,
+	) => {
 		const config = get().aiConfig;
 		if (!config || !config.nativeLang || !config.apiKeySet) {
 			return;
@@ -238,10 +244,11 @@ export const useTranslationStore = create<TranslationState>((set, get) => ({
 		if (get().displayMode === "original") {
 			return;
 		}
-		if (entityIds.length === 0) return;
+		if (entityIds.length === 0 || !shouldContinue()) return;
 
 		// First, batch-fetch existing translations from DB
 		await get().fetchTranslationsBatch(entityType, entityIds);
+		if (!shouldContinue()) return;
 
 		// Find entities that are missing requested fields
 		const toTranslate: string[] = [];
@@ -259,7 +266,11 @@ export const useTranslationStore = create<TranslationState>((set, get) => ({
 
 		// Translate missing fields with concurrency limit to avoid flooding LLM
 		const CONCURRENCY = 3;
-		for (let i = 0; i < toTranslate.length; i += CONCURRENCY) {
+		for (
+			let i = 0;
+			i < toTranslate.length && shouldContinue();
+			i += CONCURRENCY
+		) {
 			const batch = toTranslate.slice(i, i + CONCURRENCY);
 			await Promise.all(
 				batch.map((eid) => {
@@ -267,7 +278,7 @@ export const useTranslationStore = create<TranslationState>((set, get) => ({
 					const cached = get().cache[key] || [];
 					const cachedFields = new Set(cached.map((t) => t.field));
 					const missing = fields.filter((f) => !cachedFields.has(f));
-					if (missing.length > 0) {
+					if (missing.length > 0 && !get().loading[key] && shouldContinue()) {
 						return get().translateFields(entityType, eid, missing);
 					}
 					return Promise.resolve([]);

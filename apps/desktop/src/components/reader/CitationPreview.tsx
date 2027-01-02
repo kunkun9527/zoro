@@ -269,7 +269,8 @@ async function renderDestinationImage(
 	fullCtx.fillRect(0, 0, fullCanvas.width, fullCanvas.height);
 
 	await page.render({
-		canvasContext: fullCtx,
+		canvas: fullCanvas,
+				canvasContext: fullCtx,
 		viewport,
 	}).promise;
 

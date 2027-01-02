@@ -1,4 +1,5 @@
 import { Button } from "@/components/ui/button";
+import { VirtualRows } from "@/components/ui/virtual-rows";
 // Copyright (c) 2026 Ruihang Li and the Zoro Team
 // Licensed under the AGPL-3.0 license.
 // See LICENSE file in the project root for full license information.
@@ -79,6 +80,12 @@ export function ResearchSettings() {
 		}
 	}
 	const scopeReady = scope === loadedScope;
+	const termsViewport = useRef<HTMLDivElement>(null);
+	const scopeTerms = scopeReady ? data?.scoped_terms : undefined;
+	const termKey = useCallback(
+		(i: number) => scopeTerms?.[i].source ?? i,
+		[scopeTerms],
+	);
 	const selected = scopeReady
 		? data?.profiles.find((p) => scope === `profile:${p.id}`)
 		: undefined;
@@ -396,41 +403,55 @@ export function ResearchSettings() {
 					{t("common.save")}
 				</Button>
 			</div>
-			<div className="max-h-64 space-y-1 overflow-auto text-xs">
-				{scopeReady &&
-					data?.scoped_terms.map((term) => (
-						<div
-							key={term.source}
-							className="flex items-center justify-between gap-2 border-b py-1"
-						>
-							<button
-								type="button"
-								className="text-left"
-								onClick={() => {
-									setSource(term.source);
-									setTarget(term.target);
-									setStrategy(term.strategy);
-								}}
-							>
-								{term.source} → {term.target}{" "}
-								<span className="text-muted-foreground">
-									{t(`research.${term.strategy}`)}
-								</span>
-							</button>
-							<Button
-								size="sm"
-								variant="ghost"
-								disabled={busy}
-								onClick={() =>
-									void action(() =>
-										commands.researchDeleteTerm(scope, data.lang, term.source),
-									)
-								}
-							>
-								{t("common.delete")}
-							</Button>
-						</div>
-					))}
+			<div className="max-h-64 overflow-auto text-xs" ref={termsViewport}>
+				{scopeTerms && data && (
+					<VirtualRows
+						count={scopeTerms.length}
+						getKey={termKey}
+						estimate={38}
+						scrollRef={termsViewport}
+						renderRow={(i) => {
+							const term = scopeTerms[i];
+							return (
+								<div
+									key={term.source}
+									className="flex items-center justify-between gap-2 border-b py-1"
+								>
+									<button
+										type="button"
+										className="text-left"
+										onClick={() => {
+											setSource(term.source);
+											setTarget(term.target);
+											setStrategy(term.strategy);
+										}}
+									>
+										{term.source} → {term.target}{" "}
+										<span className="text-muted-foreground">
+											{t(`research.${term.strategy}`)}
+										</span>
+									</button>
+									<Button
+										size="sm"
+										variant="ghost"
+										disabled={busy}
+										onClick={() =>
+											void action(() =>
+												commands.researchDeleteTerm(
+													scope,
+													data.lang,
+													term.source,
+												),
+											)
+										}
+									>
+										{t("common.delete")}
+									</Button>
+								</div>
+							);
+						}}
+					/>
+				)}
 			</div>
 			<div className="space-y-1 text-xs">
 				<label>

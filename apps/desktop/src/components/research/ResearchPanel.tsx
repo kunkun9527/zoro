@@ -1,8 +1,10 @@
 import { Button } from "@/components/ui/button";
+import { VirtualRows } from "@/components/ui/virtual-rows";
 // Copyright (c) 2026 Ruihang Li and the Zoro Team
 // Licensed under the AGPL-3.0 license.
 // See LICENSE file in the project root for full license information.
 import * as commands from "@/lib/commands";
+import { loadPdf, renderPdfRegion } from "@/lib/pdfEngine";
 import type {
 	Comparison,
 	EvidenceAnchor,
@@ -13,8 +15,6 @@ import type {
 } from "@/lib/research";
 import { openEvidence, useResearchStore } from "@/stores/researchStore";
 import { readFile } from "@tauri-apps/plugin-fs";
-import { GlobalWorkerOptions, getDocument } from "pdfjs-dist";
-import pdfWorker from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 function PinPreview({ anchor }: { anchor: EvidenceAnchor }) {
@@ -50,33 +50,16 @@ function PinPreview({ anchor }: { anchor: EvidenceAnchor }) {
 					setStatus(t("research.pageOnly"));
 					return;
 				}
-				GlobalWorkerOptions.workerSrc = pdfWorker;
-				const task = getDocument({ data });
+				const task = loadPdf({ data });
 				destroy = () => {
 					void task.destroy();
 				};
 				const doc = await task.promise;
 				const page = await doc.getPage(anchor.page);
 				if (disposed) return;
-				const [l, top, right, bottom] = r.anchor.bbox;
-				const unit = page.getViewport({ scale: 1, rotation: 0 });
-				const scale = Math.min(
-					3,
-					1200 /
-						Math.max(unit.width * (right - l), unit.height * (bottom - top)),
-				);
-				const view = page.getViewport({ scale, rotation: 0 });
 				const canvas = canvasRef.current;
 				if (!canvas) return;
-				canvas.width = Math.max(1, Math.ceil(view.width * (right - l)));
-				canvas.height = Math.max(1, Math.ceil(view.height * (bottom - top)));
-				const context = canvas.getContext("2d");
-				if (!context) return;
-				const render = page.render({
-					canvasContext: context,
-					viewport: view,
-					transform: [1, 0, 0, 1, -view.width * l, -view.height * top],
-				});
+				const render = renderPdfRegion(page, canvas, r.anchor.bbox);
 				cancel = () => render.cancel();
 				await render.promise;
 			} catch (error) {
@@ -111,6 +94,7 @@ const conditionNames = [
 ];
 export function ResearchPanel({ paperId }: { paperId: string }) {
 	const { t } = useTranslation();
+	const asideViewport = useRef<HTMLDivElement>(null);
 	const revision = useResearchStore((s) => s.revision);
 	const notice = useResearchStore((s) => s.notice);
 	const [data, setData] = useState<ResearchData | null>(null);
@@ -206,7 +190,10 @@ export function ResearchPanel({ paperId }: { paperId: string }) {
 		});
 	const current = comparisons.find((c) => c.id === comparisonId);
 	return (
-		<aside className="flex h-full flex-col gap-3 overflow-auto p-2 text-xs">
+		<aside
+			ref={asideViewport}
+			className="flex h-full flex-col gap-3 overflow-auto p-2 text-xs"
+		>
 			<h2 className="font-semibold">{t("research.reader")}</h2>
 			{notice && (
 				<p aria-live="polite" className="rounded bg-muted p-1">
@@ -320,38 +307,49 @@ export function ResearchPanel({ paperId }: { paperId: string }) {
 						))}
 					</select>
 				)}
-				{data?.pending.map((item) => (
-					<div
-						key={`${item.lang}:${item.source}`}
-						className="space-y-1 border-b py-1"
-					>
-						<p>
-							{item.source} → {item.target}
-						</p>
-						<div className="flex flex-wrap gap-1">
-							{(["translate", "keep", "ignore"] as const).map((mode) => (
-								<Button
-									key={mode}
-									size="sm"
-									variant="outline"
-									disabled={busy}
-									onClick={() =>
-										void run(async () => {
-											await commands.researchReviewTerm(
-												item,
-												mode === "ignore" ? null : scope,
-												mode === "keep" ? "keep" : "translate",
-											);
-											await refresh();
-										})
-									}
+				{data && (
+					<VirtualRows
+						count={data.pending.length}
+						getKey={(i) => `${data.pending[i].lang}:${data.pending[i].source}`}
+						estimate={74}
+						scrollRef={asideViewport}
+						renderRow={(i) => {
+							const item = data.pending[i];
+							return (
+								<div
+									key={`${item.lang}:${item.source}`}
+									className="space-y-1 border-b py-1"
 								>
-									{t(`research.${mode === "translate" ? "adopt" : mode}`)}
-								</Button>
-							))}
-						</div>
-					</div>
-				))}
+									<p>
+										{item.source} → {item.target}
+									</p>
+									<div className="flex flex-wrap gap-1">
+										{(["translate", "keep", "ignore"] as const).map((mode) => (
+											<Button
+												key={mode}
+												size="sm"
+												variant="outline"
+												disabled={busy}
+												onClick={() =>
+													void run(async () => {
+														await commands.researchReviewTerm(
+															item,
+															mode === "ignore" ? null : scope,
+															mode === "keep" ? "keep" : "translate",
+														);
+														await refresh();
+													})
+												}
+											>
+												{t(`research.${mode === "translate" ? "adopt" : mode}`)}
+											</Button>
+										))}
+									</div>
+								</div>
+							);
+						}}
+					/>
+				)}
 			</section>
 			<section className="space-y-1 border-t pt-2">
 				<h3 className="font-semibold">{t("research.evidenceSearch")}</h3>

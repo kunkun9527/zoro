@@ -18,6 +18,8 @@ import {
 	ContextMenuTrigger,
 } from "@/components/ui/context-menu";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import { VirtualRows } from "@/components/ui/virtual-rows";
+import { useVisibleTranslations } from "@/hooks/useVisibleTranslations";
 import { COLUMN_DEFS, COLUMN_DEF_MAP } from "@/lib/columnConfig";
 import type { AttachmentResponse, PaperResponse } from "@/lib/commands";
 import * as commands from "@/lib/commands";
@@ -81,6 +83,7 @@ export function PaperTable() {
 
 	// Keyboard shortcut: Ctrl/Cmd+A to select all (via keybinding system)
 	const tableRef = useRef<HTMLDivElement>(null);
+	const viewportRef = useRef<HTMLDivElement>(null);
 	const activeTabId = useTabStore((s) => s.activeTabId);
 	const librarySelectHandlers = useMemo(
 		() => ({
@@ -128,10 +131,13 @@ export function PaperTable() {
 			hasSelection,
 		],
 	);
-	const ensureTranslatedBatch = useTranslationStore(
-		(s) => s.ensureTranslatedBatch,
-	);
-	const displayMode = useTranslationStore((s) => s.displayMode);
+	const translateWindow = useVisibleTranslations("paper", ["title"]);
+	const onWindowChange = useCallback((indices: number[]) => translateWindow(indices.flatMap((i) => {
+		const p = papers[i];
+		return p && p.entry_type !== "note" ? [p.id] : [];
+	})), [papers, translateWindow]);
+	const getPaperKey = useCallback((index:number) => papers[index].id, [papers]);
+	const selectedIds = useMemo(() => Array.from(selectedPaperIds), [selectedPaperIds]);
 
 	// Column state from uiStore
 	const columns = useUiStore((s) => s.columns);
@@ -146,17 +152,6 @@ export function PaperTable() {
 		[columns],
 	);
 
-	// Batch-fetch and auto-translate titles for visible papers
-	useEffect(() => {
-		const nonNotes = papers.filter((p) => p.entry_type !== "note");
-		if (nonNotes.length > 0) {
-			ensureTranslatedBatch(
-				"paper",
-				nonNotes.map((p) => p.id),
-				["title"],
-			);
-		}
-	}, [papers, ensureTranslatedBatch, displayMode]);
 
 	// Expand/collapse state
 	const [expandedPapers, setExpandedPapers] = useState<Set<string>>(new Set());
@@ -320,7 +315,7 @@ export function PaperTable() {
 
 	return (
 		<div ref={tableRef} className="flex h-full flex-col" tabIndex={-1}>
-			<ScrollArea className="flex-1">
+			<ScrollArea className="flex-1" viewportRef={viewportRef}>
 				<div className="w-max min-w-full">
 					{/* Column header with right-click context menu */}
 					<ContextMenu>
@@ -429,7 +424,8 @@ export function PaperTable() {
 					</ContextMenu>
 
 					{/* Table body */}
-					{papers.map((paper) => {
+					<VirtualRows count={papers.length} getKey={getPaperKey} scrollRef={viewportRef} estimate={39} onWindowChange={onWindowChange} renderRow={(index) => {
+                        const paper = papers[index];
 						const isExpanded = expandedPapers.has(paper.id);
 						const isChecked = selectedPaperIds.has(paper.id);
 
@@ -466,8 +462,8 @@ export function PaperTable() {
 						// should show the multi-select menu and auto-include that row.
 						const multiSelectIds = hasSelection
 							? isChecked
-								? Array.from(selectedPaperIds)
-								: [...Array.from(selectedPaperIds), paper.id]
+								? selectedIds
+								: [...selectedIds, paper.id]
 							: null;
 
 						const wrappedRow = multiSelectIds ? (
@@ -514,7 +510,7 @@ export function PaperTable() {
 									))}
 							</div>
 						);
-					})}
+					}} />
 				</div>
 			</ScrollArea>
 		</div>

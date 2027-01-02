@@ -13,6 +13,16 @@
   },
   "packageManager": "pnpm@10.5.2",
   "pnpm": {
-    "onlyBuiltDependencies": ["@biomejs/biome", "canvas", "esbuild"]
+    "onlyBuiltDependencies": [
+      "@biomejs/biome",
+      "canvas",
+      "esbuild"
+    ],
+    "overrides": {
+      "react-pdf-highlighter>pdfjs-dist": "6.5.438"
+    },
+    "patchedDependencies": {
+      "react-pdf-highlighter@8.0.0-rc.0": "patches/react-pdf-highlighter@8.0.0-rc.0.patch"
+    }
   }
 }

@@ -32,3 +32,5 @@ BabelDOC 0.8.2 公开 CSV 为 source,target,tgt_lng。应用合并三层词表�
 ## CI 与安装
 
 见 [部署文档](deployment.md)。Windows x64 CI 检查真实 MSVC Rust、MCP/CLI sidecar、fmt、Clippy、Rust 测试、TypeScript 和前端测试。可手动触发无签名的 NSIS/MSI 构建制品，不发布 Release。正式发布保留签名规则且在草稿公开前检查 x64/ARM64 的安装包名称、非零大小、真实文件头和 SHA-256 清单。
+
+新版 PDF.js 离线资源与大列表窗口化请参见 [PDF 内核与大文献库窗口化](pdf-rendering-and-windowing.md)。
