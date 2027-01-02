@@ -29,8 +29,9 @@ test("late library and annotation IPC replies cannot overwrite newer selections;
 		resolve: {
 			alias: { "@": fileURLToPath(new URL("../src", import.meta.url)) },
 		},
-		server: { middlewareMode: true, watch: null },
+		server: { middlewareMode: true, watch: null, hmr: false },
 		appType: "custom",
+		optimizeDeps: { noDiscovery: true, include: [] },
 	});
 	try {
 		const { useLibraryStore } = await server.ssrLoadModule(

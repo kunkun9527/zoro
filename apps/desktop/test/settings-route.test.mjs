@@ -75,8 +75,9 @@ test("CLI settings render their actual isolated view instead of nesting under Co
 				},
 			},
 		],
-		server: { middlewareMode: true, watch: null },
+		server: { middlewareMode: true, watch: null, hmr: false },
 		appType: "custom",
+		optimizeDeps: { noDiscovery: true, include: [] },
 	});
 	try {
 		const { Settings } = await server.ssrLoadModule("/src/routes/settings.tsx");

@@ -53,9 +53,9 @@ test("real plugin SDK waits for both listeners and releases both on success or c
 		resolve: {
 			alias: { "@": fileURLToPath(new URL("../src", import.meta.url)) },
 		},
-		server: { middlewareMode: true, watch: null },
+		server: { middlewareMode: true, watch: null, hmr: false },
 		appType: "custom",
-		optimizeDeps: { noDiscovery: true },
+		optimizeDeps: { noDiscovery: true, include: [] },
 	});
 	try {
 		const { createPluginSDK } = await server.ssrLoadModule(
