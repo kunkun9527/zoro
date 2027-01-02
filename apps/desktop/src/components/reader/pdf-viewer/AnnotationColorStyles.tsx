@@ -2,8 +2,6 @@
 // Licensed under the AGPL-3.0 license.
 // See LICENSE file in the project root for full license information.
 
-import "./pdf-annotation.css";
-import "pdfjs-dist/web/pdf_viewer.css";
 import type { ZoroHighlight } from "@/stores/annotationStore";
 import { useEffect } from "react";
 

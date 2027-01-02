@@ -24,7 +24,6 @@ import {
 } from "lucide-react";
 import React, { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import "katex/dist/katex.min.css";
 
 interface HistoryPopoverProps {
 	sessions: {

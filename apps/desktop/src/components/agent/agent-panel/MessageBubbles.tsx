@@ -26,7 +26,6 @@ import Markdown, { defaultUrlTransform } from "react-markdown";
 import rehypeKatex from "rehype-katex";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
-import "katex/dist/katex.min.css";
 
 function BranchNavigator({ messageId }: { messageId: string }) {
 	const getSiblingInfo = useAgentStore((s) => s.getSiblingInfo);

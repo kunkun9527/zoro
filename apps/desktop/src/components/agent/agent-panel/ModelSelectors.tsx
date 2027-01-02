@@ -7,7 +7,6 @@ import { cn } from "@/lib/utils";
 import { Check, ChevronDown } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import "katex/dist/katex.min.css";
 
 interface FlatModelOption {
 	providerId: string;
